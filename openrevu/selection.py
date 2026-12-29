@@ -6,7 +6,7 @@ import pymupdf as fitz
 
 from . import flip, markup_shapes
 from ._util import undo_step
-from .geometry import vertex_action
+from .geometry import intersection, on_or_inside, vertex_action
 
 GROUP_KEY = 'OpenRevuGroup'
 
@@ -14,6 +14,51 @@ GROUP_KEY = 'OpenRevuGroup'
 def group_id(m):
     kind, value = m.d.doc.xref_get_key(m.xref, GROUP_KEY)
     return value if kind == 'string' else None
+
+
+def _paths(m):
+    """The line of a line-like markup as a list of point lists, or None for a box."""
+    if m.kind == "Ink":
+        return m.points()
+    if m.kind in ("Line", "PolyLine", "Polygon"):
+        pts = m.points()
+        return [pts + pts[:1] if m.kind == "Polygon" else pts]
+    return None
+
+
+def encloses(rect, m) -> bool:
+    paths = _paths(m)
+    if paths is None:
+        r = m.rect
+        pts = [tuple(r.tl), tuple(r.br)]
+    else:
+        pts = [p for path in paths for p in path]
+    return bool(pts) and all(rect.x0 - .5 <= x <= rect.x1 + .5 and rect.y0 - .5 <= y <= rect.y1 + .5 for x, y in pts)
+
+
+def touches(rect, m) -> bool:
+    paths = _paths(m)
+    if paths is None:
+        return rect.intersects(m.rect)
+    edges = [(tuple(rect.tl), tuple(rect.tr)), (tuple(rect.tr), tuple(rect.br)),
+             (tuple(rect.br), tuple(rect.bl)), (tuple(rect.bl), tuple(rect.tl))]
+    for path in paths:
+        if any(rect.x0 <= x <= rect.x1 and rect.y0 <= y <= rect.y1 for x, y in path):
+            return True
+        if any(intersection(segment, edge) is not None for segment in zip(path, path[1:]) for edge in edges):
+            return True
+    return False
+
+
+def lassoed(outline, m) -> bool:
+    """Every part of the markup is inside the drawn outline."""
+    paths = _paths(m)
+    if paths is None:
+        r = m.rect
+        paths = [[tuple(r.tl), tuple(r.tr), tuple(r.br), tuple(r.bl), tuple(r.tl)]]
+    edges = list(zip(outline, outline[1:] + outline[:1]))
+    return all(on_or_inside(p, outline) >= 0 for path in paths for p in path) and not any(
+        intersection(segment, edge) is not None for path in paths for segment in zip(path, path[1:]) for edge in edges)
 
 
 class SelectionOps:
@@ -81,12 +126,39 @@ class SelectionOps:
     def select_all(self):
         self._set_selection(self._page_markups(self.current_page()))
 
-    def _marquee(self, pno, rect):
+    def _marquee(self, pno, rect, *, inside=False):
+        """A drag to the right takes what is fully inside; to the left, what it touches."""
         items = self._page_markups(pno)
-        chosen = {m.xref for m in items if rect.intersects(m.rect)}
+        test = encloses if inside else touches
+        self._add_to_selection(pno, items, {m.xref for m in items if test(rect, m)})
+
+    def _add_to_selection(self, pno, items, chosen):
         chosen.update(m.xref for m in self.selection if m.page_no == pno)
         groups = {group_id(m) for m in items if m.xref in chosen} - {None}
         self._set_selection([m for m in items if m.xref in chosen or group_id(m) in groups])
+
+    def _preview_lasso(self, sp):
+        from PyQt5 import QtCore, QtGui          # the rest of this module serves the command line too
+        self._pts.append(self._to_pdf(self._pg, sp))
+        self._clear_overlay()
+        path = QtGui.QPainterPath(self._to_scene(self._pg, self._pts[0]))
+        for p in self._pts[1:]:
+            path.lineTo(self._to_scene(self._pg, p))
+        item = self.scene().addPath(path, QtGui.QPen(QtGui.QColor(0, 120, 255), 1.5, QtCore.Qt.DashLine))
+        item.setZValue(10)
+        self._overlay.append(item)
+
+    def _release_lasso(self, modifiers):
+        from PyQt5 import QtCore
+        pno, outline = self._pg, list(self._pts)
+        self._reset()
+        items = self._page_markups(pno)
+        chosen = {m.xref for m in items if lassoed(outline, m)} if len(outline) > 2 else set()
+        if not modifiers & (QtCore.Qt.ShiftModifier | QtCore.Qt.ControlModifier):
+            self.selection = ()
+        self._add_to_selection(pno, items, chosen)
+        if chosen:
+            self.tool_done.emit()
 
     def _edit_selection(self, operation, *, deleting=False, items=None):
         if not self.selection:

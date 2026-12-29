@@ -211,8 +211,11 @@ Press **Ctrl+Z** to undo and **Ctrl+Y** to redo. OpenRevu keeps the last 30 step
 
 The **Insert** group has **Image**, **Snapshot** (copies a region to the clipboard as a picture),
 **Copy text** (copies the text under a region), and **Link**.
-Click a link with **Select** or **Pan** to follow it. Page links and web links are followed.
-Links to files and programs are never opened.
+Click a link with **Select** or **Pan** to follow it. A link can go to a page (with a view), to a web or
+e-mail address, or to another PDF. Web addresses (`http`, `https`, `mailto`) and other files are shown and
+confirmed first. Programs and other kinds of file are never opened.
+With the **Link** tool, click a link to move or resize it (**Delete** removes it) and double-click it to
+change where it goes.
 
 ### Measure a drawing
 
@@ -262,6 +265,27 @@ Lengths can be `12'`, `12'-6"`, `6 1/2"`, `12ft 6in`, `3.5m`, `350cm`, `800mm` o
 - Wall area is (length or perimeter x height, less openings) x sides. Volume is plan area x depth. Openings larger than the wall are refused.
 - **Polylength** measures an open run. **Wall area** measures a run and multiplies it by the height in the toolbar.
 - With the **Count** tool, pick a symbol, size and colour in the toolbar. Click a mark to remove it. Right-click a count and choose **Resume count** to add to it.
+
+## Editing and navigation
+
+- **Search** (left panel): match case, whole words, page text, markups; this page, this document, all open
+  documents or a folder of PDFs (cancel at any time; a file that cannot be read is listed). Tick results and
+  use **With ticked** to highlight, underline, strike out, mark for redaction or add a link.
+- **Bookmarks**: **Add** takes the view on screen; drag to nest and reorder; **F2** renames; **Delete**
+  removes a bookmark and those under it; **More** changes the target, and exports or imports a file.
+  **Auto** can add sheet bookmarks to the ones you have or replace them.
+- **Edit, Arrange** (also on the right-click menu): **Multiply** in rows and columns, **Offset** a line or
+  shape by a typed distance, **Rotate** by an angle, **Same width, height or size** (the last one clicked
+  gives the size). Or drag the round handle above the selection to rotate (**Shift**: steps of 15 degrees).
+  Rectangles and ellipses turn by quarter turns only; text, stamps and images do not turn.
+- **Selection**: Shift- or Ctrl-drag to the right selects what is fully inside, to the left what the box
+  touches. The **Lasso** tool selects what you draw around.
+- **Drawing aids** (View menu and status bar): snap to the drawing, to markups and to a grid, a grid
+  (**View, Grid spacing**, in drawing units) and rulers. **Dim the page content** and **Thicken thin lines**
+  change the screen only. MuPDF cannot draw lines thinner than they are.
+- **Sequence** tool (Text & Review): each click places the next number, such as A-101. Set the prefix, first
+  number, step and digits under **Edit, Sequence settings**; **Renumber selection** numbers the selected
+  labels again in reading order. Copies of a label are plain text boxes.
 
 ## Features
 

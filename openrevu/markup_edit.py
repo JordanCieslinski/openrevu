@@ -276,7 +276,9 @@ class MarkupEdit:
             self.statusBar().showMessage(f"Pasted {done[0]} markups.{note}")
 
     def delete_selected(self):
-        if self.cv and self.cv.field_mode:
+        if self.cv and self.cv.picked_link():
+            self.cv.delete_link()
+        elif self.cv and self.cv.field_mode:
             if self.cv.picked_field() is not None:
                 self.delete_field()
         elif self.cv:

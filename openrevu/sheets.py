@@ -265,7 +265,6 @@ class SheetOps:
             for i, _j in pairs:
                 if any(r["rev"] == revision for r in read_record(self.doc, i).get("revisions", [])):
                     raise ValueError(f"revision {revision!r} already exists on sheet {self.sheet_info(i)['number']}")
-        toc = self.doc.get_toc()
         # step 1, from the last pair to the first (earlier page numbers stay valid): put each new page after its old page
         mapping = {}
         for i, j in sorted(pairs, reverse=True):
@@ -315,8 +314,7 @@ class SheetOps:
             write_record(self.doc, at, {k: v for k, v in rec.items() if v not in ("", None, [])})
             rep.added.append(num)
         rep.not_in_new = [self.sheet_info(i)["number"] or f"page {i + 1}" for i in range(n_old) if i not in {p[0] for p in pairs}]
-        if toc:
-            self.doc.set_toc(toc)
+        self.doc.init_doc()         # the outline was retargeted in place: views and addresses stay
         new.doc.close()
         self._invalidate_pages()
         return rep
