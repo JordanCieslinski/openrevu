@@ -310,7 +310,11 @@ class SheetsTable(W.QTableWidget):
     _full = None
 
     def resizeEvent(self, ev):
+        self._share()                    # first: Qt chooses the scroll bars from the widths it finds
         super().resizeEvent(ev)
+        self.updateGeometries()
+
+    def _share(self):
         if self.horizontalHeader().sectionResizeMode(self.DISCIPLINE) != W.QHeaderView.Interactive:
             return
         room = self.viewport().width() - 80 - sum(self.columnWidth(c) for c in range(self.columnCount())

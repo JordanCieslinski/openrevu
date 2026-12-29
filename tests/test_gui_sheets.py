@@ -153,7 +153,10 @@ def test_the_panel_is_widened_so_every_column_is_visible(app, tmp_path):
     assert not w.sheets_table.horizontalScrollBar().isVisible()                    # every column fits, at this width
     assert w.sheets_table.columnWidth(2) >= 80                                       # the title keeps a usable width
     w.resizeDocks([w.left_dock], [230], QtCore.Qt.Horizontal); app.processEvents()
-    assert not w.sheets_table.horizontalScrollBar().isVisible()                    # and when the panel is narrow
+    t = w.sheets_table
+    assert not t.horizontalScrollBar().isVisible(), (                              # and when the panel is narrow
+        w.left_dock.width(), t.width(), t.viewport().width(), [t.columnWidth(c) for c in range(5)],
+        t.horizontalScrollBar().maximum(), t.verticalScrollBar().isVisible(), t.horizontalHeader().minimumSectionSize())
 
 
 def test_a_narrow_sheet_list_shortens_the_discipline_not_the_title(app, tmp_path):
