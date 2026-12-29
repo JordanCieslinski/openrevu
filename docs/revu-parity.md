@@ -95,7 +95,7 @@ read, and some only as summaries, so this list can miss features or details.
 | Length, perimeter, area, volume, diameter, angle, count | Partly | One unit per scale, depth only while drawing, fixed count symbol. Next: units per quantity, wall area, slope, rise and drop |
 | Room fill | Partly | One click makes one area and needs a closed outline. Revu's Dynamic Fill has temporary boundaries and makes other measurements too |
 | Count matching symbols | Partly | Same size and direction only |
-| Radius (center and three-point), cutout tools, sketch to scale | Done | Cutouts can be deleted, not moved on their own |
+| Radius (center and three-point), cutout tools, sketch to scale | Yes | Cutouts can be deleted, not moved on their own |
 | Rates, Excel export | Yes | The workbook is independent, with no live link |
 | Legends, spaces | Partly | A legend is a text box; spaces are rectangles |
 | Takeoff by Claude in the open app | Yes | File > Allow Claude to connect; off at every start. Not a Revu feature |
