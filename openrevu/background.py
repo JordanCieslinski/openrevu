@@ -12,6 +12,7 @@ def run_job(window, title, worker, *args):
     dialog.setWindowModality(QtCore.Qt.WindowModal)
     dialog.setAutoClose(False)
     dialog.setAutoReset(False)
+    dialog.setMinimumDuration(2 ** 31 - 1)    # it is shown here; its own timer would show it again after a short job
     loop = QtCore.QEventLoop()
     timer = QtCore.QTimer(singleShot=True)
     outcome = None

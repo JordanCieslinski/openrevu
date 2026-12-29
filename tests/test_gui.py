@@ -192,11 +192,14 @@ def test_fill_tool_measures_clicked_room(app, tmp_path):
     w.doc.set_scale(__import__("openrevu.core", fromlist=["Scale"]).Scale("m", 0.01))
     w.set_tool("Fill")
     click(w, 0, 250, 200)
+    assert not list(w.doc.markups()) and w.cv.fill_session.items  # a preview until Apply
+    QtTest.QTest.keyClick(w.cv, QtCore.Qt.Key_Return)
     ms = [m for m in w.doc.markups() if m.measurement()]
     assert len(ms) == 1 and ms[0].subject == "Fill Area"
     assert ms[0].measurement()[1] * 10000 == pytest.approx(294 * 194, rel=0.03)
     w.set_tool("Fill")
     click(w, 0, 500, 600)  # outside: error reported, nothing added
+    assert not w.cv.fill_session.items
     assert len([m for m in w.doc.markups() if m.measurement()]) == 1
     assert "enclosed" in w.statusBar().currentMessage()
 
@@ -270,7 +273,7 @@ def test_context_menu_actions(win, monkeypatch):
     m = w.doc.markups()[0]; w.cv.select(m)
     menu = w.build_context_menu(m)
     labels = [a.text() for a in menu.actions() if not a.isSeparator()]
-    assert labels == ["Line style…", "Hatch", "Format painter", "Bring to front", "Send to back", "Lock", "Properties", "Copy", "Duplicate", "Delete", "Flatten selected…", "Set status", "Reply…", "Add to Tool Chest…"]
+    assert labels == ["Line style…", "Hatch", "Format painter", "Bring to front", "Send to back", "Lock", "Properties", "Copy", "Duplicate", "Delete", "Arrange", "Flatten selected…", "Set status", "Reply…", "Add to Tool Chest…"]
     status_menu = [a for a in menu.actions() if a.text() == "Set status"][0].menu()
     [a for a in status_menu.actions() if a.text() == "Rejected"][0].trigger()
     assert w.doc.markups()[0].status == "Rejected"
@@ -622,6 +625,7 @@ def test_clicking_links_follows_page_links_and_opens_only_safe_web_links(win, mo
     w.doc.add_link_uri(0, fitz.Rect(100, 400, 200, 430), "javascript:alert(1)")
     opened = []
     monkeypatch.setattr(QtGui.QDesktopServices, "openUrl", staticmethod(lambda url: opened.append(url.toString()) or True))
+    monkeypatch.setattr("openrevu.links_ui.confirm_open", lambda *a: True)
     w.cv.set_zoom(0.5); w.cv.goto_page(0)
     for y in (115, 215, 315, 415, 600):                                              # every click point is visible
         assert w.cv.viewport().rect().contains(vp_pos(w, 0, 150, y)), y

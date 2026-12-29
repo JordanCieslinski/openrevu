@@ -74,6 +74,20 @@ _DRAWN = {   # the shape tools
 }
 
 
+_DRAWN["Lasso"] = ('<path d="M7 16.500 C3 15 2 12 3 9 C4.500 4.500 10 3 15 4 C20 5 22.500 9 20.500 12.500 '
+                  'C18.500 16 12 17 8 15.500" stroke-dasharray="3 2.400"/><circle cx="7" cy="17" r="2"/>'
+                  '<path d="M7 19 C7 21 5 21.500 3.500 21.500"/>')
+
+_DRAWN["Sequence"] = ('<path d="M4 8 L6.500 6 V18 M4 18 H9 M13 9 a3.500 3.500 0 0 1 7 0 c0 3 -7 5 -7 9 H20"/>')
+
+_DRAWN.update({   # the drawing aids on the status bar
+    "SnapContent": '<path d="M5 3 H14 L19 8 V12 M5 3 V21 H11"/><path d="M14 15 H21 V21 H14 Z"/>',
+    "SnapMarkups": '<path d="M4 13 L9 4 L19 8"/><path d="M14 15 H21 V21 H14 Z"/><path d="M4 13 L14 18"/>',
+    "SnapGrid": '<path d="M4 9 H20 M9 4 V20 M4 16 H11 M16 4 V11"/><path d="M14 14 H21 V21 H14 Z"/>',
+    "Grid": '<path d="M3 9 H21 M3 15 H21 M9 3 V21 M15 3 V21"/>',
+    "Rulers": '<path d="M3 3 H21 V9 H9 V21 H3 Z M13 3 V6 M17 3 V6 M3 13 H6 M3 17 H6"/>',
+})
+
 _PENCIL = '<path d="M13 19 L19.500 12.500 a1.700 1.700 0 0 1 2.500 2.500 L15.500 21.500 L12.500 22 Z"/>'
 _DRAWN.update({   # radius, cut-outs (an area with a dashed hole) and sketch to scale (a shape with a pencil)
     "Radius": ('<circle cx="12" cy="12" r="9"/><path d="M12 12 L18.400 5.600"/>'

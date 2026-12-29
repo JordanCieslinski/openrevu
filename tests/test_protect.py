@@ -101,3 +101,16 @@ def test_window(pdf, tmp_path, monkeypatch):
         assert "boss" not in str(value), key
     made[0].close()
     made[0].mcp.stop()
+
+
+def test_an_encrypted_copy_has_no_guessable_owner_password(tmp_path):
+    import pymupdf as fitz
+    from openrevu.core import Document
+    plain, copy = str(tmp_path / "plain.pdf"), str(tmp_path / "copy.pdf")
+    pdf = fitz.open()
+    pdf.new_page()
+    pdf.save(plain)
+    Document(plain).save_encrypted(copy, "open")
+    with fitz.open(copy) as f:
+        assert not f.authenticate("open-owner")
+        assert f.authenticate("open") == 2

@@ -30,10 +30,12 @@ read, and some only as summaries, so this list can miss features or details.
 | Bring to front, send to back, lock | Yes | Order is among the markups of one page |
 | Copy highlights, stamps and measurements | Yes | One or several, also saved to the Tool Chest |
 | Edit several markups at once, paste in place | Yes | Takeoff properties are edited one markup at a time in the panel, several from the right-click menu |
-| Rotate markups, multiply and offset, sequences | Next | |
-| Images, snapshot, links | Partly | Links can be added and followed, not edited or deleted. Image from camera or scanner: Later |
+| Multiply, offset, same size, numbered sequences | Yes | Offset is not for arcs or clouds |
+| Rotate markups | Partly | Lines, polylines, polygons and pen at any angle; rectangles and ellipses by quarter turns; text, stamps and pictures not |
+| Images, snapshot | Yes | Image from camera or scanner: Later |
+| Links | Yes | Pages, saved views, web addresses and other PDFs; edit, move, delete. Programs are never started |
 | Flip | Yes | Highlights cannot be flipped, and text only moves |
-| Lasso select | Next | |
+| Lasso select | Yes | Shift-drag also selects by window or crossing |
 | Spelling check | Later | |
 
 ## Markups List
@@ -71,10 +73,10 @@ read, and some only as summaries, so this list can miss features or details.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Tabs, thumbnails | Yes | |
-| Bookmarks | Partly | Add at the top level, remove, make automatically. Nesting and renaming: Next |
+| Bookmarks | Yes | Nested, renamed, moved, with saved views; import and export |
 | Layers | Partly | Show and hide only |
-| Search | Partly | The open PDF; no case or whole word option |
-| Dim the drawing | Next | |
+| Search | Yes | Text and markups; page, document, open files or a folder; match case, whole words; mark the results |
+| Dim the drawing, grid, rulers, snapping | Yes | Lines can be shown thicker, not thinner |
 | Split view | Yes | Two editable panes, side by side or top and bottom, with their own tabs; synced pan and zoom keeps a page offset |
 | Sync pan and zoom | Yes | |
 | More than two splits, detached windows | Later | Revu allows 16 |
@@ -96,11 +98,11 @@ read, and some only as summaries, so this list can miss features or details.
 | Calibrate, presets, ratio, page scales, viewports | Yes | |
 | Length, polylength, perimeter, area, volume, diameter, angle | Yes | Units for each quantity, depth edited later, wall area with openings, slope, rise and drop. Volume of a sloped area is plan area times depth |
 | Count | Yes | Eight symbols, size, colour, remove by clicking, resume. A stamp as the symbol: Later |
-| Room fill | Partly | One click makes one area and needs a closed outline. Revu's Dynamic Fill has temporary boundaries and makes other measurements too |
+| Dynamic Fill | Yes | Preview, close gaps, edge offset, temporary boundaries, encircle, leak warning; makes area, perimeter, length, volume, wall area, polygon or space |
 | Count matching symbols | Yes | Also turned by quarter turns, mirrored, or within a region |
 | Radius (center and three-point), cutout tools, sketch to scale | Yes | Cutouts can be deleted, not moved on their own |
 | Rates, Excel export | Yes | The workbook is independent, with no live link |
-| Legends, spaces | Partly | A legend is a text box; spaces are rectangles |
+| Legends, spaces | Yes | Legends are tables that follow the markups. Spaces are outlines that nest. A space includes its columns |
 | Takeoff by Claude in the open app | Yes | File > Allow Claude to connect; off at every start. Not a Revu feature |
 
 ## Documents

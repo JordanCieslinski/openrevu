@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime
 import os
 import re
+import secrets
 import shutil
 
 import pymupdf as fitz  # PyMuPDF
@@ -401,10 +402,9 @@ class PageOps:
 
     @mutates
     def add_bookmark(self, title, pno, level=1):
+        from . import bookmarks
         self._check([pno])
-        t = self.doc.get_toc()
-        t.append([level if t else 1, title, pno + 1])
-        self.doc.set_toc(t)
+        bookmarks.add(self, title, {"kind": "page", "page": pno}, level)
 
     @mutates
     def add_link_uri(self, pno, rect, uri):
@@ -587,10 +587,24 @@ class PageOps:
     @mutates
     def flatten(self, annots=True, widgets=True):
         """Permanently bake every markup and field into the pages (flattening.flatten chooses and can restore)."""
+        from .links import _set_annots
         if annots:
             from .flattening import forget
             forget(self, range(len(self.doc)))
+        clips = {}                                     # paperclips stay: baking one would throw its file away
+        for p in range(len(self.doc)) if annots else ():
+            found = [x for x, kind, _ in self.doc.page_annot_xrefs(p) if kind == fitz.PDF_ANNOT_FILE_ATTACHMENT]
+            if found:
+                clips[self.doc.page_xref(p)] = found
+                rest = [x for x, _k, _i in self.doc.page_annot_xrefs(p) if x not in found]
+                _set_annots(self.doc, self.doc.page_xref(p), rest)
+        if clips:
+            self._invalidate_pages()
         self.doc.bake(annots=annots, widgets=widgets)
+        for p in range(len(self.doc)):
+            x = self.doc.page_xref(p)
+            if x in clips:
+                _set_annots(self.doc, x, [a for a, _k, _i in self.doc.page_annot_xrefs(p)] + clips[x])
         # Markup objects still held (a selection) make MuPDF draw translucent content twice. Reload to drop them.
         self._reopen(self._snapshot())
 
@@ -657,7 +671,7 @@ class PageOps:
             perm |= fitz.PDF_PERM_MODIFY | fitz.PDF_PERM_ANNOTATE | fitz.PDF_PERM_FORM
         self._store_scales()
         self.doc.save(path, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw=user_pw,
-                      owner_pw=owner_pw or user_pw + "-owner", permissions=perm, garbage=3, deflate=True)
+                      owner_pw=owner_pw or secrets.token_urlsafe(24), permissions=perm, garbage=3, deflate=True)
 
     @mutates
     def set_metadata(self, **fields):
@@ -783,11 +797,15 @@ class PageOps:
         return out
 
     @mutates
-    def auto_bookmarks(self, pattern=None, corner=None):
-        """Replace bookmarks with one per detected sheet number. Returns how many were created."""
+    def auto_bookmarks(self, pattern=None, corner=None, *, add=False):
+        """One bookmark per detected sheet number, instead of the old ones or (`add`) after them.
+        Returns how many were created."""
         toc = [[1, num, i + 1] for i, num in self.sheet_index(pattern, corner) if num]
-        self.doc.set_toc(toc)
-        return len(toc)
+        if not add:
+            self.doc.set_toc(toc)
+            return len(toc)
+        from . import bookmarks
+        return bookmarks.add_pages(self, [(title, page - 1) for _level, title, page in toc])
 
     @mutates
     def auto_hyperlinks(self, pattern=None, corner=None):

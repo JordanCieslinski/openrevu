@@ -10,6 +10,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets as W
 
 from . import markup_shapes as ms
 from . import stamp_ui, tool_files, tool_look
+from .dynfill_ui import LOOK_TOOLS
 from .appearance import tool_icon
 from .core import Scale
 from .glass import round_menu
@@ -427,7 +428,11 @@ class ChestOps:
         data = self.chest.tools(sid).get(name)
         if data is None:
             return
-        if data.get("mode") == "draw" and tool_look.canvas_tool(data):
+        if data.get("mode") == "draw" and self.cv.fill_session and tool_look.canvas_tool(data) in LOOK_TOOLS:
+            for cv in self.canvases():
+                cv.look = copy.deepcopy(data)
+            self.statusBar().showMessage(f"The fill takes the look of '{name}'.")
+        elif data.get("mode") == "draw" and tool_look.canvas_tool(data):
             self.set_tool(tool_look.canvas_tool(data), announce=False)
             for cv in self.canvases():
                 cv.look = copy.deepcopy(data)

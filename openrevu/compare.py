@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import difflib
+import secrets
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 
@@ -226,7 +227,7 @@ def _compare(old, new, out, out_path, match, dpi, tolerance, annots, align, clou
     if out is not None:
         if not len(out):
             out.new_page()
-        enc = {"encryption": fitz.PDF_ENCRYPT_AES_256, "user_pw": secret, "owner_pw": secret + "-owner",
+        enc = {"encryption": fitz.PDF_ENCRYPT_AES_256, "user_pw": secret, "owner_pw": secrets.token_urlsafe(24),
                "permissions": -1} if secret else {}
         out.save(out_path, garbage=3, deflate=True, **enc)
     return results

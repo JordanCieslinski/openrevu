@@ -5,6 +5,7 @@ import ast
 import base64
 import csv
 from dataclasses import dataclass
+from math import dist
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP, ROUND_UP
 from functools import lru_cache
 import json
@@ -14,9 +15,9 @@ import re
 
 import pymupdf as fitz
 
-from . import quantities
+from . import geometry, quantities
 from ._util import mutates
-from .core import BASE_COLUMNS, _xget
+from .core import BASE_COLUMNS, _xget, polygon_area
 
 
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
@@ -199,29 +200,65 @@ def add_space(doc, page, rect, name):
 
 
 def is_space(m):
-    return m.kind == 'Square' and _xget(m.d.doc, m.xref, 'OR_Space') == 'true'
+    return m.kind in ('Square', 'Polygon') and _xget(m.d.doc, m.xref, 'OR_Space') == 'true'
+
+
+def space_outline(m):
+    """The corners of a space in visual coordinates."""
+    if m.kind == 'Polygon':
+        return m.points()
+    # A Square annotation's bounds include the stroke outside the drawn box.
+    r = m._inner()
+    return [tuple(r.tl), tuple(r.tr), tuple(r.br), tuple(r.bl)]
+
+
+def interior_point(shape):
+    """The centre of a markup (or outline), or a point inside it when the centre of an L or ring shape is not."""
+    if isinstance(shape, list):
+        pts = shape
+        r = fitz.Rect(min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+    else:
+        r = shape.rect
+        pts = shape.points() if shape.kind in ('Polygon', 'PolyLine') else []
+        if pts and shape.kind == 'PolyLine' and dist(pts[0], pts[-1]) > 1:
+            pts = []                                # an open run goes by the centre of its bounds
+    centre = ((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+    if len(pts) < 3 or geometry.on_or_inside(centre, pts) >= 0:
+        return centre
+    y = centre[1] + .013                       # not through a corner
+    xs = sorted(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+                for a, b in zip(pts, pts[1:] + pts[:1]) if (a[1] > y) != (b[1] > y))
+    if len(xs) < 2:
+        return centre
+    a, b = max(zip(xs[::2], xs[1::2]), key=lambda s: s[1] - s[0])
+    return (a + b) / 2, y
 
 
 def spaces(doc, markups=None):
-    """Page index for a single refresh; smaller nested spaces take precedence."""
+    """Page index for a single refresh: {page: [(outline, title, area, xref)]}, smallest first, so that the smallest
+    of nested spaces takes precedence."""
     index = {}
     for m in doc.markups() if markups is None else markups:
         if is_space(m):
-            # A Square annotation's bounds include the stroke outside the drawn box.
-            left, bottom, right, top = m._rd()
-            box = m.d._rv(m.page_no, m.annot.rect + (left, top, -right, -bottom))
-            index.setdefault(m.page_no, []).append((box, m.comment))
+            outline = space_outline(m)
+            title = f"{_xget(m.d.doc, m.xref, 'OR_Number') or ''} {m.comment}".strip()
+            index.setdefault(m.page_no, []).append((outline, title, polygon_area(outline), m.xref))
     for entries in index.values():
-        entries.sort(key=lambda item: item[0].width * item[0].height)
+        entries.sort(key=lambda item: item[2])
     return index
 
 
 def space_for(m, index=None):
+    """The smallest space that contains the markup (for a space, the one around it)."""
     if index is None:
         index = spaces(m.d)
-    r = m.rect
-    center = (r.tl + r.br) / 2
-    return next((name for box, name in index.get(m.page_no, ()) if box.contains(center)), '')
+    entries = index.get(m.page_no)
+    if not entries:
+        return ''
+    at = interior_point(m)
+    own = next((area for _, _, area, xref in entries if xref == m.xref), 0)
+    return next((name for outline, name, area, xref in entries
+                 if xref != m.xref and area > own and geometry.on_or_inside(at, outline) >= 0), '')
 
 
 @dataclass(frozen=True)
@@ -426,8 +463,9 @@ def _box_signature(r, rotation):
 
 def render_legends(doc, markups=None):
     """Refresh derived PDF appearances in place, without a new undo step. Return dirty pages."""
-    dirty = set()
-    items = doc.markups() if markups is None else markups
+    from . import legends
+    items = list(doc.markups() if markups is None else markups)
+    dirty = legends.render(doc, items)
     data = None
     for m in items:
         if m.kind != 'FreeText':

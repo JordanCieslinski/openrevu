@@ -150,7 +150,8 @@ The main toolbar stays focused on drawing. These tools appear in menus or when y
 - **Formula columns**: Add a numeric column such as `Unit price` from the Markups List header. Use `Value * [Unit price] * 1.1` for price with 10% waste. Missing inputs show `#ERR`. Formulas are read-only in Properties and included in exports.
 - **Assemblies**: Give a measured subject material and labor rates per unit. Matching rates stack when subject, measurement kind and unit all match. These are simple cost assemblies, not bills of materials. Formula columns do not change assembly rates. Waste increases material only: 100 ft² at $2 material, 10% waste and $1 labor costs $320.
 - **Cost review**: Switch from Measurements to By space or By subject. Check unpriced items before relying on the total. **Excel** creates an independent `.xlsx` with Summary, Takeoff and Rates sheets. Blue inputs include quantities and rates; formula totals update in the workbook. Assignments are fixed: do not reorder the rates. Changes do not flow back to the PDF. Re-export after editing drawings.
-- **Spaces & legends**: Draw a named rectangular space. The smallest space containing the center of a markup wins. Draw a page or document legend to show quantities and costs. Legends refresh on edits and save. Use **Export CSV** for itemized estimates.
+- **Spaces**: The **Spaces** panel on the right lists spaces nested (building, floor, room) with their areas and the markups in each. **Draw space** (click the corners, double-click to finish) or **Fill spaces** makes outlines of any shape; the name and number are read from text inside the room when there is any and stay editable. A markup belongs to the smallest space containing its center. Rectangular spaces drawn from the takeoff workspace keep working.
+- **Legends**: **Measure > Legend…** (or **Table legend…** in the workspace) places a table of subjects with symbol, count and quantity, for this page, chosen pages or the whole document. Choose subjects, columns, title and font size; right-click it and pick **Edit legend…** to change them. It updates as markups change and moves, resizes and deletes like a markup. A locked legend is not updated. The older **Draw legend** text box still shows costs. Use **Export CSV** for itemized estimates.
 - **Calibration**: When changing a scale with existing measurements, choose Recalculate, Keep values or Cancel. Recalculation updates affected quantities and labels in one undo step. Keeping values can mix calibrations. A measurement uses one scale at the mean of its vertices, not multiple partial scales. The most recently added matching viewport wins. Check boundaries and totals, especially after moving a markup or replacing a sheet.
 
 ### Local projects
@@ -213,8 +214,11 @@ The **Insert** group has **Image**, **Snapshot** (copies a region to the clipboa
 **Copy text** (copies the text under a region), **Link**, **File attachment** (a paperclip on the page that
 holds a file) and **Page flag** (a numbered flag; **F4** and **Shift+F4** step through them, and
 **Document > Flags** lists them).
-Click a link with **Select** or **Pan** to follow it. Page links and web links are followed.
-Links to files and programs are never opened.
+Click a link with **Select** or **Pan** to follow it. A link can go to a page (with a view), to a web or
+e-mail address, or to another PDF. Web addresses (`http`, `https`, `mailto`) and other files are shown and
+confirmed first. Programs and other kinds of file are never opened.
+With the **Link** tool, click a link to move or resize it (**Delete** removes it) and double-click it to
+change where it goes.
 
 ### Measure a drawing
 
@@ -229,9 +233,14 @@ Links to files and programs are never opened.
 You can also set the scale as a ratio. Use the menu **Measure > Set scale by ratio**, or the **Measurements** panel.
 The status bar always shows the scale of the current page.
 
-To measure a room, pick **Fill** and click inside the room. OpenRevu finds the walls.
-It removes columns and other solid objects from the area.
-The walls must form a closed shape. If there is a gap, OpenRevu shows an error.
+To measure rooms, pick **Fill** (F) and click inside each room. The fill is a preview with a running total; a small bar floats over the drawing (drag it to move it). Click a filled area to remove it, drag to paint several, **Undo** to step back. **Apply** or **Enter** makes the results as one undo step; **Esc** or **Cancel** makes nothing. Set the scale first.
+
+- **Close gaps up to** closes doors and breaks of that width or less (e.g. `3'6"`). **Edge offset** grows the area (`6"`) or shrinks it (`-6"`). **Skip islands under** leaves lettering and small symbols in the area; larger columns are cut out.
+- **Line** and **Box** draw temporary boundaries that only the fill sees. Click one (or right-click in any mode) to delete it. **Existing markups also bound the fill** lets your lines and shapes close rooms too.
+- **Encircle**: draw a rough outline around an object and it shrinks to what it encloses.
+- **Make** any of Area, Perimeter, Polylength, Volume, Wall area, Polygon and Space. Volume and wall area need the depth or height.
+
+If the fill would run out of a room, nothing is filled: the opening is marked in red with its width. Raise the gap or draw a Line across it. When OpenRevu is not sure it is a leak, **Fill anyway** keeps the area. If the area also takes in a smaller room through a door-sized opening, the opening is ringed in amber; openings much wider than a door are taken as part of the room without a warning. Walls are traced on pixels, so each edge is good to about a point or less on the sheet: well under 0.1% for a large room on a normal page, 1% or more for a small room on a very large sheet with hairline walls. Columns are cut out of Area and Volume, not out of Perimeter, Polylength, Wall area or the Space outline.
 
 #### Radius
 
@@ -264,6 +273,27 @@ Lengths can be `12'`, `12'-6"`, `6 1/2"`, `12ft 6in`, `3.5m`, `350cm`, `800mm` o
 - Wall area is (length or perimeter x height, less openings) x sides. Volume is plan area x depth. Openings larger than the wall are refused.
 - **Polylength** measures an open run. **Wall area** measures a run and multiplies it by the height in the toolbar.
 - With the **Count** tool, pick a symbol, size and colour in the toolbar. Click a mark to remove it. Right-click a count and choose **Resume count** to add to it.
+
+## Editing and navigation
+
+- **Search** (left panel): match case, whole words, page text, markups; this page, this document, all open
+  documents or a folder of PDFs (cancel at any time; a file that cannot be read is listed). Tick results and
+  use **With ticked** to highlight, underline, strike out, mark for redaction or add a link.
+- **Bookmarks**: **Add** takes the view on screen; drag to nest and reorder; **F2** renames; **Delete**
+  removes a bookmark and those under it; **More** changes the target, and exports or imports a file.
+  **Auto** can add sheet bookmarks to the ones you have or replace them.
+- **Edit, Arrange** (also on the right-click menu): **Multiply** in rows and columns, **Offset** a line or
+  shape by a typed distance, **Rotate** by an angle, **Same width, height or size** (the last one clicked
+  gives the size). Or drag the round handle above the selection to rotate (**Shift**: steps of 15 degrees).
+  Rectangles and ellipses turn by quarter turns only; text, stamps and images do not turn.
+- **Selection**: Shift- or Ctrl-drag to the right selects what is fully inside, to the left what the box
+  touches. The **Lasso** tool selects what you draw around.
+- **Drawing aids** (View menu and status bar): snap to the drawing, to markups and to a grid, a grid
+  (**View, Grid spacing**, in drawing units) and rulers. **Dim the page content** and **Thicken thin lines**
+  change the screen only. MuPDF cannot draw lines thinner than they are.
+- **Sequence** tool (Text & Review): each click places the next number, such as A-101. Set the prefix, first
+  number, step and digits under **Edit, Sequence settings**; **Renumber selection** numbers the selected
+  labels again in reading order. Copies of a label are plain text boxes.
 
 ## Features
 
@@ -423,6 +453,30 @@ grayscale conversion and redaction can make them part of the page.
 - File size optimization
 - AES-256 encryption
 
+### Slip sheets
+
+**Document → Pages → Slip sheets…** replaces sheets in the open document from a newer file. Sheets are paired by sheet number, page label or page order, and every pair can be changed by hand in the table. Choose whether to keep markups, links, bookmarks and scales; whether old pages are removed, moved to the end or saved to a separate file; and whether to mark them as superseded. A shifted drawing can be lined up automatically (shifts only, not rotation or scale), and its markups move with it. Sheets with no match can be added. One Undo takes it all back. Locked markups are not moved.
+
+### Batch link
+
+**Document → Batch link sheet references…** finds sheet numbers in the text of one or several files and links them to the sheet they name. Tick off what you do not want before the links are added. You can limit the search to part of the page or give your own pattern (`#` a digit, `@` a letter, `?` any character, `*` up to any number of letters or digits). **Remove earlier links** takes away only the links an earlier batch link made. Links between files are relative, so keep the files together. With several files the results are written as copies unless you choose to change the originals.
+
+### Batch
+
+**File → Batch…** runs one job on many files: flatten, stamp, header/footer/page numbers, Bates numbers, grayscale, reduce file size, rotate, crop, OCR (needs Tesseract), markup summary, export, combine or split. Results are written beside each file with a suffix, or into a folder; an existing file is never written over. **Replace the original files** asks first. A damaged or locked file is reported and the others still run. Cancel stops after the file in progress, or after a few seconds.
+
+### Sets
+
+**File → Sets…** shows several PDFs as one list of sheets, grouped by category or file, with a filter and sorting. Sheets with the same number are stacked and the latest is on top: the newest revision date when all of them have one, otherwise the file added last. Add files or a whole project catalog. **View → Next sheet in set** and **Previous sheet in set** (Ctrl+PgDown, Ctrl+PgUp) move across files. **Print set** and **Export set as PDF** use the sheets shown. A set is a small `.orset` file with relative paths; a file that is missing stays in the set and is marked.
+
+### Keyboard shortcuts
+
+**Help → Keyboard shortcuts…** lists every command. Search, set, clear or reset keys; a key used twice must be resolved before OK. Import and Export move your keys to another computer. Keys used by the drawing itself (Esc, Enter, arrows, numbers 1 to 9 and a few others) cannot be assigned.
+
+### Profiles
+
+**View → Workspace** saves a profile: toolbars and panels, the colour, fill, width, opacity and Keep tool setting for new markups, your changed shortcuts and the hidden Tool Chest sets. Profiles can be renamed, exported and imported.
+
 ### Compare two versions
 
 **Document > Compare documents** marks what changed as cloud markups on the new version.
@@ -548,7 +602,7 @@ OpenRevu does not have these functions:
 OpenRevu has these limits:
 
 - Comparison works on rendered pixels and words. It does not understand the drawing. It is slow on very large sheets.
-- The **Fill** tool needs a closed boundary. A curved wall becomes many short straight segments.
+- The **Fill** tool needs a closed boundary, or gaps narrow enough for **Close gaps**. A curved wall becomes many short straight segments. It reads the drawing as pixels, so scans with broken or grey lines may need boundaries drawn.
 - Set the size of a count mark before placing it. A placed mark cannot be resized.
 - Redaction marks cannot be copied or saved as tools. A stamp that is saved as a tool keeps its picture, so a dynamic stamp does not update its date.
 - Undo and redo retain up to 64 MiB of snapshot bytes per document in memory. Additional snapshots use private temporary files; large PDFs can still use significant disk space and transient memory. Protected documents retain encryption. Closing a tab releases the history.

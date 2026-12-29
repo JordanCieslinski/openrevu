@@ -743,6 +743,7 @@ def stylesheet(t, name: str) -> str:
     QPushButton:focus {{ border-color: {t.ring}; }}
     QPushButton:disabled {{ color: {t.muted}; }}
     QPushButton#startButton[primary="true"], QPushButton:default {{ background: {t.accent}; color: white; }}
+    QPushButton:default:disabled {{ background: {t.raised}; color: {t.muted}; }}
     QPushButton#startButton[primary="true"]:hover {{ background: {t.ring}; }}
     QPushButton#tabClose {{ background: transparent; border: 0; border-radius: 4px; padding: 0; }}
     QPushButton#tabClose:hover {{ background: {pressed}; }}
@@ -790,6 +791,13 @@ def stylesheet(t, name: str) -> str:
     QProgressBar::chunk {{ background: {t.ring}; border-radius: 4px; }}
     QGroupBox {{ border: 1px solid {hair}; border-radius: {r}px; margin-top: 14px; padding-top: 8px; }}
     QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; }}
+
+    QFrame#fillBar {{ background: {t.chrome}; border: 1px solid {edge}; border-radius: 10px; }}
+    QFrame#fillBar QLabel, QFrame#fillBar QCheckBox {{ background: transparent; color: {t.text}; }}
+    QFrame#fillBar QCheckBox::indicator:unchecked {{ width: 12px; height: 12px; border: 1px solid {handle_hover};
+        border-radius: 3px; background: {t.panel}; }}
+    QFrame#fillBar QScrollArea, QFrame#fillBar QScrollArea > QWidget > QWidget {{ background: transparent; }}
+    QFrame#fillBar QPushButton:checked, QPushButton#fillApply:enabled {{ background: {t.accent}; color: white; }}
 
     QWidget#startPage, QFrame#startCard {{ background: transparent; border: 0; }}
     QLabel#startTitle {{ font-size: 28px; font-weight: 600; }}

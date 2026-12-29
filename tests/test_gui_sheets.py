@@ -81,13 +81,19 @@ def test_slip_sheet_from_the_panel(win, tmp_path, monkeypatch):
     w.doc.add_rect(0, fitz.Rect(100, 200, 200, 260)); w._after_change()
     new = make_set(tmp_path / "new.pdf", [("A-101", "Ground floor plan", "REVISED text"), ("A-104", "Annex", "added")])
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (new, "")))
-    monkeypatch.setattr(QtWidgets.QInputDialog, "getItem", staticmethod(lambda *a, **k: ("By sheet number", True)))
-    monkeypatch.setattr(QtWidgets.QInputDialog, "getText", staticmethod(lambda *a, **k: ("C", True)))
     infos = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a[2])))
+
+    def fill_in(dialog):
+        dialog.browse()
+        assert dialog.pairs() == [(0, 0), (None, 1)]
+        dialog.revision.setText("C")
+        return QtWidgets.QDialog.Accepted
+
+    monkeypatch.setattr(QtWidgets.QDialog, "exec_", fill_in)
     w.slip_sheet_dialog()
     assert "REVISED text" in w.doc.page_text(0) and len(w.doc.markups()) == 1 and w.doc.current_revision(0) == "C"
-    assert w.doc.page_count == 4 and infos and "1 sheet(s) replaced, 1 added" in infos[0]
+    assert w.doc.page_count == 4 and infos and "Replaced: 1" in infos[0] and "Added: 1" in infos[0]
     assert len(w.cv._rects) == 4 and cells(w, 1) == ["A-101", "A-102", "S-201", "A-104"]
     w.undo()
     assert w.doc.page_count == 3 and "REVISED" not in w.doc.page_text(0)
@@ -148,6 +154,21 @@ def test_the_panel_is_widened_so_every_column_is_visible(app, tmp_path):
     assert w.sheets_table.columnWidth(2) >= 80                                       # the title keeps a usable width
     w.resizeDocks([w.left_dock], [230], QtCore.Qt.Horizontal); app.processEvents()
     assert not w.sheets_table.horizontalScrollBar().isVisible()                    # and when the panel is narrow
+
+
+def test_a_narrow_sheet_list_shortens_the_discipline_not_the_title(app, tmp_path):
+    w = Main(make_set(tmp_path / "set.pdf", SET_V1)); w.resize(1400, 900); w.show(); app.processEvents()
+    w.show_panel("Sheets"); app.processEvents(); app.processEvents()
+    t = w.sheets_table
+    t.setParent(None); t.show()                                    # any width, whatever the panel around it needs
+    seen = {}
+    for width in (500, 300, 245, 500):
+        t.resize(width, 300); app.processEvents()
+        seen[width] = t.columnWidth(3)
+        assert not t.horizontalScrollBar().isVisible(), width
+        assert t.columnWidth(2) >= (80 if width > 250 else 40)
+    assert seen[245] < seen[300] <= seen[500] == 96
+    t.close()
 
 
 def test_compare_asks_for_the_password_of_the_new_version(win, tmp_path, monkeypatch):

@@ -1,24 +1,31 @@
 """Continuous-scroll PDF canvas with markup tools, selection, move and resize."""
 from __future__ import annotations
 
+import os
 from math import dist, sqrt
 
 import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
 from . import attachments, flags
-from . import forms, markup_shapes, views
+from . import forms, links, markup_shapes, views
 from .core import UNITS, Document, Markup, Scale
 from .form_ui import FormController, paint_highlights
 from .geometry import SnapIndex, constrain, vertex_action, vertices
+from .aids import AidTool, render as render_page
+from .links_ui import LinkTool
+from .rotate_handle import RotateHandle
+from . import sequences
 from . import quantities
 from .count_ui import CountTool
+from .dynfill_ui import FillOps
 from .quantity_ui import RUN_TOOLS, add_run
 from .measure_shapes import CUTOUT_TOOLS, MEASURE_SHAPES, RADIUS_TOOLS, SKETCH_TOOLS, MeasureShapes
 from .tool_look import ToolLooks, depth_for
 from .selection import SelectionOps
 from .scale_prompt import confirm_boundary
 from .shape_tools import GESTURE_TOOLS, OUTLINE_TOOLS, POINT_TOOLS, ShapeTools
+from .spaces_ui import draw_space
 
 GAP = 14
 # Room above the first page and below the last one, so they can scroll clear of the floating glass capsules.
@@ -34,7 +41,7 @@ ZOOM_MIN, ZOOM_MAX = 0.10 * 96 / 72, 8 * 96 / 72  # toolbar's 10–800% in pixel
 DRAG_TOOLS = {"Rectangle", "Ellipse", "Line", "Arrow", "Cloud", "Highlight", "Underline", "Strikeout",
               "Squiggly", "Calibrate", "Text", "Callout", "Redact", "RectArea", "EllipseArea", "Diameter",
               "Stamp", "Signature", "Viewport", "Snapshot", "Image", "Link", "CopyText"}
-POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline"} | RUN_TOOLS
+POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline", "Space"} | RUN_TOOLS
 ANGLE_TOOLS = {"Angle"}
 ALL_TOOLS = ["Select", "Rectangle", "Ellipse", "Line", "Arrow", "Polyline", "Cloud", "Pen", "Highlight",
              "Underline", "Strikeout", "Squiggly", "Text", "Callout", "Note", "Flag", "Attach", "Stamp", "Signature", "Redact",
@@ -46,12 +53,13 @@ AREA_TOOLS = {"Rectangle", "Ellipse", "Cloud", "Highlight", "Underline", "Strike
               "Redact", "RectArea", "EllipseArea", "Viewport", "Snapshot", "CopyText", "Link", "Image", "Stamp", "Signature"}
 
 
-SNAP_TOOLS = POLY_TOOLS | ANGLE_TOOLS | POINT_TOOLS | {'Dimension', 'Rectangle', 'Ellipse', 'Cloud', 'Line', 'Arrow', 'Diameter',
+SNAP_TOOLS = POLY_TOOLS | ANGLE_TOOLS | POINT_TOOLS | {'Sequence', 'Dimension', 'Rectangle', 'Ellipse', 'Cloud', 'Line', 'Arrow', 'Diameter',
                                          'RectArea', 'EllipseArea', 'Viewport', 'Calibrate', 'Count'} | RADIUS_TOOLS \
-    | CUTOUT_TOOLS | SKETCH_TOOLS
+    | CUTOUT_TOOLS | SKETCH_TOOLS | {'Fill'}
 
 
-class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QGraphicsView):
+class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureShapes, CountTool, FillOps,
+             W.QGraphicsView):
     snap_changed = QtCore.pyqtSignal(bool)
     status = QtCore.pyqtSignal(str)
     changed = QtCore.pyqtSignal()          # document content changed
@@ -63,6 +71,8 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
     context_requested = QtCore.pyqtSignal(object, QtCore.QPoint, int, tuple)  # markup|None, global pos, page, pdf point
     view_changed = QtCore.pyqtSignal()     # what is on screen moved or was rendered again
     form_changed = QtCore.pyqtSignal()     # a form value was filled in
+    file_requested = QtCore.pyqtSignal(str, int)   # open a PDF that a link names, at this page
+    numbering = sequences.Numbering()       # of the Sequence tool
     field_mode_changed = QtCore.pyqtSignal()
     field_drawn = QtCore.pyqtSignal(str, int, object)     # kind, page, visual rect of a new field
     field_moved = QtCore.pyqtSignal(object, object)       # Field, new visual rect
@@ -164,11 +174,13 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
             self.set_field_mode(None)        # choosing any tool ends editing of fields
         self.look = None
         self.tool = name
+        self._link = None
         self._reset()
         if name == 'Select':
             self._draw_selection()
         self.tool_chest_item = None
         self._tool_cursor()
+        self._fill_mode(name)
 
     def _tool_cursor(self):
         shapes = {"Select": QtCore.Qt.ArrowCursor, "Pan": QtCore.Qt.OpenHandCursor, "Note": QtCore.Qt.PointingHandCursor}
@@ -248,7 +260,7 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
         self._detail[i] = self._add_pixmap(i, self.zoom * dpr, 2, clip)
 
     def _add_pixmap(self, i, scale, layer, clip=None):
-        pix = self.doc.render(i, scale, clip)
+        pix = render_page(self.doc, i, scale, clip, dim=self.aids.dim, thick=self.aids.thick)
         img = QtGui.QImage(pix.samples_mv, pix.width, pix.height, pix.stride, QtGui.QImage.Format_RGB888)
         qpix = QtGui.QPixmap.fromImage(img.copy())
         ratio = scale / self.zoom
@@ -367,6 +379,7 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
         self._quiet += 1
         try:
             super().resizeEvent(e)
+            self._place_rulers()
             self.render_visible()
         finally:
             self._quiet -= 1
@@ -526,6 +539,7 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
                 for pt in handles:
                     box = QtCore.QRectF(pt.x() - HANDLE / 2, pt.y() - HANDLE / 2, HANDLE, HANDLE)
                     self._overlay.append(self.scene().addRect(box, QtGui.QPen(pen.color()), QtGui.QBrush(QtCore.Qt.white)))
+            self._draw_rotate_handle()
         except (RuntimeError, ValueError, IndexError):
             self.selection = ()
             return self._clear_overlay()
@@ -568,6 +582,7 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
         if self.tool not in SNAP_TOOLS and self._mode != 'vertex':
             return pt
         kind = None
+        raw = pt
         if self.snap_enabled and not modifiers & QtCore.Qt.AltModifier:
             if self._snap_page != pno:
                 try:
@@ -578,6 +593,8 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
                 self._snap_page = pno
             if self._snap_index is not None:
                 pt, kind = self._snap_index.nearest(pt, 8 / self.zoom)
+        if not modifiers & QtCore.Qt.AltModifier:
+            pt, kind = self._snap_aids(pno, raw, pt, kind, 8 / self.zoom)
         if anchor and modifiers & QtCore.Qt.ShiftModifier:
             constrained = constrain(anchor, pt)
             if not kind or dist(pt, constrained) > 1e-6:
@@ -631,6 +648,11 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
         t = self.tool
         if t == "Select":
             return self._press_select(ev, pno, pt, sp)
+        if t == "Link" and self._press_link(pno, pt, sp):
+            return
+        if t == "Lasso":
+            self._mode, self._pg, self._pts = "lasso", pno, [pt]
+            return
         if t in GESTURE_TOOLS:
             return self._press_shape(pno, pt, ev.modifiers())
         if self._outline is not None:
@@ -653,17 +675,12 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
                 self._finish_arc()
             else:
                 self._preview()
+        elif t == "Sequence":
+            label = sequences.place(self.doc, pno, pt, self.numbering, self.color)
+            self.status.emit(f"Placed {label}")
+            self._done([pno])
         elif t == "Count":
             self._count_click(pno, self._to_pdf(pno, sp), pt)
-        elif t == "Fill":
-            try:
-                with self._making(pno):
-                    a, _ = self.doc.add_fill_area(pno, pt)
-                self.status.emit(f"Fill area: {self._quantity(pno, a.xref)}")
-            except (ValueError, RuntimeError) as e:
-                self.status.emit(str(e))
-                return  # a missed click does not end the tool
-            self._done([pno])
         elif t == "Flag":
             with self._making(pno):
                 flags.add(self.doc, pno, self._to_pdf(pno, sp))
@@ -687,6 +704,8 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
 
     def _press_select(self, ev, pno, pt, sp):
         toggle = bool(ev.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.ShiftModifier))
+        if not toggle and self._press_rotate(pno, pt, sp):
+            return
         if (not toggle and self.selection and self.selected.page_no == pno and self.single_markup()
                 and not markup_shapes.is_locked(self.selected) and not self.selected.is_cutout):
             if ev.modifiers() & QtCore.Qt.AltModifier:
@@ -739,6 +758,12 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
         sp = self.mapToScene(ev.pos())
         if self._mode in ('field-add', 'field-move', 'field-size'):
             return self._preview_field(sp)
+        if self._mode in ('link-move', 'link-size'):
+            return self._preview_link(sp)
+        if self._mode == 'rotate':
+            return self._preview_rotate(sp, ev.modifiers())
+        if self._mode == 'lasso':
+            return self._preview_lasso(sp)
         if self.text_editor:
             return
         if self._outline is not None:
@@ -764,8 +789,10 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
             else:
                 return
             self._clear_overlay()
+            touching = self._mode == 'marquee' and cur[0] < self._start[0]        # right to left: dashed
             for r in rects:
-                it = self.scene().addRect(self._srect(self._pg, r), QtGui.QPen(QtGui.QColor(0, 120, 255), 1.5))
+                pen = QtGui.QPen(QtGui.QColor(0, 120, 255), 1.5, QtCore.Qt.DashLine if touching else QtCore.Qt.SolidLine)
+                it = self.scene().addRect(self._srect(self._pg, r), pen)
                 it.setZValue(10)
                 self._overlay.append(it)
             return
@@ -797,6 +824,9 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
         if field is not None and self.tool in ("Select", "Pan") and ev.button() == QtCore.Qt.LeftButton:
             self._fill_click(pno, self._to_pdf(pno, sp))       # a second click, not an edit of a markup under it
             return
+        if self.tool == "Link" and self.picked_link():
+            self._reset()
+            return self.edit_link()
         if self.tool == "Select":
             if self.selected and self.selected.kind == "Text":
                 if markup_shapes.is_locked(self.selected):
@@ -816,9 +846,12 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
         if self.tool in POLY_TOOLS and self._pts and self._pg is not None:
             pts, pno, t, d = list(self._pts), self._pg, self.tool, self.doc
             self._reset()
-            need = 3 if t in ("Area", "Perimeter", "Volume") else 2
+            need = 3 if t in ("Area", "Perimeter", "Volume", "Space") else 2
             if need == 3 and pts[0] == pts[-1]:
                 pts.pop()  # clicking the first snapped vertex explicitly closes the outline
+            if t == "Space":
+                self.invalidate([pno])
+                return draw_space(self, pno, pts) if len(pts) >= need else None
             if len(pts) < need or (t != 'Polyline' and not confirm_boundary(self, d, pno, pts)):
                 return self.invalidate([pno])
             c = self.color
@@ -843,6 +876,12 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
     def mouseReleaseEvent(self, ev):
         if self._mode in ('field-add', 'field-move', 'field-size'):
             return self._release_field(self.mapToScene(ev.pos()))
+        if self._mode in ('link-move', 'link-size'):
+            return self._release_link(self.mapToScene(ev.pos()))
+        if self._mode == 'rotate':
+            return self._release_rotate(self.mapToScene(ev.pos()), ev.modifiers())
+        if self._mode == 'lasso':
+            return self._release_lasso(ev.modifiers())
         if self._mode == 'vertex':
             sp = self.mapToScene(ev.pos())
             moved = dist(self._start, self._to_pdf(self._pg, sp)) * self.zoom > 1
@@ -867,7 +906,7 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
             cur = self._to_pdf(pno, sp)
             self._reset()
             if mode == 'marquee':
-                return self._marquee(pno, fitz.Rect(start, cur).normalize())
+                return self._marquee(pno, fitz.Rect(start, cur).normalize(), inside=cur[0] >= start[0])
             dx, dy = cur[0] - start[0], cur[1] - start[1]
             if abs(dx) + abs(dy) <= 0.5 or not self.selected:
                 return self._draw_selection()
@@ -1022,49 +1061,33 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
             self.status.emit(str(e))
         self._done([pno])
 
-    def _follow_link(self, pno, pt):
-        """Follow the link under the point: a page link goes to the page, a web link opens in the browser."""
-        try:
-            links = self.doc.links(pno)
-        except Exception:
-            return
-        p = self.doc._tu(pno, pt)
-        for l in links:
-            if not fitz.Rect(l["from"]).contains(p):
-                continue
-            if l["kind"] == fitz.LINK_GOTO and 0 <= l.get("page", -1) < self.doc.page_count:
-                self.goto_page(l["page"])
-                self.status.emit(f"Went to page {l['page'] + 1}.")
-            elif l["kind"] == fitz.LINK_URI:
-                uri = l.get("uri", "")
-                if uri.lower().startswith(("http://", "https://", "mailto:")):
-                    QtGui.QDesktopServices.openUrl(QtCore.QUrl(uri))
-                    self.status.emit(f"Opened {uri}")
-                else:   # a PDF can hold file: or javascript: links; they are never opened from here
-                    self.status.emit(f"Did not open the link {uri!r}: only page, web, and e-mail links are followed.")
-            else:       # launch links (a file or a program), named destinations, and anything else
-                target = l.get("file") or l.get("name") or "this target"
-                self.status.emit(f"Did not open the link ({target}): only page, web, and e-mail links are followed.")
-            return
-
     def _add_link(self, pno, r):
-        """Ask for a web address or a page number, and make the dragged region a link."""
-        text, ok = W.QInputDialog.getText(self, "Link", "Web address (https://…) or page number:")
-        text = text.strip()
+        """Ask for a page number, web address or PDF file, and make the dragged region a link."""
+        text, ok = W.QInputDialog.getText(self, "Link", "Page number, web address (https://…) or PDF file:")
+        text = text.strip().strip('"')
         if not ok or not text:
             return
-        if text.isdigit():
-            n = int(text)
-            if not 1 <= n <= self.doc.page_count:
-                return self.status.emit(f"There is no page {n}. The document has {self.doc.page_count} page(s).")
-            self.doc.add_link_goto(pno, r, n - 1)
-            return self.status.emit(f"Link to page {n} added. Click it in a PDF viewer to follow it.")
-        if text.lower().startswith("www."):
-            text = "https://" + text
-        if not text.lower().startswith(("http://", "https://", "mailto:")):
-            return self.status.emit("A link needs a page number or an address that starts with http://, https://, or mailto:")
-        self.doc.add_link_uri(pno, r, text)
-        self.status.emit(f"Link to {text} added.")
+        try:
+            if text.isdigit():
+                n = int(text)
+                if not 1 <= n <= self.doc.page_count:
+                    return self.status.emit(f"There is no page {n}. The document has {self.doc.page_count} page(s).")
+                self.doc.add_link_goto(pno, r, n - 1)
+                return self.status.emit(f"Link to page {n} added. Click it in a PDF viewer to follow it.")
+            if text.lower().endswith(".pdf") and "://" not in text:
+                path = links.resolve_file(text, self.doc.path)
+                if os.path.isabs(text):
+                    text = links.file_spec(path, self.doc.path)
+                links.add(self.doc, pno, r, {"kind": "file", "path": text, "page": 0})
+                return self.status.emit(f"Link to {text} added.")
+            try:
+                address = links.safe_address(text)
+            except ValueError:
+                return self.status.emit("A link needs a page number or an address that starts with http://, https://, or mailto:")
+            self.doc.add_link_uri(pno, r, address)
+            self.status.emit(f"Link to {address} added.")
+        except ValueError as e:
+            self.status.emit(f"Cannot add the link: {e}.")
 
     def _calibrate(self, pno, a, b):
         ln, ok = W.QInputDialog.getDouble(self, "Calibrate", "Real length of the dragged segment:", 10, 1e-6, 1e9, 3)
@@ -1188,7 +1211,10 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
             self.status.emit("Finished editing fields.")
         elif key in (qt.Key_Delete, qt.Key_Backspace) and self.field_mode:
             self.field_request.emit("delete")
+        elif key in (qt.Key_Delete, qt.Key_Backspace) and self.picked_link():
+            self.delete_link()
         elif key == qt.Key_Escape:
+            self._link = None
             idle = not self.drawing() and self._mode is None
             if idle and not self.selection and not self.tool_chest_item and self.tool not in ("Painter", "Eraser"):
                 self.escaped.emit()
@@ -1392,6 +1418,9 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
+        self._paint_grid(painter, rect)
+        self._paint_links(painter, rect)
+        self._paint_fill(painter)
         if not (self.highlight_fields or self.field_mode):
             return
         try:

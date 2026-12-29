@@ -122,3 +122,25 @@ def test_other_markup_actions_keep_the_file(tmp_path):
     d.add_rect(0, (10, 10, 40, 40))
     flattening.flatten(d)
     assert attachments.read(d, attachments.items(d)[0]) == b"Z"
+
+
+def test_flattening_everything_keeps_attached_files(tmp_path):
+    import pymupdf as fitz
+    from openrevu import attachments
+    from openrevu.core import Document
+    path, held, out = str(tmp_path / "plan.pdf"), tmp_path / "note.txt", str(tmp_path / "flat.pdf")
+    held.write_bytes(b"keep me")
+    pdf = fitz.open()
+    pdf.new_page()
+    pdf.new_page()
+    pdf.save(path)
+    d = Document(path)
+    d.add_rect(0, fitz.Rect(50, 50, 150, 150), (1, 0, 0), 2)
+    attachments.add_markup(d, 0, (300, 300), str(held))
+    d.add_rect(1, fitz.Rect(50, 50, 150, 150), (1, 0, 0), 2)
+    d.flatten()
+    d.save(out)
+    d = Document(out)
+    assert [(m.page_no, m.kind) for m in d.markups()] == [(0, "FileAttachment")]
+    assert d.markups()[0].annot.get_file() == b"keep me"
+    assert all(d.doc[i].get_drawings() for i in range(2))      # the rectangles are part of the pages now
