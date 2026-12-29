@@ -354,6 +354,7 @@ def test_radius_collinear_points_give_a_message(win):
 
 
 def test_cutout_tools_with_the_mouse(win, tmp_path):
+    win.cv.set_zoom(1.0)                 # a click is on a whole pixel: here that is a whole point
     win.doc.set_scale(FOOT)
     win.doc.add_rect_area(0, fitz.Rect(100, 100, 340, 340), subject="Area")      # 400 ft²
     win.cv.invalidate()
