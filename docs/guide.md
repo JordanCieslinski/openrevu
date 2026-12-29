@@ -107,6 +107,19 @@ Point to an icon to see its name and shortcut.
 - Tab titles name the sheet shown.
 - Closing the split closes no file: tabs from the second pane move to the first. Closing a tab asks to save only when it is the last view of a changed document.
 
+## Page layout, full screen and presentation
+
+- **View > Page layout** shows one page wide, two pages side by side, or two pages with the cover on its own. Each split pane keeps its own choice.
+- **View > Full screen** (**F11**; also **Ctrl+Cmd+F** on a Mac). **Esc** leaves once nothing is being drawn or selected.
+- **View > Presentation** (**F5**) shows one page at a time on black. Arrows, Space, Page Up/Down, the wheel and clicks turn pages; **Home**/**End** jump; **Esc** leaves. It is view only.
+
+## Flip, flatten and stamp many pages
+
+- **Flip horizontally / vertically** (right-click or **Edit**) mirrors the selected shapes, pen strokes and images; a group or selection flips as one. Text boxes, text stamps and notes only change place, so they stay readable. Measurements keep their value. Highlights and underlines cannot be flipped.
+- **Document > Flatten markups** asks which pages and which kinds of markup, and whether to flatten form fields. Right-click has **Flatten selected…**. Locked markups and redaction marks stay.
+- With **Allow unflatten**, **Document > Unflatten…** restores the markups later, even after saving. The originals stay inside the file, so do not use it to hide or permanently fix content. Without it nothing recoverable is kept. Form fields cannot be unflattened. A page rewritten since (for example by grayscale) cannot be restored.
+- **Document > Stamp pages > Apply stamp to pages…** (also in the stamp list and **Manage stamps**) puts one stamp on a range of pages: a corner, the centre, or where the selected stamp sits on this page.
+
 ## Working with large drawings
 
 Choose **View → Theme → Dark** or **Light**. OpenRevu remembers the choice without changing the PDF or its print colors. Use **Ctrl + mouse wheel** to zoom around the pointer. At high zoom the full page stays visible as a preview while the detailed area sharpens after you stop scrolling.

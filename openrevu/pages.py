@@ -539,10 +539,12 @@ class PageOps:
         for p, r in self.search(text):
             self.doc[p].add_redact_annot(self._ru(p, r), fill=fill)
             n += 1
+        from .flattening import matching
         needle = text.lower()
         for pg in self.doc:
             hits = [a.rect for a in pg.annots() or []
                     if a.type[1] != "Redact" and needle in (a.info.get("content", "") + a.info.get("subject", "")).lower()]
+            hits += matching(self, pg.number, needle)          # flattened markups that could still be restored
             for r in hits:
                 pg.add_redact_annot(r, fill=fill)
                 n += 1
@@ -552,12 +554,14 @@ class PageOps:
     def apply_redactions(self):
         """Permanently remove content under marked areas: page text, images, line art, and any annotation
         (notes, comments, stamps...) overlapping a mark."""
+        from .flattening import forget
         n = 0
         for pg in self.doc:
             marks = [a for a in pg.annots() or [] if a.type[1] == "Redact"]
             if not marks:
                 continue
             areas = [m.rect for m in marks]
+            forget(self, [pg.number])          # nothing redacted may come back with Unflatten
             for a in list(pg.annots() or []):
                 if a.type[1] != "Redact" and any(a.rect.intersects(r) for r in areas):
                     pg.delete_annot(a)
@@ -568,6 +572,10 @@ class PageOps:
 
     @mutates
     def flatten(self, annots=True, widgets=True):
+        """Permanently bake every markup and field into the pages (flattening.flatten chooses and can restore)."""
+        if annots:
+            from .flattening import forget
+            forget(self, range(len(self.doc)))
         self.doc.bake(annots=annots, widgets=widgets)
         # Markup objects still held (a selection) make MuPDF draw translucent content twice. Reload to drop them.
         self._reopen(self._snapshot())
@@ -713,8 +721,11 @@ class PageOps:
         """Save with maximum structural compression; returns (before, after) byte sizes."""
         self._store_scales()
         before = len(self.doc.tobytes())
-        self.doc.save(path, garbage=4, clean=True, deflate=True, deflate_images=True, deflate_fonts=True,
+        from .flattening import restorable
+        clean = not restorable(self)          # cleaning rewrites page content, which Unflatten needs as it is
+        self.doc.save(path, garbage=4, clean=clean, deflate=True, deflate_images=True, deflate_fonts=True,
                       **self._encryption_kwargs())
+        self._invalidate_pages()              # collecting garbage renumbers the open document too
         return before, os.path.getsize(path)
 
     # ---- forms (the engine is openrevu.forms) ----

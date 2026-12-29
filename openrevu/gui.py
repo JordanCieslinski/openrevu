@@ -19,7 +19,7 @@ from ._util import undo_step
 from .core import STATUSES, Document
 from .gui_ops import ERRORS, FIELD_LABELS, DocumentOps, FormOps, parse_pages, plain  # noqa: F401
 from .filesafety import same_file
-from . import forms, recovery, takeoff, scale_setup, markup_style, stamp_ui, workspaces
+from . import forms, recovery, takeoff, scale_setup, markup_style, stamp_ui, views, workspaces
 from .mcp_bridge import McpBridge
 from .page_panel import PageList, PageOpsUi
 from .print_ui import run_print
@@ -56,6 +56,7 @@ SHORTCUTS = {"Select": "V", "Pan": "H", "Rectangle": "R", "Ellipse": "E", "Line"
              "Radius": "Shift+R", "CutPolygon": "Shift+X", "SketchRect": "Shift+S"}
 PERSISTENT_TOOLS = {"Count", "Eraser", "Painter"}  # these stay active after each placement
 MANAGE_STAMPS = "Manage stamps…"
+STAMP_PAGES = "Apply to pages…"
 STAMPS = ["APPROVED", "REVIEWED", "REJECTED", "DRAFT", "FOR CONSTRUCTION", "VOID", "AS BUILT", "CONFIDENTIAL"]
 ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400]
 TOOL_HINTS = {
@@ -979,6 +980,8 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         self._act(e, "Duplicate markup", self.duplicate_selected, "Ctrl+D", tool_icon("duplicate"))
         self._act(e, "Delete markup", self.delete_selected, "Delete", tool_icon("delete"))
         self._act(e, "Format painter", self.start_painter, icon=tool_icon("Painter"))
+        self._act(e, "Flip horizontally", lambda: self.cv and self.cv.flip_selection(True))
+        self._act(e, "Flip vertically", lambda: self.cv and self.cv.flip_selection(False))
         e.addSeparator()
         self._act(e, "Find…", lambda: (self.show_panel("Search"), self.search_edit.setFocus()), "Ctrl+F", tool_icon("search"))
         self._act(e, "Next result", self.next_hit, "F3")
@@ -998,8 +1001,9 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         self._act(v, "Zoom out", lambda: self.cv and self.cv.set_zoom(self.cv.zoom / 1.25), "Ctrl+-", tool_icon("zoom-out"))
         self._act(v, "Fit width", lambda: self.cv and self.cv.fit_width(), "Ctrl+0", tool_icon("fit-width"))
         self._act(v, "Fit page", lambda: self.cv and self.cv.fit_page(), "Ctrl+9", tool_icon("fit-page"))
-        self._act(v, "Next page", lambda: self.cv and self.cv.goto_page(self.cv.current_page() + 1), "PgDown")
-        self._act(v, "Previous page", lambda: self.cv and self.cv.goto_page(self.cv.current_page() - 1), "PgUp")
+        self._act(v, "Next page", lambda: self.cv and self.cv.step_page(1), "PgDown")
+        self._act(v, "Previous page", lambda: self.cv and self.cv.step_page(-1), "PgUp")
+        self.views = views.Views(self, v)
         v.addSeparator()
         for i, name in enumerate(("Thumbnails", "Bookmarks", "Search", "Layers"), 1):
             self._act(v, f"{name} panel", lambda n=name: self.show_panel(n), f"Alt+{i}")
@@ -1020,10 +1024,12 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
             self._act(pages, text, fn)
         stamping = d.addMenu("Stamp pages")          # text and pictures written onto the pages themselves
         for text, fn in (("Header / footer…", self.header_footer), ("Watermark (text)…", self.watermark),
-                         ("Watermark (image)…", self.watermark_image), ("Bates numbering…", self.bates)):
+                         ("Watermark (image)…", self.watermark_image), ("Bates numbering…", self.bates),
+                         ("Apply stamp to pages…", self.apply_stamp_to_pages)):
             self._act(stamping, text, fn)
         d.addSeparator()
-        for text, fn in (("Flatten markups", self.flatten), ("Grayscale…", self.grayscale),
+        for text, fn in (("Flatten markups", self.flatten), ("Unflatten…", self.unflatten),
+                         ("Grayscale…", self.grayscale),
                          ("Apply redactions", self.apply_redactions),
                          ("Redact text matches…", self.redact_text), ("OCR (needs tesseract)…", self.ocr),
                          ("Auto-bookmark sheets", self.auto_bookmarks), ("Auto-link sheet references", self.auto_links),
@@ -1288,7 +1294,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
             a = command(text, icon, tip, fn)
             nav.add(button(a), 4, a)
         nav.separator(2)
-        pv = command("Previous page", "page-up", "Previous page (PgUp)", lambda c: c.goto_page(c.current_page() - 1))
+        pv = command("Previous page", "page-up", "Previous page (PgUp)", lambda c: c.step_page(-1))
         nav.add(button(pv), 2, pv)
         spin = pane.page_spin = W.QSpinBox(minimum=1, maximum=1)
         spin.setFixedWidth(52)
@@ -1299,7 +1305,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         pane.page_lbl = W.QLabel(" / 0 ")
         nav.add(spin)
         nav.add(pane.page_lbl, 0)          # the page total gives way only when nothing else can
-        nx = command("Next page", "page-down", "Next page (PgDown)", lambda c: c.goto_page(c.current_page() + 1))
+        nx = command("Next page", "page-down", "Next page (PgDown)", lambda c: c.step_page(1))
         nav.add(button(nx), 2, nx)
         spin.editingFinished.connect(lambda: cv() and cv().goto_page(spin.value() - 1))
 
@@ -1468,6 +1474,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         cv.tool_done.connect(self._tool_done)
         cv.tool_ended.connect(lambda: self.set_tool("Select"))
         cv.context_requested.connect(self._canvas_menu)
+        cv.escaped.connect(self.views.leave_full_screen)
         cv.form_changed.connect(lambda c=cv: self._form_filled(c))
         cv.field_mode_changed.connect(self._sync_field_actions)
         cv.field_drawn.connect(lambda kind, pno, rect, c=cv: self._field_drawn(c, kind, pno, rect))
@@ -1542,6 +1549,11 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
             self._pane_tab_changed(self.tabs)
         return True
 
+    def keyPressEvent(self, ev):
+        if ev.key() == QtCore.Qt.Key_Escape and self.isFullScreen():    # Esc from a side panel
+            return self.views.leave_full_screen()
+        super().keyPressEvent(ev)
+
     def closeEvent(self, ev):
         if self.split_open:
             # Ask about every document before closing any: Cancel leaves the split as it was.
@@ -1556,6 +1568,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
             if not self.close_view(self.canvases()[0], every_view=True):
                 return ev.ignore()
         self.mcp.stop()
+        self.views.leave_full_screen()                  # the saved layout is the windowed one
         self.prefs.set("geometry", self.saveGeometry())
         self.prefs.set("state", self.saveState())
         ev.accept()
@@ -1654,7 +1667,9 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         if self._need_doc():
             p, _ = W.QFileDialog.getSaveFileName(self, "Optimized copy", "", "PDF (*.pdf)")
             if p:
+                self.cv.select(None)                    # saving an optimized copy renumbers the open document
                 r = self._run(self.doc.optimize, p)
+                self.cv.reload()
                 if r:
                     self.statusBar().showMessage(f"{r[0]:,} to {r[1]:,} bytes")
 
@@ -1814,6 +1829,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
             for name in names:
                 box.addItem(self._stamp_icon(name), name, "library")
         box.insertSeparator(box.count())
+        box.addItem(STAMP_PAGES, "pages")
         box.addItem(MANAGE_STAMPS, "manage")
         if self._custom_stamp not in names:
             self._custom_stamp = None
@@ -1834,7 +1850,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         box = self.w_stamp
         i, text = box.currentIndex(), box.currentText()
         kind = box.itemData(i) if i >= 0 and box.itemText(i) == text else None     # typed text is its own stamp
-        if kind == "manage":
+        if kind in ("manage", "pages"):
             return
         if kind is not None:
             box.lineEdit().setCursorPosition(0)      # a long name is shown from its start
@@ -1846,7 +1862,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
 
     def _stamp_wheel(self, e):
         box = self.w_stamp                  # the wheel goes through the stamps but never opens "Manage stamps…"
-        if e.angleDelta().y() < 0 and box.currentIndex() >= box.count() - 3:
+        if e.angleDelta().y() < 0 and box.currentIndex() >= box.count() - 4:
             return e.accept()
         W.QComboBox.wheelEvent(box, e)
 
@@ -1854,6 +1870,9 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         if self.w_stamp.itemData(i) == "manage":
             self._show_stamp()
             QtCore.QTimer.singleShot(0, self.manage_stamps)       # once the list has closed
+        elif self.w_stamp.itemData(i) == "pages":
+            self._show_stamp()
+            QtCore.QTimer.singleShot(0, self.apply_stamp_to_pages)
 
     def manage_stamps(self):
         stamp_ui.manage_stamps(self)
@@ -2348,6 +2367,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         menu.addAction(tool_icon("copy"), "Copy").triggered.connect(self.copy_markup)
         menu.addAction(tool_icon("duplicate"), "Duplicate").triggered.connect(lambda: (self.copy_markup(), self.paste_markup()))
         menu.addAction(tool_icon("delete"), "Delete").triggered.connect(self.delete_selected)
+        menu.addAction("Flatten selected…").triggered.connect(lambda _=False: self.flatten(selected=True))
         menu.addSeparator()
         sm = menu.addMenu("Set status")
         round_menu(sm)

@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pymupdf as fitz
 
-from . import markup_shapes
+from . import flip, markup_shapes
 from ._util import undo_step
 from .geometry import vertex_action
 
@@ -173,6 +173,21 @@ class SelectionOps:
                 m.move(delta if horizontal else 0, 0 if horizontal else delta)
         self._edit_selection(move)
 
+    def flip_selection(self, horizontal=True):
+        if not self.selection:
+            return self.status.emit('Select a markup to flip.')
+        items, box = flip.with_leader(self.selection)
+        if box is None and any(map(flip.can_flip, items)) and not flip.changes(items):
+            return self.status.emit('Flipping would not change this markup.')
+        try:
+            mirror = flip.Flip(items, horizontal)
+        except ValueError as e:
+            return self.status.emit(str(e)[0].upper() + str(e)[1:] + '.')
+        if box is not None:                        # a callout: only its arrow goes to the other side
+            mirror.total = box.x0 + box.x1 if horizontal else box.y0 + box.y1
+            items = items[1:]
+        return self._edit_selection(mirror, items=items)
+
     def set_vertices(self, points):
         if self.single_markup():
             return self._edit_selection(lambda m: m.reshape(points), items=[self.selected])
@@ -200,5 +215,8 @@ class SelectionOps:
             for direction in ('left', 'right', 'top', 'bottom', 'horizontal', 'vertical'):
                 label = ('Distribute ' if direction in ('horizontal', 'vertical') else 'Align ') + direction
                 sub.addAction(label, lambda checked=False, d=direction: self.align_selection(d))
+        if flip.changes(self.selection):
+            menu.addAction('Flip horizontally', lambda: self.flip_selection(True))
+            menu.addAction('Flip vertically', lambda: self.flip_selection(False))
         if self._can_ungroup():
             menu.addAction('Ungroup\tCtrl+Shift+G', self.ungroup_selection)
