@@ -10,7 +10,6 @@ from PyQt5 import QtCore, QtGui, QtTest, QtWidgets as W
 
 from openrevu import appearance, glass, gui
 from openrevu.canvas import GAP, INSET
-from openrevu.reference import toggle_reference
 
 
 def pump(ms=80):
@@ -56,7 +55,7 @@ def make(monkeypatch, tmp_path):
 
 
 def area_rect(w, widget):
-    return QtCore.QRect(widget.mapTo(w.tabs, QtCore.QPoint(0, 0)), widget.size())
+    return QtCore.QRect(widget.mapTo(w.pane, QtCore.QPoint(0, 0)), widget.size())    # the active pane
 
 
 def luminance(colour):
@@ -161,11 +160,22 @@ def test_narrow_canvas_moves_controls_into_overflow_without_overlap(make, width)
 
 def test_split_view_keeps_the_bars_on_the_editable_drawing(make):
     w = make()
-    toggle_reference(w)
+    w.split_view()
     pump(150)
-    assert_clean_layout(w)
-    toggle_reference(w)
+    first, second = w.tabs, w._second
+    for pane in (first, second, first):
+        assert w.set_active_pane(pane)
+        pump(50)
+        assert_clean_layout(w)
+        other = w.other_pane(pane)
+        assert pane.glass.tools is not None and other.glass.tools is None
+        assert pane.glass.tools.parent() is pane and pane.glass.tools.isVisible()
+        assert pane.glass.nav.isVisible() and other.glass.nav.isVisible()
+        assert pane.glass.tools.surface.parent() is pane
+    w.close_split()
     pump()
+    assert first.glass.tools.isVisible() and not second.isVisible()
+    assert_clean_layout(w)
 
 
 @pytest.mark.parametrize('theme', ['light', 'dark'])

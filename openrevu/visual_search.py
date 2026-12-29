@@ -31,7 +31,7 @@ class _Picker(C.QObject):
         window.set_tool('Rectangle')
         self.cv.installEventFilter(self)
         self.cv.viewport().installEventFilter(self)
-        window.tabs.currentChanged.connect(self.cancel)
+        window.active_canvas_changed.connect(self.cancel)
         window.statusBar().showMessage('Drag a tight box around one symbol, including a little background · Esc to cancel')
         self.cv.setFocus()
 
@@ -39,7 +39,7 @@ class _Picker(C.QObject):
         if self.window._symbol_picker is not self:
             return
         self.window._symbol_picker = None
-        self.window.tabs.currentChanged.disconnect(self.cancel)
+        self.window.active_canvas_changed.disconnect(self.cancel)
         self.cv.removeEventFilter(self)
         self.cv.viewport().removeEventFilter(self)
         if self.cv.tool == 'Rectangle':

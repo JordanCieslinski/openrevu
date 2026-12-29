@@ -326,7 +326,7 @@ def test_start_page_recent_files_and_panels(app, tmp_path):
     assert w.stack.currentWidget() is w.start and w.left_dock.isHidden() and w.d_markups.isHidden()
     assert w.start.recent.item(0).text() == "No recent files"
     w.open(p); app.processEvents()
-    assert w.stack.currentWidget() is w.tabs and not w.left_dock.isHidden() and not w.d_markups.isHidden()
+    assert w.stack.currentWidget() is w.splitter and not w.left_dock.isHidden() and not w.d_markups.isHidden()
     assert w.prefs.recent() == [p]
     w.close_tab(0); app.processEvents()
     assert w.stack.currentWidget() is w.start and w.left_dock.isHidden()
@@ -446,30 +446,38 @@ def test_header_menu_lists_add_and_remove(win):
 
 
 def test_split_view_and_tab_lifetime(win, app, tmp_path):
-    from openrevu.reference import toggle_reference
-    toggle_reference(win)
-    app.processEvents()
-    ref = win.reference
-    assert ref.view.doc is win.doc and ref.view.tool == 'Pan'
-    win.cv.set_zoom(1.4)
-    win.cv.goto_page(1)
-    assert ref.view.zoom == 1.4
-    assert ref.view.verticalScrollBar().value() == win.cv.verticalScrollBar().value()
-    ref.view.set_zoom(1.1)
-    assert win.cv.zoom == 1.1
-    ref.link.setChecked(False)
-    win.cv.set_zoom(1.3)
-    assert ref.view.zoom == 1.1
+    def settle():
+        QtTest.QTest.qWait(30)
+
+    win.split_view()
+    settle()
+    left, right = win.tabs.canvas(), win._second.canvas()
+    assert right.doc is left.doc and right.tool == left.tool and win.cv is left
+    left.set_zoom(1.4)
+    assert right.zoom == 1.4
+    left.goto_page(1)                                        # a page jump moves one pane, and is then kept
+    assert right.current_page() == 0 and win.view_link.offset == -1
+    left.verticalScrollBar().setValue(left.verticalScrollBar().value() + 40)
+    before = right.verticalScrollBar().value()
+    left.verticalScrollBar().setValue(left.verticalScrollBar().value() + 25)
+    assert right.verticalScrollBar().value() - before == pytest.approx(25, abs=2) and right.current_page() == 0
+    right.set_zoom(1.1)
+    assert left.zoom == 1.1
+    win._second.sync_box.setChecked(False)
+    left.set_zoom(1.3)
+    assert right.zoom == 1.1
     path = str(tmp_path / 'other.pdf')
     d = fitz.open(); d.new_page(); d.save(path)
+    assert win.show_canvas(right)
     win.open(path)
-    app.processEvents()
-    assert ref.view.doc is not win.doc
-    ref.link.setChecked(True)
-    win.cv.set_zoom(1.25)
-    assert ref.view.zoom == 1.25
-    win.close_tab(0)
-    assert ref.view is None
+    settle()
+    assert win.cv.doc is not left.doc and win.pane is win._second
+    win._second.sync_box.setChecked(True)
+    assert win.cv.zoom == pytest.approx(left.zoom) or left.zoom == pytest.approx(win.cv.zoom)
+    left.set_zoom(1.25)
+    assert win.cv.zoom == 1.25
+    win.close_view(left)                                     # the first pane empties: one pane is left
+    assert not win.split_open and win.tabs.count() == 2 and {cv.doc.path for cv in win.canvases()} == {path, right.doc.path}
     win.close()
 
 

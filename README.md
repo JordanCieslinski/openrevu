@@ -60,9 +60,9 @@ The example below adds the other two rooms, trim and doors. Use **Spaces & legen
 
 ## Compare drawing revisions
 
-Press **F6** to pin the current drawing on the right, then switch tabs on the left. Pan and zoom together or turn off synchronization to inspect different details. In this example, the wall between the lab and studio moved **4 feet** between revisions A and B.
+Press **F6** to split the window: two panes, side by side or top and bottom, each with its own tabs, zoom and page bar, and both editable. Show two sheets of one PDF or two PDFs, pan and zoom together, or untick **Sync pan and zoom** to work on them separately. In this example, the wall between the lab and studio moved **4 feet** between revisions A and B.
 
-![Synchronized split view with the marked-up revision B on the left and the original revision A on the right](docs/split-view.png)
+![Split view with the marked-up revision B on the left and the original revision A on the right](docs/split-view.png)
 
 For a change report, use **Document → Compare with another PDF**. Match sheets by number or page position, adjust alignment, and export an overlay with editable revision clouds. Alignment corrects shifts, not rotation or scale changes.
 

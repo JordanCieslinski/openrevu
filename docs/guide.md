@@ -95,6 +95,18 @@ The window follows the Revu workflow.
 
 Point to an icon to see its name and shortcut.
 
+## Split view
+
+**View > Split view** has **Split side by side** (**Ctrl+2**), **Split top and bottom** (**Ctrl+H**, or **Ctrl+Shift+H** on a Mac) and **Open split / Close split** (**F6**). With a split open, choosing the other direction turns it.
+
+- The new pane shows the current PDF at the same page. Each pane has its own tabs, zoom and page bar.
+- Click in a pane to make it active: a blue line marks it, and the drawing tools move to it. Menus, shortcuts, panels, search, undo, save and print act on the active pane.
+- Open a file while a pane is active to open it there. Right-click a tab to move it to the other pane or to show its document in both.
+- Two views of one PDF are one document: one undo history and one saved state. A change made on one side shows on the other.
+- With **Sync pan and zoom** ticked, both panes move together and keep their page offset, so page 1 beside page 3 stays that way. Going to a page (page bar, thumbnails, bookmarks) moves only that pane and sets a new offset. When a whole set nearly fits on screen, zoom in for the two panes to show different sheets.
+- Tab titles name the sheet shown.
+- Closing the split closes no file: tabs from the second pane move to the first. Closing a tab asks to save only when it is the last view of a changed document.
+
 ## Working with large drawings
 
 Choose **View → Theme → Dark** or **Light**. OpenRevu remembers the choice without changing the PDF or its print colors. Use **Ctrl + mouse wheel** to zoom around the pointer. At high zoom the full page stays visible as a preview while the detailed area sharpens after you stop scrolling.
@@ -115,7 +127,7 @@ The main toolbar stays focused on drawing. These tools appear in menus or when y
 | Edit a selection | **Ctrl/Shift-click** to add or remove items, or drag from empty space with Shift held. **Ctrl+A** selects the current page. Nudge with arrows (Shift for a larger step). |
 | Group or align | **Ctrl+G** groups on the page; **Ctrl+Shift+G** ungroups. Right-click a selection for alignment and distribution. Properties refer to the primary markup. |
 | Reshape | Select a line or polygon and drag a vertex. Alt-click a segment to insert a vertex or a handle to remove one where supported. |
-| Compare views | **F6** pins the current PDF on the right. Switch tabs on the left. Pan and zoom together, or uncheck **Sync** for independent views. F6 closes the reference and restores side panels. |
+| Split view | **Ctrl+2** splits side by side, **Ctrl+H** top and bottom (**Ctrl+Shift+H** on a Mac); **F6** opens or closes the split. See [Split view](#split-view). |
 | Count repeated symbols | **Measure → Find and count symbols**. Box one symbol, choose pages and sensitivity, review candidates and apply the checked counts in one undo step. Use symbols of the same size and orientation. |
 | Estimate quantities | **Measure → Takeoff & estimates**, also available from the Measurements panel. |
 | Organize projects | **File → Projects & revisions** opens or creates a local `.orproj` catalog. |

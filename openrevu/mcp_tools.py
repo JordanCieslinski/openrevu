@@ -18,7 +18,6 @@ from PyQt5 import QtCore, QtWidgets as W
 
 from . import __version__, markup_shapes, scale_setup, takeoff_model, visual_match
 from ._util import undo_step
-from .canvas import Canvas
 from .core import STATUSES, UNITS, Document, Scale, _xget
 from .filesafety import PasswordRequired, same_file
 from .geometry import SnapIndex, intersection, project
@@ -280,7 +279,7 @@ class Tools:
             return "a mouse button is held down"
         if self.window._busy:
             return "the window is updating"
-        canvases = [cv for cv, _ in self._tabs()]
+        canvases = self.window.canvases()
         if any(cv._mode for cv in canvases):
             return "the user is dragging"
         if write:
@@ -301,19 +300,18 @@ class Tools:
                 return "the user is typing in the properties panel"
         return ""
 
-    def _tabs(self):
-        for i in range(self.window.tabs.count()):
-            cv = self.window.tabs.widget(i)
-            if isinstance(cv, Canvas):
-                yield cv, i
+    def _documents(self):
+        """One view of each open document, the one in the active pane where there are two."""
+        return self.window.documents()
 
     def _canvas(self, document=None):
         if document is None:
             if self.window.cv is None:
                 raise Refused("no document is open; use open_document")
             return self.window.cv
-        for cv, _ in self._tabs():
+        for cv in self._documents():
             if doc_id(cv.doc) == document:
+                cv.catch_up()
                 return cv
         raise Refused(f"no open document has the id {document!r}; see list_documents")
 
@@ -323,13 +321,10 @@ class Tools:
     def _refresh(self, cv, reload=False):
         """What Main._run does after an operation."""
         cv.reload() if reload else cv.invalidate()
-        if cv is self.window.cv:
+        if cv.doc is self.window.doc:
             self.window._after_change()
         else:
-            i = self.window.tabs.indexOf(cv)
-            title = self.window.tabs.tabText(i)
-            if cv.doc.modified and not title.startswith("*"):
-                self.window.tabs.setTabText(i, "*" + title)
+            self.window._update_titles(cv.doc)
 
     def _carry(self, doc, before):
         """Our own change does not alter page content: searches that were current stay usable."""
@@ -371,27 +366,26 @@ class Tools:
     # ---------- documents ----------
     def _describe_doc(self, cv):
         d = cv.doc
-        title = self.window.tabs.tabText(self.window.tabs.indexOf(cv)).lstrip("*")
-        return {"document": doc_id(d), "name": title, "path": d.path, "pages": d.page_count,
-                "unsaved_changes": d.modified, "active": cv is self.window.cv,
+        return {"document": doc_id(d), "name": self.window.doc_name(d), "path": d.path, "pages": d.page_count,
+                "unsaved_changes": d.modified, "active": d is self.window.doc,
                 "current_page": cv.current_page() + 1}
 
     def op_status(self):
         cv = self.window.cv
         return {"connected": True, "version": __version__, "busy": self.busy(True) or None,
-                "open_documents": sum(1 for _ in self._tabs()),
+                "open_documents": len(self._documents()),
                 "active": self._describe_doc(cv) if cv else None}
 
     def op_list_documents(self):
-        return {"documents": [self._describe_doc(cv) for cv, _ in self._tabs()]}
+        return {"documents": [self._describe_doc(cv) for cv in self._documents()]}
 
     def op_open_document(self, path):
         path = string(path, "path")
         if not os.path.isabs(path) or not path.lower().endswith(".pdf"):
             raise Refused("give the absolute path of a .pdf file")
-        for cv, i in self._tabs():
+        for cv in self._documents():
             if cv.doc.path and same_file(cv.doc.path, path):
-                self.window.tabs.setCurrentIndex(i)
+                self.window.show_canvas(cv)
                 return self._describe_doc(cv)
         if not os.path.isfile(path):
             raise Refused(f"no such file: {path}")
@@ -407,13 +401,13 @@ class Tools:
 
     def op_activate_document(self, document):
         cv = self._canvas(string(document, "document"))
-        self.window.tabs.setCurrentWidget(cv)
+        self.window.show_canvas(cv)
         return self._describe_doc(cv)
 
     def op_goto(self, page, document=None):
         cv = self._canvas(document)
         pno = self._page(cv, page)
-        self.window.tabs.setCurrentWidget(cv)
+        self.window.show_canvas(cv)
         cv.goto_page(pno)
         return self._describe_doc(cv)
 
@@ -713,7 +707,7 @@ class Tools:
 
     def finish_search(self, job, matches):
         doc = job.doc
-        cv = next((c for c, _ in self._tabs() if c.doc is doc), None)
+        cv = next((c for c in self._documents() if c.doc is doc), None)
         if cv is None or doc.revision != job.revision:
             raise Refused("the document changed during the search; run find_symbols again")
         search_id = secrets.token_hex(6)
@@ -730,7 +724,7 @@ class Tools:
 
     def op_place_symbol_counts(self, search_id, group, exclude=(), color=None):
         search = self.searches.get(string(search_id, "search_id", 40))
-        cv = search and next((c for c, _ in self._tabs() if c.doc is search["doc"]), None)
+        cv = search and next((c for c in self._documents() if c.doc is search["doc"]), None)
         if cv is None:
             raise Refused("unknown search_id; run find_symbols again")
         doc = cv.doc
@@ -1019,7 +1013,7 @@ class Tools:
         if ours:
             self._carry(doc, before)
         self._refresh(cv, reload=True)
-        if cv is self.window.cv:
+        if cv.doc is self.window.doc:
             self.window.refresh_thumbs()
             self.window.refresh_toc()
             self.window.refresh_layers()

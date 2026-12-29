@@ -130,10 +130,12 @@ class PeerDialog(W.QDialog):
         self.main.statusBar().showMessage(reason, 10000)
 
     def tick(self):
-        if self.main.cv is not self.cv:
+        if self.main.doc is not self.cv.doc:
             return self.message('Return to the review tab to sync.', 'Review paused')
-        if W.QApplication.activeModalWidget() or self.cv._mode or self.cv._start or self.cv._pts:
+        views = self.main.canvases_for(self.cv.doc)
+        if W.QApplication.activeModalWidget() or any(c._mode or c._start or c._pts for c in views):
             return
+        self.cv.catch_up()
         self.timer.stop()
         try:
             self._poll()

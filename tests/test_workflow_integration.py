@@ -3,7 +3,6 @@ from .test_gui import app, win
 from openrevu.background import apply_text, recognize, run_job
 from openrevu.core import Scale
 from openrevu.scale_prompt import confirm_boundary
-from openrevu.reference import toggle_reference
 
 
 def test_ocr_worker_and_history_without_tesseract(win):
@@ -28,13 +27,13 @@ def test_mixed_scale_warning_and_viewport_removal(win, monkeypatch):
     assert len(doc.viewports) == 1
 
 
-def test_reference_restores_panels(win, app):
+def test_split_view_leaves_the_side_panels_alone(win, app):
     win.left_dock.hide()
     for _ in range(2):
-        toggle_reference(win)
+        win.toggle_split()
         app.processEvents()
-        assert win.right_dock.isHidden()
-        assert abs(win.tabs.width() - win.reference.width()) < 10
-        toggle_reference(win)
+        assert win.split_open and win.left_dock.isHidden() and not win.right_dock.isHidden()
+        assert abs(win.tabs.width() - win._second.width()) < 10
+        win.toggle_split()
         app.processEvents()
-        assert win.left_dock.isHidden() and not win.right_dock.isHidden()
+        assert not win.split_open and win.left_dock.isHidden() and not win.right_dock.isHidden()

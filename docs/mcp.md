@@ -66,6 +66,9 @@ restart either one.
 While you are drawing, dragging, typing a comment or a form value, or a dialog or menu is open, Claude's changes are refused with a
 "busy" message and it can try again.
 
+In a split view Claude works on the active pane. A PDF shown in both panes is listed once, a change shows in both, and
+typing or drawing in either pane counts as busy.
+
 ## Tools
 
 Pages are numbered from 1. Positions are page points (1/72 inch of paper) as the page is shown, from the top left.

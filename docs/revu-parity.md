@@ -51,7 +51,7 @@ Compare are still to be checked.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Tabs, thumbnails, bookmarks, layers, search | Yes | |
-| Split view | Partly | One read-only pinned side. Next: editable, side by side or stacked |
+| Split view | Yes | Two editable panes, side by side or top and bottom, with their own tabs; synced pan and zoom keeps a page offset |
 | Sync pan and zoom | Yes | |
 | More than two splits, detached windows | Later | Revu allows 16 |
 | Side-by-side pages, full screen, presentation | Later | |

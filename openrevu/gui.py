@@ -24,7 +24,7 @@ from .mcp_bridge import McpBridge
 from .page_panel import PageList, PageOpsUi
 from .print_ui import run_print
 from .stamp_library import StampLibrary
-from .reference import toggle_reference
+from .split_view import SplitView
 from .projects import open_project
 from .peer_ui import open_review
 from .visual_search import start_search
@@ -272,7 +272,9 @@ class ThumbList(PageList):
         super().resizeEvent(ev)
 
 
-class Main(DocumentOps, FormOps, W.QMainWindow):
+class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
+    active_canvas_changed = QtCore.pyqtSignal()     # Main.cv is another canvas, or none
+
     def __init__(self, path=None, prefs=None):
         super().__init__()
         self.setWindowTitle("OpenRevu")
@@ -284,22 +286,19 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         self.chest = ToolChest()
         self.stamp_library = StampLibrary()
         self._stamp_text, self._custom_stamp = STAMPS[0], None
-        self._shown_cv = None
         self._has_measures = False                 # the open document has measurement markups
         self.mcp = McpBridge(self)                 # off until the user turns it on, at every start
         self.color = (1.0, 0.0, 0.0)
         self.fill_color = None
         self._rows: list = []
         self._hits: list = []
+        self._hits_doc = None                      # the document the search results are in
         self._busy = False
-        self.tabs = W.QTabWidget(documentMode=True, tabsClosable=True, movable=True)
         self.start = StartPage(self.prefs)
         self.stack = W.QStackedWidget()
         self.stack.addWidget(self.start)
-        self.stack.addWidget(self.tabs)
+        self.stack.addWidget(self._init_split())        # self.tabs, the first pane
         self.setCentralWidget(self.stack)
-        self.tabs.tabCloseRequested.connect(self.close_tab)
-        self.tabs.currentChanged.connect(self._tab_changed)
         self.start.open_requested.connect(self.open_dialog)
         self.start.images_requested.connect(self.new_from_images)
         self.start.file_requested.connect(self.open)
@@ -334,25 +333,38 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
     # ---------- current document ----------
     @property
     def cv(self) -> Canvas | None:
-        w = self.tabs.currentWidget()
-        return w if isinstance(w, Canvas) else None
+        return self.pane.canvas()
 
     @property
     def doc(self) -> Document | None:
         return self.cv.doc if self.cv else None
 
+    # the bars of the active pane
+    @property
+    def glass(self):
+        return self.pane.glass
+
+    @property
+    def zoom_box(self):
+        return self.pane.zoom_box
+
+    @property
+    def page_spin(self):
+        return self.pane.page_spin
+
+    @property
+    def page_lbl(self):
+        return self.pane.page_lbl
+
     def autosave_now(self) -> int:
         """Write a snapshot of every document with unsaved changes. Returns how many were written."""
         n = 0
-        for i in range(self.tabs.count()):
-            cv = self.tabs.widget(i)
-            if not isinstance(cv, Canvas):
-                continue
+        for cv in self.documents():                     # once each, however many views show it
             d = cv.doc
             if not d.modified or self._autosave_rev.get(d.recovery_id) == d.revision:
                 continue
             try:
-                recovery.write(d.recovery_id, d._snapshot(), d.path, self.tabs.tabText(i).lstrip("*"), bool(d._password))
+                recovery.write(d.recovery_id, d._snapshot(), d.path, self.doc_name(d), bool(d._password))
                 self._autosave_rev[d.recovery_id] = d.revision
                 n += 1
             except (OSError, ValueError, RuntimeError) as e:     # snapshot failures must not interrupt editing
@@ -362,7 +374,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
     def offer_recovery(self) -> int:
         """After a crash: offer to restore the documents that had unsaved changes. Returns how many were restored."""
         from .filesafety import PasswordRequired
-        own = {self.tabs.widget(i).doc.recovery_id for i in range(self.tabs.count()) if isinstance(self.tabs.widget(i), Canvas)}
+        own = {cv.doc.recovery_id for cv in self.canvases()}
         try:
             found = recovery.entries(own)
         except OSError as e:
@@ -416,7 +428,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
                 d.credential_notice = 'A recovered PDF may not retain passwords that were not supplied at open.'
             d.modified = True
             self._attach(d, f"{m['title']} (recovered)")
-            self.tabs.setTabText(self.tabs.currentIndex(), self._title())
+            self._update_titles(d)
             d.recovery_id = m["id"]              # keep the snapshot until the user saves or closes: a second crash must not lose it
             self._autosave_rev[m["id"]] = -1     # and write a fresh one (with this session's id) at the next autosave
             n += 1
@@ -440,7 +452,8 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
 
     def _run(self, fn, *a, structural=False, msg=None, **kw):
         """Run a document operation. Show errors in a dialog and refresh the window."""
-        if structural and getattr(self, 'peer_dialog', None) and self.peer_dialog.cv is self.cv:
+        if structural and getattr(self, 'peer_dialog', None) and self.peer_dialog.cv \
+                and self.peer_dialog.cv.doc is self.doc:
             W.QMessageBox.information(self, 'Peer review', 'Disconnect the review before changing the page layout.')
             return None
         if not self.commit_form():
@@ -481,8 +494,9 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
                     d.hide()
             self.start.refresh()
             self.setWindowTitle("OpenRevu")
-        if getattr(self, "glass", None):
-            self.glass.sync()
+        for pane in self.panes:
+            if pane.glass:
+                pane.glass.sync()
 
     def restoreState(self, state, version=0):
         """A layout saved by an earlier version put the property controls on a second row. Keep one row."""
@@ -936,7 +950,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         self.act_claude.setCheckable(True)
         self._act(f, "How to connect Claude…", self.show_claude_help)
         f.addSeparator()
-        self._act(f, "Close tab", lambda: self.close_tab(self.tabs.currentIndex()), "Ctrl+W")
+        self._act(f, "Close tab", lambda: self.close_tab(self.pane.currentIndex()), "Ctrl+W")
         self._act(f, "Quit", self.close, "Ctrl+Q", role=W.QAction.QuitRole)
 
         e = mb.addMenu("&Edit")
@@ -956,7 +970,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         self._act(e, "Find and count symbols…", lambda: start_search(self))
 
         v = mb.addMenu("&View")
-        self._act(v, "Toggle split view (pin current drawing)", self.toggle_split, "F6")
+        self._build_split_menu(v.addMenu("Split view"))
         self.act_snap = self._act(v, "Snap to drawing (F8)", lambda: self.cv and self.cv.set_snap_enabled(self.act_snap.isChecked()))
         self.act_snap.setCheckable(True)
         self.act_snap.setToolTip('Hold Alt to bypass snapping. Shift constrains angles to 45° increments.')
@@ -1035,12 +1049,17 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         for menu in mb.findChildren(W.QMenu):
             round_menu(menu)
 
-    def toggle_split(self):
-        toggle_reference(self)
-        view = getattr(getattr(self, "reference", None), "view", None)
-        if view:
-            view.forms_enabled = False          # the pinned view is for looking; fields are filled in the tab
-            view.set_highlight_fields(False)
+    def _build_split_menu(self, menu):
+        qt = QtCore.Qt
+        self._act(menu, "Split side by side", lambda: self.split_view(qt.Horizontal), "Ctrl+2")
+        # Command+H hides the program on a Mac
+        self._act(menu, "Split top and bottom", lambda: self.split_view(qt.Vertical),
+                  "Ctrl+Shift+H" if sys.platform == "darwin" else "Ctrl+H")
+        menu.addSeparator()
+        self.act_split = self._act(menu, "Open split", self.toggle_split, "F6")
+
+    def _sync_split_actions(self):
+        self.act_split.setText("Close split" if self.split_open else "Open split")
 
     def _build_forms_menu(self, menu):
         add = menu.addMenu("Add field")
@@ -1101,15 +1120,9 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
                 tb.widgetForAction(a).setAccessibleName(a.text())
 
         # ---- the drawing tools and the zoom/page controls float over the canvas
-        self.glass = GlassOverlay(self)
-        tools, nav = self.glass.tools, self.glass.nav
-
-        def button(action):
-            b = W.QToolButton()
-            b.setDefaultAction(action)
-            b.setIconSize(QtCore.QSize(20, 20))
-            b.setAccessibleName(action.text())
-            return b
+        self.tabs.glass = GlassOverlay(self, self.tabs)
+        tools = self.glass.tools
+        button = self._bar_button
 
         for name in ("Select", "Pan"):
             a = self._make_tool_action(name)
@@ -1140,47 +1153,8 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
             # Measure is the last to leave the bar: it is what takeoffs need.
             tools.add(btn, 2 if title == "Measure" else rank + 1, menu.menuAction())
 
-        def command(text, icon, tip, fn):
-            a = W.QAction(tool_icon(icon), text, self)
-            a.setToolTip(tip)
-            a.triggered.connect(lambda _=False, f=fn: f())
-            return a
-
-        zo = command("Zoom out", "zoom-out", f"Zoom out ({native_key('Ctrl+-')})",
-                     lambda: self.cv and self.cv.set_zoom(self.cv.zoom / 1.25))
-        nav.add(button(zo), 3, zo)
-        self.zoom_box = W.QComboBox(editable=True)
-        self.zoom_box.setFixedWidth(82)
-        self.zoom_box.addItems([f"{z}%" for z in ZOOMS])
-        self.zoom_box.setCurrentText("100%")
-        self.zoom_box.setAccessibleName("Zoom level")
-        self.zoom_box.activated.connect(lambda _i: self._zoom_from_box())
-        self.zoom_box.lineEdit().editingFinished.connect(self._zoom_from_box)
-        nav.add(self.zoom_box)
-        zi = command("Zoom in", "zoom-in", f"Zoom in ({native_key('Ctrl+=')})",
-                     lambda: self.cv and self.cv.set_zoom(self.cv.zoom * 1.25))
-        nav.add(button(zi), 3, zi)
-        for text, icon, tip, fn in (("Fit width", "fit-width", f"Fit width ({native_key('Ctrl+0')})", lambda: self.cv and self.cv.fit_width()),
-                                    ("Fit page", "fit-page", f"Fit page ({native_key('Ctrl+9')})", lambda: self.cv and self.cv.fit_page())):
-            a = command(text, icon, tip, fn)
-            nav.add(button(a), 4, a)
-        nav.separator(2)
-        pv = command("Previous page", "page-up", "Previous page (PgUp)",
-                     lambda: self.cv and self.cv.goto_page(self.cv.current_page() - 1))
-        nav.add(button(pv), 2, pv)
-        self.page_spin = W.QSpinBox(minimum=1, maximum=1)
-        self.page_spin.setFixedWidth(52)
-        self.page_spin.setButtonSymbols(W.QAbstractSpinBox.NoButtons)
-        self.page_spin.setAlignment(QtCore.Qt.AlignCenter)
-        self.page_spin.setAccessibleName("Page number")
-        self.page_spin.setToolTip("Page number")
-        self.page_lbl = W.QLabel(" / 0 ")
-        nav.add(self.page_spin)
-        nav.add(self.page_lbl, 0)          # the page total gives way only when nothing else can
-        nx = command("Next page", "page-down", "Next page (PgDown)",
-                     lambda: self.cv and self.cv.goto_page(self.cv.current_page() + 1))
-        nav.add(button(nx), 2, nx)
-        self.page_spin.editingFinished.connect(lambda: self.cv and self.cv.goto_page(self.page_spin.value() - 1))
+        self._build_nav(self.tabs)
+        self._activate.watch(self.tabs.glass.nav)
 
         # ---- Properties toolbar (beside the file buttons)
         pt = self.addToolBar("Properties")
@@ -1253,6 +1227,62 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         self._show_tool_options("Select")
 
     @staticmethod
+    def _bar_button(action):
+        b = W.QToolButton()
+        b.setDefaultAction(action)
+        b.setIconSize(QtCore.QSize(20, 20))
+        b.setAccessibleName(action.text())
+        return b
+
+    def _build_overlay(self, pane):
+        """The bars of the second pane: its own zoom and page controls. The drawing tools move to it."""
+        pane.glass = GlassOverlay(self, pane, tools=False)
+        self._build_nav(pane)
+        self._activate.watch(pane.glass.nav)
+
+    def _build_nav(self, pane):
+        """The zoom and page bar of one pane. Each control acts on the canvas of that pane."""
+        nav, button, cv = pane.glass.nav, self._bar_button, pane.canvas
+
+        def command(text, icon, tip, fn):
+            a = W.QAction(tool_icon(icon), text, self)
+            a.setToolTip(tip)
+            a.triggered.connect(lambda _=False, f=fn: cv() and f(cv()))
+            return a
+
+        zo = command("Zoom out", "zoom-out", f"Zoom out ({native_key('Ctrl+-')})", lambda c: c.set_zoom(c.zoom / 1.25))
+        nav.add(button(zo), 3, zo)
+        box = pane.zoom_box = W.QComboBox(editable=True)
+        box.setFixedWidth(82)
+        box.addItems([f"{z}%" for z in ZOOMS])
+        box.setCurrentText("100%")
+        box.setAccessibleName("Zoom level")
+        box.activated.connect(lambda _i: self._zoom_from_box(pane))
+        box.lineEdit().editingFinished.connect(lambda: self._zoom_from_box(pane))
+        nav.add(box)
+        zi = command("Zoom in", "zoom-in", f"Zoom in ({native_key('Ctrl+=')})", lambda c: c.set_zoom(c.zoom * 1.25))
+        nav.add(button(zi), 3, zi)
+        for text, icon, tip, fn in (("Fit width", "fit-width", f"Fit width ({native_key('Ctrl+0')})", lambda c: c.fit_width()),
+                                    ("Fit page", "fit-page", f"Fit page ({native_key('Ctrl+9')})", lambda c: c.fit_page())):
+            a = command(text, icon, tip, fn)
+            nav.add(button(a), 4, a)
+        nav.separator(2)
+        pv = command("Previous page", "page-up", "Previous page (PgUp)", lambda c: c.goto_page(c.current_page() - 1))
+        nav.add(button(pv), 2, pv)
+        spin = pane.page_spin = W.QSpinBox(minimum=1, maximum=1)
+        spin.setFixedWidth(52)
+        spin.setButtonSymbols(W.QAbstractSpinBox.NoButtons)
+        spin.setAlignment(QtCore.Qt.AlignCenter)
+        spin.setAccessibleName("Page number")
+        spin.setToolTip("Page number")
+        pane.page_lbl = W.QLabel(" / 0 ")
+        nav.add(spin)
+        nav.add(pane.page_lbl, 0)          # the page total gives way only when nothing else can
+        nx = command("Next page", "page-down", "Next page (PgDown)", lambda c: c.goto_page(c.current_page() + 1))
+        nav.add(button(nx), 2, nx)
+        spin.editingFinished.connect(lambda: cv() and cv().goto_page(spin.value() - 1))
+
+    @staticmethod
     def _icon_label(icon_name, tip):
         lbl = W.QLabel()
         lbl.setPixmap(tool_icon(icon_name, 18).pixmap(18, 18))
@@ -1277,19 +1307,19 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
                 a.setVisible(key == tool)
 
     def _each_canvas(self, attr, value):
-        for i in range(self.tabs.count()):
-            w = self.tabs.widget(i)
-            if isinstance(w, Canvas):
-                setattr(w, attr, value)
+        for w in self.canvases():
+            setattr(w, attr, value)
 
-    def _zoom_from_box(self):
-        if not self.cv:
+    def _zoom_from_box(self, pane=None):
+        pane = pane or self.pane
+        cv = pane.canvas()
+        if not cv:
             return
         try:
-            pct = float(self.zoom_box.currentText().strip().rstrip("%"))
+            pct = float(pane.zoom_box.currentText().strip().rstrip("%"))
         except ValueError:
-            return self._update_status_widgets()
-        self.cv.set_zoom(max(10.0, min(800.0, pct)) / 100.0 * 96 / 72)
+            return self._update_nav(pane)
+        cv.set_zoom(max(10.0, min(800.0, pct)) / 100.0 * 96 / 72)
 
     # ---------- status bar ----------
     def _build_statusbar(self):
@@ -1313,16 +1343,37 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         d, p = cv.doc, cv.current_page()
         scale_setup.update_scale_labels(self, d, p, warn=cv.tool in MEASURE_TOOLS or self._has_measures)
         self.lbl_page.setText(f"Page {p + 1} of {d.page_count}")
-        pct = round(cv.zoom * 72 / 96 * 100)
-        self.lbl_zoom.setText(f"{pct}%")
-        self.zoom_box.blockSignals(True)
-        self.zoom_box.setCurrentText(f"{pct}%")
-        self.zoom_box.blockSignals(False)
-        self.page_spin.blockSignals(True)
-        self.page_spin.setMaximum(max(1, d.page_count))
-        self.page_spin.setValue(p + 1)
-        self.page_spin.blockSignals(False)
-        self.page_lbl.setText(f" / {d.page_count} ")
+        self.lbl_zoom.setText(f"{round(cv.zoom * 72 / 96 * 100)}%")
+        self._update_nav(self.pane)
+
+    def _update_nav(self, pane):
+        """The zoom and page bar of one pane."""
+        cv = pane.canvas()
+        if not cv:
+            return
+        d = cv.doc
+        pane.zoom_box.blockSignals(True)
+        pane.zoom_box.setCurrentText(f"{round(cv.zoom * 72 / 96 * 100)}%")
+        pane.zoom_box.blockSignals(False)
+        pane.page_spin.blockSignals(True)
+        pane.page_spin.setMaximum(max(1, d.page_count))
+        pane.page_spin.setValue(cv.current_page() + 1)
+        pane.page_spin.blockSignals(False)
+        pane.page_lbl.setText(f" / {d.page_count} ")
+
+    def _canvas_moved(self, cv):
+        """A view scrolled or zoomed. It may be the one in the pane that is not active."""
+        pane = self.pane_of(cv)
+        if pane is None or pane.canvas() is not cv:
+            return
+        if pane is self.pane:
+            self._update_status_widgets()
+        else:
+            self._update_nav(pane)
+        if self.split_open:                                 # the tab names the sheet that shows
+            title = self._tab_title(cv)
+            if pane.tabText(pane.indexOf(cv)) != title:
+                pane.setTabText(pane.indexOf(cv), title)
 
 
     # ---------- tabs / files ----------
@@ -1334,11 +1385,17 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
     def open(self, path, password=None):
         from .filesafety import PasswordRequired
         path = os.fspath(path)
-        for i in range(self.tabs.count()):
-            w = self.tabs.widget(i)
-            if isinstance(w, Canvas) and same_file(w.doc.path, path):
-                self.tabs.setCurrentIndex(i)
-                return
+        already = [w for w in self.canvases() if same_file(w.doc.path, path)]
+        if already:
+            here = next((w for w in already if self.pane_of(w) is self.pane), None)
+            if here is not None:
+                self.pane.setCurrentWidget(here)
+            else:                               # open in the other pane: show the same document here too
+                view = self._make_view(already[0].doc)
+                self._add_view(self.pane, view)
+                self._update_titles(view.doc)
+                self._refit_later([view])
+            return
         while True:
             try:
                 d = Document(path, password)
@@ -1356,14 +1413,37 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
                                          'Permission flags are retained on Save, not enforced by this editor.')
 
     def _attach(self, d: Document, title):
-        cv = Canvas(d)
+        """Show a newly opened document in the active pane."""
         d.recovery_id = recovery.new_id()
+        cv = self._make_view(d)
+        pane = self.pane
+        i = pane.addTab(cv, title)
+        self._add_close_button(pane, i, cv)
+        pane.setCurrentIndex(i)
+        self._sync_central()
+        if self.split_open:
+            self._update_titles(d)
+        self.refresh_all()
+
+        def fit():                                  # start at page width, like Revu
+            if not sip.isdeleted(cv):
+                self._fit_quietly(cv)
+
+        QtCore.QTimer.singleShot(0, fit)
+        self.statusBar().showMessage(f"{title}: {d.page_count} page(s). Pick a tool from the toolbar.")
+        QtCore.QTimer.singleShot(0, lambda: self._form_notes(cv))     # after the messages about opening
+
+    def _make_view(self, d: Document) -> Canvas:
+        """A canvas on `d`, wired to the window and set up like the others. Not yet in a pane."""
+        cv = Canvas(d)
         cv.status.connect(self.statusBar().showMessage)
         cv.snap_changed.connect(self.act_snap.setChecked)
         cv.changed.connect(self._after_change)
         cv.selection_changed.connect(self._load_props)
-        cv.page_changed.connect(lambda _i: self._update_status_widgets())
-        cv.zoom_changed.connect(lambda _z: self._update_status_widgets())
+        cv.page_changed.connect(lambda _i, c=cv: self._canvas_moved(c))
+        cv.zoom_changed.connect(lambda _z, c=cv: self._canvas_moved(c))
+        cv.repainted.connect(lambda pages, c=cv: self._mirror(c, pages, False))
+        cv.reloaded.connect(lambda c=cv: self._mirror(c, None, True))
         cv.tool_done.connect(self._tool_done)
         cv.tool_ended.connect(lambda: self.set_tool("Select"))
         cv.context_requested.connect(self._canvas_menu)
@@ -1378,16 +1458,10 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         cv.color, cv.fill, cv.width, cv.opacity = self.color, self.fill_color, self.w_width.value(), self.w_opacity.value()
         cv.stamp_text, cv.count_group, cv.depth = self._stamp_text, self.w_group.text(), self.w_depth.value()
         cv.set_tool(next((n for n, a in self.tool_actions.items() if a.isChecked()), "Select"))
-        i = self.tabs.addTab(cv, title)
-        self._add_close_button(i, cv)
-        self.tabs.setCurrentIndex(i)
-        self._sync_central()
-        self.refresh_all()
-        QtCore.QTimer.singleShot(0, cv.fit_width)  # start at page width, like Revu
-        self.statusBar().showMessage(f"{title}: {d.page_count} page(s). Pick a tool from the toolbar.")
-        QtCore.QTimer.singleShot(0, lambda: self._form_notes(cv))     # after the messages about opening
+        self._activate.watch(cv)
+        return cv
 
-    def _add_close_button(self, i, cv):
+    def _add_close_button(self, pane, i, cv):
         """A close button that follows the theme (Qt's own cross is always dark)."""
         side = W.QTabBar.LeftSide if sys.platform == "darwin" else W.QTabBar.RightSide
         b = W.QPushButton(tool_icon("close", 14), "")
@@ -1397,8 +1471,9 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         b.setFocusPolicy(QtCore.Qt.NoFocus)
         b.setToolTip(f"Close tab ({native_key('Ctrl+W')})")
         b.setAccessibleName("Close tab")
-        b.clicked.connect(lambda _=False: self.close_tab(self.tabs.indexOf(cv)))
-        self.tabs.tabBar().setTabButton(i, side, b)
+        b.clicked.connect(lambda _=False: self.close_view(cv))
+        b.installEventFilter(self._activate)
+        pane.tabBar().setTabButton(i, side, b)
 
     def new_from_images(self):
         ps, _ = W.QFileDialog.getOpenFileNames(self, "Images", "", "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)")
@@ -1409,37 +1484,55 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
                 W.QMessageBox.warning(self, "OpenRevu", str(e))
 
     def close_tab(self, i):
-        if i < 0:
-            return
-        cv = self.tabs.widget(i)
+        """Close tab `i` of the active pane."""
+        if i >= 0:
+            self.close_view(self.pane.widget(i))
+
+    def _ask_to_save(self, doc) -> bool:
+        """For a document that is about to close. False: the user kept it open."""
+        if not doc.modified:
+            return True
+        r = W.QMessageBox.question(self, "Unsaved changes", "Save changes before you close?",
+                                   W.QMessageBox.Save | W.QMessageBox.Discard | W.QMessageBox.Cancel)
+        if r == W.QMessageBox.Cancel:
+            return False
+        if r != W.QMessageBox.Save:
+            return True
+        self._deselect(doc)                       # a save renumbers objects
+        return self._save(doc)
+
+    def close_view(self, cv, *, every_view=False, ask=True) -> bool:
+        """Close one tab, or every view of its document. Saving is asked about only with the last view."""
         if not self.commit_form(cv):
-            return
-        if cv.doc.modified:
-            r = W.QMessageBox.question(self, "Unsaved changes", "Save changes before you close?",
-                                       W.QMessageBox.Save | W.QMessageBox.Discard | W.QMessageBox.Cancel)
-            if r == W.QMessageBox.Cancel:
-                return
-            if r == W.QMessageBox.Save and not self._save(cv.doc):
-                return
-        if getattr(self, 'peer_dialog', None) and self.peer_dialog.cv is cv:
-            self.peer_dialog.stop('Review tab closed.')
-            self.peer_dialog.hide()
-        self._remove_recovery(cv.doc.recovery_id)
-        self._autosave_rev.pop(cv.doc.recovery_id, None)
-        if getattr(self, 'reference', None) and self.reference.source is cv:
-            self.reference.close()
-        cv.doc.clear_history()
-        self.tabs.removeTab(i)
-        cv.deleteLater()
+            return False
+        d = cv.doc
+        views = self.canvases_for(d) if every_view else [cv]
+        if len(views) == len(self.canvases_for(d)):
+            if ask and not self._ask_to_save(d):
+                return False
+            self._remove_recovery(d.recovery_id)
+            self._autosave_rev.pop(d.recovery_id, None)
+            d.clear_history()
+        for v in views:
+            self._remove_view(v)
+        self._views_removed()
         self._sync_central()
         if not self.tabs.count():
-            self._tab_changed(-1)
+            self._pane_tab_changed(self.tabs)
+        return True
 
     def closeEvent(self, ev):
-        while self.tabs.count():
-            n = self.tabs.count()
-            self.close_tab(0)
-            if self.tabs.count() == n:
+        if self.split_open:
+            # Ask about every document before closing any: Cancel leaves the split as it was.
+            for cv in self.documents():
+                if not (all(self.commit_form(v) for v in self.canvases_for(cv.doc)) and self._ask_to_save(cv.doc)):
+                    return ev.ignore()
+                cv.reload()                              # saving renumbered its objects
+            while self.canvases():
+                if not self.close_view(self.canvases()[0], every_view=True, ask=False):
+                    return ev.ignore()
+        while self.canvases():
+            if not self.close_view(self.canvases()[0], every_view=True):
                 return ev.ignore()
         self.mcp.stop()
         self.prefs.set("geometry", self.saveGeometry())
@@ -1451,6 +1544,10 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
             ev.acceptProposedAction()
 
     def dropEvent(self, ev):
+        at = self.mapToGlobal(ev.pos())
+        for pane in self.panes:                          # a file dropped on a pane opens there
+            if pane.rect().contains(pane.mapFromGlobal(at)):
+                self.set_active_pane(pane)
         for u in ev.mimeData().urls():
             if u.toLocalFile().lower().endswith(".pdf"):
                 self.open(u.toLocalFile())
@@ -1489,8 +1586,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
                     else:
                         return False
             if save_as:
-                tab = next(i for i in range(self.tabs.count()) if getattr(self.tabs.widget(i), 'doc', None) is d)
-                self.tabs.setTabText(tab, os.path.basename(path))
+                self._update_titles(d)
                 self.prefs.add_recent(path)
         except ERRORS as e:
             W.QMessageBox.warning(self, "Save failed", str(e))
@@ -1506,16 +1602,20 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         except OSError as e:
             self.statusBar().showMessage(f'Could not remove old recovery snapshot: {e}')
 
+    def _deselect(self, doc):
+        for cv in self.canvases_for(doc):
+            cv.select(None)
+
     def save(self):
         if self._need_doc():
-            self.cv.select(None)  # a save renumbers objects, so drop the selection
+            self._deselect(self.doc)  # a save renumbers objects, so drop the selection
             if self._save(self.doc):
                 self.cv.reload()
                 self._after_change()
 
     def save_as(self):
         if self._need_doc():
-            self.cv.select(None)
+            self._deselect(self.doc)
             if self._save(self.doc, save_as=True):
                 self.cv.reload()
                 self._after_change()
@@ -1565,10 +1665,8 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         grp = self.tool_to_group.get(name)
         if grp:
             self.group_buttons[grp].setDefaultAction(self.tool_actions[name])
-        for i in range(self.tabs.count()):
-            w = self.tabs.widget(i)
-            if isinstance(w, Canvas):
-                w.set_tool(name)
+        for w in self.canvases():
+            w.set_tool(name)
         self._show_tool_options(name)
         self._update_status_widgets()                       # measuring tools warn about an unset scale
         if announce:  # a silent switch keeps the result message of the tool that just finished
@@ -1631,30 +1729,20 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
             self._each_canvas(attr, value)
 
     # ---------- refresh ----------
-    def _tab_changed(self, _i):
-        old, cv = self._shown_cv, self.cv
-        if old is not cv and old is not None and not sip.isdeleted(old) and self.tabs.indexOf(old) >= 0:
-            if old.commit_text(keep_tool=True) and old.doc.modified:
-                i = self.tabs.indexOf(old)
-                self.tabs.setTabText(i, "*" + self.tabs.tabText(i).lstrip("*"))
-            if not old.forms.commit():          # stay with the field whose value was refused
-                self.tabs.setCurrentWidget(old)
-                self.commit_form(old)
-                return
-        self._shown_cv = cv
-        self._sync_field_actions()
-        self.refresh_all()
+    def _title(self):
+        """The name of the active document, starred if it has unsaved changes."""
+        d = self.doc
+        return ("*" if d and d.modified else "") + (self.doc_name(d) if d else "Untitled")
 
     # ---------- forms ----------
     def _form_filled(self, cv):
         """A value was written in `cv`, which need not be the tab in front any more."""
-        i = self.tabs.indexOf(cv)
         # while tabs switch, the current index is already the new one and the current widget still the old one
-        if cv is self.cv and i == self.tabs.currentIndex():
+        if (cv is self.cv and self.pane.indexOf(cv) == self.pane.currentIndex()) \
+                or (cv is not self.cv and self.split_open and cv.doc is self.doc):
             self._after_change()
-            return
-        if i >= 0 and cv.doc.modified and not self.tabs.tabText(i).startswith("*"):
-            self.tabs.setTabText(i, "*" + self.tabs.tabText(i))
+        else:
+            self._update_titles(cv.doc)
 
     def _sync_field_actions(self):
         self.act_edit_fields.setChecked(bool(self.cv and self.cv.field_mode == "edit"))
@@ -1665,12 +1753,12 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
     def _toggle_highlight(self):
         on = self.act_highlight.isChecked()
         self.prefs.set("highlight_fields", "on" if on else "off")
-        for i in range(self.tabs.count()):
-            self.tabs.widget(i).set_highlight_fields(on)
+        for cv in self.canvases():
+            cv.set_highlight_fields(on)
 
     def _form_notes(self, cv):
         """Once for each document: what OpenRevu cannot do with its form."""
-        if sip.isdeleted(cv) or self.tabs.indexOf(cv) < 0:
+        if sip.isdeleted(cv) or self.pane_of(cv) is None:
             return
         try:
             if forms.is_dynamic_xfa(cv.doc):
@@ -1831,26 +1919,17 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
 
     def _after_change(self):
         takeoff.refresh(self)
-        if getattr(self, 'reference', None):
-            self.reference.refresh()
+        self._catch_up_views()
         if self.doc:
             self.act_arch.setChecked(self.doc.unit_style == "feet-inches")  # undo and redo can change the style
         self.refresh_sheets()
         self.refresh_markups()
         self._load_props()
         self._update_status_widgets()
-        if self.cv:
-            self.tabs.setTabText(self.tabs.currentIndex(), self._title())
-
-    def _title(self):
-        d = self.doc
-        if d and d.path:
-            name = os.path.basename(d.path)
-        elif d and getattr(d, "suggested_path", None):
-            name = os.path.basename(d.suggested_path) + " (recovered)"     # restored after a crash, not saved yet
-        else:
-            name = "Untitled"
-        return ("*" if d.modified else "") + name
+        if self.split_open:
+            self._update_titles()
+        elif self.cv:
+            self._update_titles(self.doc)
 
     def refresh_all(self):
         self.act_snap.setChecked(bool(self.cv and self.cv.snap_enabled))
@@ -2469,7 +2548,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
     def do_search(self):
         if not self._need_doc() or not self.search_edit.text():
             return
-        self._hits = self.doc.search(self.search_edit.text())
+        self._hits, self._hits_doc = self.doc.search(self.search_edit.text()), self.doc
         self.search_list.clear()
         for p, r in self._hits:
             self.search_list.addItem(f"Page {p + 1}   ({r.x0:.0f}, {r.y0:.0f})")
@@ -2480,6 +2559,10 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
 
     def _goto_hit_idx(self, i):
         p, r = self._hits[i]
+        if self.split_open:
+            if self.doc is not self._hits_doc:
+                return self.statusBar().showMessage("These results are from another PDF. Press Enter to search this one.")
+            self.cv.set_hits(self._hits)
         self.search_list.setCurrentRow(i)
         self.cv.goto_page(p, max(0, r.y0 - 100))
 

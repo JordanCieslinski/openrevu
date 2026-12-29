@@ -14,7 +14,6 @@ from openrevu.gui import Main
 from openrevu.peer_ui import open_review
 from openrevu.project_db import Project
 from openrevu.projects import ProjectDialog
-from openrevu.reference import toggle_reference
 from openrevu.takeoff import Assembly, add_space, open_workspace, set_assembly
 
 OUT = Path(__file__).resolve().parent
@@ -208,9 +207,12 @@ def capture(app, temp):
     QtCore.QTimer.singleShot(100, summary)
     w.show_summary()
     w.cv.goto_page(0); w.open(str(old)); settle()
-    toggle_reference(w); w.tabs.setCurrentIndex(0); w.resize(1580, 663)
-    settle(); w.cv.fit_page(); w.cv.goto_page(0); w.statusBar().clearMessage()
-    snap(w, 'split-view'); toggle_reference(w)
+    w.show_in_other_pane(w.cv, move=True); w.left_dock.hide(); w.right_dock.hide(); w.resize(1580, 663); settle()
+    w.set_active_pane(w.tabs)
+    for pane in reversed(w.panes):
+        pane.canvas().fit_width(); pane.canvas().goto_page(0)
+    settle(); w.statusBar().clearMessage()
+    snap(w, 'split-view'); w.close_split()
     project = Project(str(temp/'Riverbend.orproj'))
     first = project.add(old, 'A'); project.add(new, 'B', previous=first)
     dlg = ProjectDialog(w, project, 'Riverbend'); dlg.resize(920, 362)

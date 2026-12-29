@@ -1,5 +1,5 @@
 """Modeless takeoff workspace. Call refresh(window) on edits and render_legends(doc) before save."""
-from PyQt5 import QtCore, QtWidgets as W
+from PyQt5 import QtCore, QtWidgets as W, sip
 import pymupdf as fitz
 
 from .takeoff_model import (HEADERS, SUMMARY_HEADERS, Assembly, add_legend, add_space, assemblies,
@@ -108,7 +108,7 @@ class Workspace(W.QDialog):
         bar.addWidget(_button('Excel…', self._excel))
         bar.addWidget(_button('Export CSV…', self._export))
         bar.addWidget(_button('Close', self.close))
-        window.tabs.currentChanged.connect(self._tab_changed)
+        window.active_canvas_changed.connect(self._tab_changed)
 
     def _tab(self, title, hint, *widgets):
         panel = W.QWidget()
@@ -133,7 +133,7 @@ class Workspace(W.QDialog):
     def _watch(self, canvas):
         if canvas is self.watched:
             return
-        if self.watched is not None:
+        if self.watched is not None and not sip.isdeleted(self.watched):
             self.watched.changed.disconnect(self._canvas_changed)
         self.watched = canvas
         if canvas is not None:

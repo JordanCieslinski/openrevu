@@ -61,6 +61,10 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
     field_moved = QtCore.pyqtSignal(object, object)       # Field, new visual rect
     field_request = QtCore.pyqtSignal(str)                # "properties" or "delete", for the picked field
     field_menu = QtCore.pyqtSignal(object, QtCore.QPoint)
+    moved = QtCore.pyqtSignal()            # the user scrolled or zoomed
+    jumped = QtCore.pyqtSignal()           # the view went to a page
+    repainted = QtCore.pyqtSignal(object)  # drawn again after a change: the pages, or None for all
+    reloaded = QtCore.pyqtSignal()         # laid out again after a change
 
     def __init__(self, doc: Document):
         super().__init__()
@@ -98,6 +102,9 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._last = None
         self._cur_page = 0
         self._zooming = False  # scrollbar values are transient during preview and layout
+        self._quiet = 0        # while set, scrolling is not the user's and is not passed on
+        self._seen = None      # the document state that is on screen
+        self._page_ids: list = []
         self._wheel_zoom = None
         self._settle_timer = QtCore.QTimer(self, singleShot=True, interval=ZOOM_SETTLE_MS)
         self._settle_timer.timeout.connect(self._settle_wheel_zoom)
@@ -116,6 +123,8 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self.view_changed.connect(self._place_editor)
         self.horizontalScrollBar().valueChanged.connect(self.render_visible)
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
+        for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
+            bar.valueChanged.connect(self._moved_by_user)
         self.relayout()
         self.set_tool("Select")
 
@@ -161,8 +170,11 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._overlay.clear()
         self._hit_items.clear()
         self._rects = []
+        self._page_ids = []
+        self._seen = self._stamp()
         y, maxw = GAP, 0
         for p in self.doc.doc:
+            self._page_ids.append(p.xref)
             w, h = p.rect.width * self.zoom, p.rect.height * self.zoom
             self._rects.append(QtCore.QRectF(0, y, w, h))
             y += h + GAP
@@ -242,9 +254,19 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             self._drop_page(i)
         self.render_visible()
         self._draw_selection()
+        self._seen = self._stamp()
+        self.repainted.emit(pages)
 
     def reload(self):
         """Layout changed (pages added/removed/rotated/zoomed)."""
+        self._quiet += 1
+        try:
+            self._reload()
+        finally:
+            self._quiet -= 1
+        self.reloaded.emit()
+
+    def _reload(self):
         self._reset()
         self._snap_index = self._snap_page = None
         if self.selection:
@@ -253,6 +275,58 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             self.selection_changed.emit()
         self.picked = self.picked_field()
         self.relayout()
+
+    # ---------- a second view of the same document ----------
+    def _stamp(self):
+        return self.doc.generation, self.doc.revision
+
+    def stale(self) -> bool:
+        """The document changed and this view has not drawn it yet."""
+        return self._seen != self._stamp()
+
+    def catch_up(self):
+        if self.stale():
+            self.follow()
+
+    def follow(self, pages=None, structural=False):
+        """Draw a change that was made through another view. No handle from before it is kept."""
+        keys = [(m.page_no, m._xref) for m in self.selection]
+        self.selection = ()
+        self._quiet += 1
+        try:
+            if structural or self._seen[0] != self.doc.generation:
+                old, page = self._page_ids, self._cur_page
+                offset = self.verticalScrollBar().value() - self._rects[page].top() if self._rects else 0
+                self._painter = None
+                self.reload()
+                self._stay_on(old, page, offset)
+            else:
+                self.invalidate(pages)
+                found = {}
+                for pno in {pno for pno, _ in keys}:
+                    found.update({(pno, m.xref): m for m in self.doc.markups(page_no=pno)})
+                self.selection = self._primary_last([found[k] for k in keys if k in found])
+                self._draw_selection()
+        finally:
+            self._quiet -= 1
+        self.viewport().update()
+
+    def _stay_on(self, old, page, offset):
+        """Keep showing the same sheet after pages were added, removed or moved."""
+        new = self._page_ids
+        if new == old or page >= len(old) or not (set(new) <= set(old) or set(old) <= set(new)):
+            return
+        if old[page] in new:
+            page = new.index(old[page])
+        else:                                           # it was deleted: the page now in its place
+            page, offset = min(page, len(new) - 1), -GAP - INSET
+        self.verticalScrollBar().setValue(int(self._rects[page].top() + offset))
+        self._cur_page = page
+        self.render_visible()
+
+    def _moved_by_user(self):
+        if not (self._zooming or self._quiet):
+            self.moved.emit()
 
     def _on_scroll(self):
         if self._zooming:
@@ -267,16 +341,26 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
                 break
 
     def resizeEvent(self, e):
-        super().resizeEvent(e)
-        self.render_visible()
+        self._quiet += 1
+        try:
+            super().resizeEvent(e)
+            self.render_visible()
+        finally:
+            self._quiet -= 1
 
     def goto_page(self, i, y_offset=0.0):
         self._settle_wheel_zoom()
         i = max(0, min(len(self._rects) - 1, i))
-        self.verticalScrollBar().setValue(int(self._rects[i].top() - GAP - INSET + y_offset * self.zoom))
+        self._quiet += 1
+        try:
+            self.verticalScrollBar().setValue(int(self._rects[i].top() - GAP - INSET + y_offset * self.zoom))
+        finally:
+            self._quiet -= 1
         self._cur_page = i
         self.render_visible()
         self.page_changed.emit(i)
+        if not self._quiet:
+            self.jumped.emit()
 
     def current_page(self) -> int:
         return self._cur_page
@@ -315,6 +399,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             self._zooming = False
         self._on_scroll()
         self.zoom_changed.emit(self.zoom)
+        self._moved_by_user()
 
     def fit_page(self):
         if self.doc.page_count:

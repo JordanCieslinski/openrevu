@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 
-from PyQt5 import QtCore, QtGui, QtWidgets as W
+from PyQt5 import QtCore, QtGui, QtWidgets as W, sip
 
 from . import glass, icons
 from .canvas import Canvas
@@ -71,11 +71,16 @@ class HistoryCanvas(Canvas):
         target = source.pop()
         if self.zoom != target.zoom:
             self.set_zoom(target.zoom)
-        self.horizontalScrollBar().setValue(target.x)
-        self.verticalScrollBar().setValue(target.y)
+        self._quiet += 1
+        try:
+            self.horizontalScrollBar().setValue(target.x)
+            self.verticalScrollBar().setValue(target.y)
+        finally:
+            self._quiet -= 1
         self._cur_page = target.page
         self.render_visible()
         self.page_changed.emit(target.page)
+        self.jumped.emit()
         self.history_changed.emit()
 
 
@@ -184,8 +189,9 @@ def _apply(window, base_style, name):
         window._paint_swatch(window.btn_fill, None)
     for canvas in window.findChildren(Canvas):
         canvas.apply_theme()
-    if getattr(window, 'glass', None):
-        window.glass.apply_theme()
+    for pane in window.panes:
+        if pane.glass:
+            pane.glass.apply_theme()
     if changed:
         _refresh_icons(window, t)
 
@@ -206,14 +212,14 @@ def install(window, view_menu):
 
     def switch_tab():
         nonlocal active
-        if active is not None:
+        if active is not None and not sip.isdeleted(active):
             active.history_changed.disconnect(sync)
         active = window.cv
         if active is not None:
             active.history_changed.connect(sync)
         sync()
 
-    window.tabs.currentChanged.connect(switch_tab)
+    window.active_canvas_changed.connect(switch_tab)
     switch_tab()
     view_menu.addSeparator()
     menu = view_menu.addMenu('Theme')
@@ -242,10 +248,10 @@ def install(window, view_menu):
 
     def toggle(on):
         window.prefs.set('reduce_transparency', 'on' if on else 'off')
-        overlay = getattr(window, 'glass', None)
-        if overlay:
-            overlay.auto_opaque = False
-            overlay.apply_theme()
+        for pane in window.panes:
+            if pane.glass:
+                pane.glass.auto_opaque = False
+                pane.glass.apply_theme()
 
     reduce.toggled.connect(toggle)
     _apply(window, base_style, saved)

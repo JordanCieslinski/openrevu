@@ -402,15 +402,16 @@ class GlassPanel(W.QWidget):
 
 
 class GlassOverlay(QtCore.QObject):
-    """Keeps the bars over the current canvas and refreshes their blur."""
+    """Keeps the bars over the current canvas of one pane and refreshes their blur.
 
-    def __init__(self, window):
+    Each pane has a zoom and page bar. There is one bar of drawing tools: the overlay of the active pane has it."""
+
+    def __init__(self, window, area, *, tools=True):
         super().__init__(window)
         self.window = window
-        self.area = window.tabs
-        self.tools = GlassPanel(self.area, "Drawing tools")
+        self.area = area
+        self.tools = GlassPanel(self.area, "Drawing tools") if tools else None
         self.nav = GlassPanel(self.area, "Zoom and page")
-        self.panels = (self.tools, self.nav)
         self.canvas = None
         self.budget_ms = BUDGET_MS
         self.auto_opaque = False
@@ -420,9 +421,20 @@ class GlassOverlay(QtCore.QObject):
         self._timer = QtCore.QTimer(self, singleShot=True)
         self._timer.timeout.connect(self.refresh)
         self.area.installEventFilter(self)
-        window.tabs.currentChanged.connect(self.sync)
+        area.currentChanged.connect(self.sync)
         for panel in self.panels:
             panel.set_shown(False)
+
+    @property
+    def panels(self):
+        return tuple(p for p in (self.tools, self.nav) if p is not None)
+
+    def adopt(self, tools):
+        """Take over the drawing tools from the other pane."""
+        tools.surface.setParent(self.area)
+        tools.setParent(self.area)
+        tools.surface._key = None
+        self.tools = tools
 
     @property
     def opaque(self) -> bool:
@@ -434,7 +446,7 @@ class GlassOverlay(QtCore.QObject):
 
     def sync(self, *_):
         """Follow the current tab: show the bars over its canvas, or hide them on the start page."""
-        cv = self.window.cv
+        cv = self.area.canvas()
         old = self._live_canvas()
         if cv is not old:
             if old is not None:
@@ -467,6 +479,8 @@ class GlassOverlay(QtCore.QObject):
         width, height = vp.width(), vp.height()
         for panel, y in ((self.tools, origin.y() + INSET),
                          (self.nav, origin.y() + max(INSET, height - HEIGHT - INSET))):
+            if panel is None:                   # the drawing tools are in the other pane
+                continue
             used = panel.fit(max(HEIGHT, width - 2 * INSET))
             panel.place(origin.x() + max(0, (width - used) // 2), y, used)
         self.schedule()
@@ -631,6 +645,19 @@ def _check_rules(t) -> str:
     return rules
 
 
+def _sync_box_rules(t) -> str:
+    """The split view's sync box: outlined, so that it shows on the tab strip in both themes."""
+    rules = f"""
+    QCheckBox#paneSync::indicator {{ width: 12px; height: 12px; border: 1px solid {t.muted}; border-radius: 3px;
+        background: {t.panel}; }}"""
+    check = _icon_file("check", t.ink)
+    if check:
+        rules += f"""
+    QCheckBox#paneSync::indicator:checked {{ image: url("{check}"); }}"""
+        return rules
+    return ""                            # without the tick image Qt draws its own box
+
+
 def stylesheet(t, name: str) -> str:
     """Qt stylesheet for a theme. t is the appearance module's colour set."""
     dark = name == "dark"
@@ -686,6 +713,10 @@ def stylesheet(t, name: str) -> str:
     QDockWidget > QWidget {{ background: {t.chrome}; color: {t.text}; }}
 
     QTabWidget::pane {{ border: 0; }}
+    QFrame#paneAccent {{ background: {t.accent}; border: 0; }}
+    QSplitter#panes::handle:horizontal {{ background: {_hairline(t, 1, 0)}; }}
+    QSplitter#panes::handle:vertical {{ background: {_hairline(t, 0, 1)}; }}
+    QTabWidget[inactivePane="true"] QTabBar::tab:selected {{ background: transparent; color: {t.muted}; }}
     QTabWidget#sideTabs::pane {{ border-left: 1px solid {hair}; }}
     QTabBar {{ background: transparent; qproperty-drawBase: 0; }}
     QTabBar::tab {{ background: transparent; color: {t.muted}; border: 0; border-radius: {r}px;
@@ -702,6 +733,7 @@ def stylesheet(t, name: str) -> str:
     QMenu::icon {{ padding-left: 6px; }}
     QMenu::separator {{ height: 1px; background: {hair}; margin: 4px 8px; }}
     {_check_rules(t)}
+    {_sync_box_rules(t)}
     QToolTip {{ background: {t.panel}; color: {t.text}; border: 1px solid {edge}; padding: 4px 6px; }}
 
     QPushButton {{ background: {t.raised}; color: {t.text}; border: 1px solid transparent; border-radius: {r}px;

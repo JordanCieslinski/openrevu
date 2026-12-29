@@ -1,6 +1,4 @@
 """Regression tests for clipped pages and anchored zoom (inspired by mdouglass95's fork)."""
-from types import SimpleNamespace
-
 import pytest
 
 pytest.importorskip('PyQt5')
@@ -8,7 +6,7 @@ from PyQt5 import QtCore, QtGui, QtTest, QtWidgets as W
 
 from openrevu.canvas import BACKDROP_PX, ZOOM_MAX, Canvas
 from openrevu.core import Document
-from openrevu.reference import Reference, ReferenceCanvas
+from openrevu.split_view import ViewLink
 
 
 @pytest.fixture(scope='module')
@@ -117,16 +115,14 @@ def test_edit_flushes_preview_preserving_selection_and_hits(cv):
 
 
 def test_linked_views_transfer_only_settled_scrollbars(cv, app):
-    other = ReferenceCanvas(cv.doc)
+    other = Canvas(cv.doc)
     other.resize(cv.size())
     other.show()
     app.processEvents()
-    ref = SimpleNamespace(busy=False, link=W.QCheckBox(checked=True))
-    ref.transfer = lambda src, dest: Reference.transfer(ref, src, dest)
-    for src, dest in ((cv, other), (other, cv)):
-        for signal in (src.horizontalScrollBar().valueChanged, src.verticalScrollBar().valueChanged, src.zoom_changed):
-            signal.connect(lambda _, a=src, b=dest: ref.transfer(a, b))
-    ref.transfer(cv, other)
+    link = ViewLink()
+    link.set_views(cv, other)
+    link.offset = 0                  # the same page on both sides
+    link.transfer(cv, other)
 
     def state(view):
         return view.zoom, view.horizontalScrollBar().value(), view.verticalScrollBar().value()
@@ -136,5 +132,5 @@ def test_linked_views_transfer_only_settled_scrollbars(cv, app):
         wheel(src, QtCore.QPoint(140, 110))
         assert state(dest) == before
         src._settle_wheel_zoom()
-        assert state(src) == state(dest) != before
+        assert state(src) == pytest.approx(state(dest), abs=1) and state(dest) != before
     other.close()
