@@ -1,22 +1,163 @@
-"""Banded printing adapted from mdouglass95/openrevu, commits 48506f6 and c023b0b."""
+"""Banded printing adapted from mdouglass95/openrevu, commits 48506f6 and c023b0b.
+
+`plan` decides where each page goes on the paper; the print dialog's preview and `print_document` both use it.
+All positions are in points (1/72 inch) from the top left corner of the paper, so actual size is physically true
+whatever the printer's margins are."""
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Callable
 
 import pymupdf as fitz
-from PyQt5 import QtGui, QtPrintSupport
+from PyQt5 import QtCore, QtGui, QtPrintSupport
 
 # Pixels for one page are rendered in horizontal bands of at most this many bytes (RGB), so a plotter
 # sheet at full printer resolution never needs the whole page in memory at once.
 BAND_BYTES = 32 * 2 ** 20
+MAX_DPI = 600              # sharp on any printer; a finer printer scales these pixels up
+CONTENT = ("markups", "document", "annotations")   # with markups, without them, or only markups and form fields
+_m = fitz.mupdf
 
 
-def _bands(page: fitz.Rect, zoom: float) -> list[fitz.Rect]:
-    """Split `page` into horizontal strips (in page points) whose pixmaps at `zoom` stay under BAND_BYTES."""
-    width, height = math.ceil(page.width * zoom), math.ceil(page.height * zoom)
+@dataclass
+class Sheet:
+    """One side of paper."""
+    page: int
+    landscape: bool
+    zoom: float                  # 1.0 prints the page at its real size
+    x: float                     # where the page's top left corner lands on the paper
+    y: float
+    area: fitz.Rect              # the part of the paper that can be printed
+    paper: tuple                 # (width, height)
+    clipped: bool = False        # part of the page does not print
+
+    def region(self, page_rect: fitz.Rect) -> fitz.Rect:
+        """The part of the page (in page points) that is on this sheet."""
+        shown = (self.area - (self.x, self.y, self.x, self.y)) * fitz.Matrix(1 / self.zoom, 1 / self.zoom)
+        return shown & page_rect
+
+
+def paper_geometry(printer) -> dict:
+    """{landscape: (paper size, printable rect)} for both orientations of the printer's paper."""
+    out = {}
+    for landscape in (False, True):
+        layout = QtGui.QPageLayout(printer.pageLayout())
+        layout.setOrientation(QtGui.QPageLayout.Landscape if landscape else QtGui.QPageLayout.Portrait)
+        full = layout.fullRect(QtGui.QPageLayout.Point)
+        m = layout.margins(QtGui.QPageLayout.Point)
+        out[landscape] = ((full.width(), full.height()),
+                          fitz.Rect(m.left(), m.top(), full.width() - m.right(), full.height() - m.bottom()))
+    return out
+
+
+def _place(page: int, size: fitz.Rect, landscape: bool, geometry, scale, tile, overlap) -> list[Sheet]:
+    paper, area = geometry[landscape]
+    fit = min(area.width / size.width, area.height / size.height)
+    zoom = {"fit": fit, "shrink": min(1.0, fit), "actual": 1.0}.get(scale)
+    if zoom is None:
+        if not isinstance(scale, (int, float)) or not 1 <= scale <= 1000:
+            raise ValueError("the print size must be between 1% and 1000%")
+        zoom = scale / 100
+    w, h = size.width * zoom, size.height * zoom
+    over = w > area.width + .5 or h > area.height + .5
+    if tile and over:
+        step = area.width - overlap, area.height - overlap
+        cols = max(1, math.ceil((w - overlap - .5) / step[0]))
+        rows = max(1, math.ceil((h - overlap - .5) / step[1]))
+        return [Sheet(page, landscape, zoom, area.x0 - c * step[0], area.y0 - r * step[1], area, paper)
+                for r in range(rows) for c in range(cols)]
+
+    def centre(length, sheet, lo, hi):
+        # Centred on the paper, so a page the size of the paper lands exactly on it whatever the margins are.
+        # A page that fits inside the printable area is moved into it.
+        middle = (sheet - length) / 2
+        return middle if length > hi - lo + .5 else min(max(middle, lo), hi - length)
+
+    return [Sheet(page, landscape, zoom, centre(w, paper[0], area.x0, area.x1),
+                  centre(h, paper[1], area.y0, area.y1), area, paper, over)]
+
+
+def plan(doc, pages, geometry, *, scale="fit", auto_rotate=True, landscape=False, tile=False,
+         overlap=18.0) -> list[Sheet]:
+    """The sheets for `pages`. `scale` is "fit", "shrink" (only if too large), "actual" or a percentage.
+    With auto_rotate each sheet is turned to suit its page; otherwise `landscape` applies to all of them."""
+    sheets = []
+    for i in pages:
+        size = doc.doc[i].rect
+        if not auto_rotate:
+            ways = [landscape]
+        else:
+            ways = [size.width > size.height]
+            if tile:
+                ways.append(not ways[0])          # whichever takes fewer sheets
+        sheets += min((_place(i, size, way, geometry, scale, tile, overlap) for way in ways), key=len)
+    return sheets
+
+
+def scale_notes(doc, sheets) -> list[str]:
+    """What the user should know before printing: cut-off content, and drawings that will not be to scale."""
+    notes = []
+    cut = sorted({s.page + 1 for s in sheets if s.clipped})
+    if cut:
+        listed = ", ".join(map(str, cut[:8])) + ("…" if len(cut) > 8 else "")
+        notes.append(f"Parts of page{'s' if len(cut) > 1 else ''} {listed} are outside the printable area and will be cut off.")
+    scaled = {p for p, _rect, _scale in doc.viewports} | set(doc.page_scales)
+    percents = sorted({round(s.zoom * 100) for s in sheets
+                       if abs(s.zoom - 1) > .005 and (doc.default_scale_explicit or s.page in scaled)})
+    if percents:
+        shown = f"{percents[0]}%" if len(percents) == 1 else f"{percents[0]}% to {percents[-1]}%"
+        notes.append(f"Printed at {shown}: do not scale from this print.")
+    return notes
+
+
+def parse_range(text: str, count: int) -> list[int]:
+    """'1-3, 7, 10-' -> 0-based page numbers, in the order given, without repeats."""
+    out: list[int] = []
+    for part in text.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        first, dash, last = (v.strip() for v in part.partition("-"))
+        try:
+            a = int(first) if first else 1 if dash and last else None
+            b = int(last) if last else count if dash and first else a if not dash else None
+        except ValueError:
+            a = b = None
+        if a is None or b is None:
+            raise ValueError(f"{part!r} is not a page or a range such as 3-5")
+        if not 1 <= a <= b <= count:
+            raise ValueError(f"{part!r} is outside pages 1-{count}")
+        out += range(a - 1, b)
+    if not out:
+        raise ValueError("type the pages to print, for example 1-3, 7, 10-")
+    return list(dict.fromkeys(out))
+
+
+def render(doc, pno: int, zoom: float, clip: fitz.Rect, content: str = "markups") -> fitz.Pixmap:
+    """RGB pixels of `clip` (page points) at `zoom`, with the chosen content."""
+    if content == "markups":
+        return doc.render(pno, zoom, clip=clip)
+    if content not in CONTENT:
+        raise ValueError(f"unknown print content {content!r}")
+    page = doc._page(pno)
+    pix = fitz.Pixmap(fitz.csRGB, (clip * fitz.Matrix(zoom, zoom)).irect, False)
+    pix.clear_with(255)
+    device = _m.fz_new_draw_device(_m.FzMatrix(), pix.this)
+    matrix, cookie = _m.FzMatrix(zoom, 0, 0, zoom, 0, 0), _m.FzCookie()
+    first = _m.fz_run_page_contents if content == "document" else _m.fz_run_page_annots
+    first(page.this, device, matrix, cookie)
+    _m.fz_run_page_widgets(page.this, device, matrix, cookie)     # filled-in values print either way
+    _m.fz_close_device(device)
+    return pix
+
+
+def _bands(region: fitz.Rect, zoom: float) -> list[fitz.Rect]:
+    """Split `region` into horizontal strips (in page points) whose pixmaps at `zoom` stay under BAND_BYTES."""
+    width = math.ceil(region.width * zoom) + 1
+    top, bottom = math.floor(region.y0 * zoom), math.ceil(region.y1 * zoom)
     rows = max(1, BAND_BYTES // (3 * width))
-    return [fitz.Rect(0, top / zoom, page.width, min(top + rows, height) / zoom) for top in range(0, height, rows)]
+    return [fitz.Rect(region.x0, y / zoom, region.x1, min(y + rows, bottom) / zoom) for y in range(top, bottom, rows)]
 
 
 def chosen_pages(printer, page_count: int, current: int) -> list[int]:
@@ -31,37 +172,67 @@ def chosen_pages(printer, page_count: int, current: int) -> list[int]:
     return list(range(page_count))
 
 
-def print_document(printer, doc, progress: Callable[[int, int], bool] | None = None, pages=None) -> bool:
-    """Draw the `pages` of `doc` (0-based page numbers; default: every page) onto `printer`, one page per sheet,
-    scaled to fit the printable area at the printer's resolution.
+def print_document(printer, doc, progress: Callable[[int, int], bool] | None = None, pages=None, *,
+                   scale="fit", content="markups", auto_rotate=True, tile=False, overlap=18.0) -> bool:
+    """Draw the `pages` of `doc` (0-based page numbers; default: every page) onto `printer`, at the printer's
+    resolution. See `plan` for `scale`, `auto_rotate` and `tile`, and CONTENT for `content`. Colour or gray,
+    copies, duplex and paper come from the printer.
 
     `progress(done, total)` is called before the first band and after each one; it returns False to cancel.
     Returns False if cancelled (the print job is aborted), True otherwise."""
-    vp = printer.pageRect(QtPrintSupport.QPrinter.DevicePixel).toRect()
-    plan = []
-    for i in range(doc.page_count) if pages is None else pages:
-        page = doc.doc[i].rect
-        zoom = min(vp.width() / page.width, vp.height() / page.height)
-        plan.append((i, zoom, _bands(page, zoom)))
-    total = sum(len(b) for _, _, b in plan)
+    P = QtPrintSupport.QPrinter
+    geometry = paper_geometry(printer)
+    orientation, full_page = printer.pageLayout().orientation(), printer.fullPage()
+    sheets = plan(doc, range(doc.page_count) if pages is None else pages, geometry, scale=scale,
+                  auto_rotate=auto_rotate, landscape=orientation == QtGui.QPageLayout.Landscape,
+                  tile=tile, overlap=overlap)
+    if not sheets:
+        raise ValueError("there are no pages to print")
+    if not printer.supportsMultipleCopies() and printer.copyCount() > 1:       # PDF output, some drivers
+        copies = printer.copyCount()
+        sheets = sheets * copies if printer.collateCopies() else [s for s in sheets for _ in range(copies)]
+    res = printer.resolution()
+    dpi = min(res, MAX_DPI)
+    unit = dpi / 72                                                            # render pixels per paper point
+    jobs = []
+    for s in sheets:
+        zoom = s.zoom * unit
+        jobs.append((s, zoom, _bands(s.region(doc.doc[s.page].rect), zoom)))
+    total = sum(len(b) for _, _, b in jobs)
+    gray = printer.colorMode() == P.GrayScale
 
+    def turn(sheet):
+        printer.setPageOrientation(QtGui.QPageLayout.Landscape if sheet.landscape else QtGui.QPageLayout.Portrait)
+
+    printer.setFullPage(True)                                                  # the origin is the paper's corner
+    turn(sheets[0])
     painter = QtGui.QPainter(printer)
     if not painter.isActive():
+        printer.setFullPage(full_page)
+        printer.setPageOrientation(orientation)
         raise RuntimeError('Could not start the printer.')
-    vp = painter.viewport()
 
     def bands_drawn():
         """Draw the bands one by one. Yield how many are drawn so far: 0 at first, then after each band."""
         done = 0
         yield done
-        for k, (i, zoom, bands) in enumerate(plan):
-            if k and not printer.newPage():
-                raise RuntimeError('Could not print the next page.')
+        for k, (sheet, zoom, bands) in enumerate(jobs):
+            if k:
+                turn(sheet)
+                if not printer.newPage():
+                    raise RuntimeError('Could not print the next page.')
+            painter.resetTransform()
+            painter.scale(res / dpi, res / dpi)
+            a = sheet.area
+            painter.setClipRect(QtCore.QRectF(a.x0 * unit, a.y0 * unit, a.width * unit, a.height * unit))
+            left, top = round(sheet.x * unit), round(sheet.y * unit)
             for band in bands:
-                pix = doc.render(i, zoom, clip=band)
+                pix = render(doc, sheet.page, zoom, band, content)
                 # samples_mv shares the pixmap's memory, so the band is not copied
                 img = QtGui.QImage(pix.samples_mv, pix.width, pix.height, pix.stride, QtGui.QImage.Format_RGB888)
-                painter.drawImage(vp.x() + pix.x, vp.y() + pix.y, img)
+                if gray:
+                    img = img.convertToFormat(QtGui.QImage.Format_Grayscale8)
+                painter.drawImage(left + pix.x, top + pix.y, img)
                 done += 1
                 yield done
 
@@ -76,3 +247,5 @@ def print_document(printer, doc, progress: Callable[[int, int], bool] | None = N
         raise
     finally:
         painter.end()
+        printer.setFullPage(full_page)
+        printer.setPageOrientation(orientation)
