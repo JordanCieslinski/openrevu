@@ -19,9 +19,9 @@ QML = Path(__file__).parent / "qml"
 class _FileOpener(QObject):
     """macOS hands files opened from Finder to the application as events."""
 
-    def __init__(self, backend):
+    def __init__(self):
         super().__init__()
-        self.backend = backend
+        self.backend = None                              # until the window is there to ask for passwords
         self.files: list = []
 
     def eventFilter(self, watched, event):
@@ -32,7 +32,13 @@ class _FileOpener(QObject):
             return True
         return False
 
+    def ready(self, backend):
+        self.backend = backend
+        self.flush()
+
     def flush(self):
+        if self.backend is None:
+            return
         files, self.files = self.files, []
         self.backend.openFiles(files)
 
@@ -86,9 +92,10 @@ def main(argv=None):
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
     qInstallMessageHandler(lambda kind, context, text: print(text, file=sys.stderr))
-    engine, backend, _ = create()
-    opener = _FileOpener(backend)
+    opener = _FileOpener()                               # before loading: Finder does not wait
     app.installEventFilter(opener)
+    engine, backend, _ = create()
+    opener.ready(backend)
     files = [a for a in app.arguments()[1:] if not a.startswith("-") and os.path.isfile(a)]
     backend.openFiles([os.path.abspath(f) for f in files])
     try:

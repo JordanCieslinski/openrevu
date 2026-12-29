@@ -151,3 +151,97 @@ def test_pictures_that_cannot_be_opened_say_why(backend, tmp_path):
     assert large.save(str(tmp_path / "huge.webp"))
     backend.openFile(str(tmp_path / "huge.webp"))
     assert "not a picture" in said[0] and "too large" in said[1] and not backend.hasDocument
+
+
+@pytest.mark.parametrize("name", ["b.jfif", "b.jpe", "notes.docx"])
+def test_save_as_writes_only_over_pdfs(two, tmp_path, name):
+    b, _ = two
+    other = tmp_path / name
+    other.write_bytes(b"someone's file")
+    b.saveAs(str(other))
+    b.saveCopy(str(other), False)
+    assert other.read_bytes() == b"someone's file"
+
+
+def test_a_pdf_under_another_name_is_still_saved(backend, tmp_path):
+    path = make_pdf(tmp_path / "drawing.dat")
+    backend.openFile(path)
+    draw(backend)
+    backend.save()
+    assert not backend.modified and len(Document(path).markups()) == 1
+
+
+def test_save_as_without_a_name_leaves_nothing_waiting(two):
+    b, _ = two
+    draw(b)
+    b.closeTab(1)
+    b.run("saveAs")
+    b.saveAs("")
+    assert not b._blocked() and names(b) == ["one", "two"]
+
+
+def test_finder_files_wait_for_the_window(backend, tmp_path):
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtGui import QFileOpenEvent
+
+    from openrevu.quick.app import _FileOpener
+
+    opener = _FileOpener()
+    opener.eventFilter(None, QFileOpenEvent(make_pdf(tmp_path / "early.pdf")))
+    QCoreApplication.processEvents()                     # the window is still loading
+    opener.ready(backend)
+    assert names(backend) == ["early"]
+
+
+def test_the_mac_menu_rests_while_a_question_is_open(window):
+    from PySide6.QtCore import QObject, QUrl
+    from PySide6.QtQml import QQmlComponent, qmlEngine
+
+    from openrevu.quick.app import QML
+
+    w = window
+    component = QQmlComponent(qmlEngine(w.root), QUrl.fromLocalFile(str(QML / "MacMenu.qml")))
+    menu = component.create(qmlEngine(w.root).rootContext())
+    assert menu is not None, component.errorString()
+
+    def enabled():
+        return [a for a in menu.findChildren(QObject)
+                if "Action" in a.metaObject().className() and a.property("enabled")]
+
+    pump()
+    assert enabled()
+    menu.setProperty("busy", True)
+    pump()
+    assert not enabled()
+    menu.deleteLater()
+
+
+def test_changing_tab_closes_the_search_field(window):
+    w, b = window, window.backend
+    b.openFile(window.second)
+    w.settle()
+    w.key(Qt.Key_K, Qt.ControlModifier)
+    assert w.root.property("searchShown")
+    w.key(Qt.Key_Tab, Qt.ControlModifier)
+    assert b.tabIndex == 0 and not w.root.property("searchShown")
+
+
+def test_only_the_bare_strip_drags_the_window(window):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    w = window
+    w.backend.openFile(w.second)
+    w.settle(20)
+    strip = next(w.items(lambda i: i.objectName() == "tabStrip"))
+    moves = []
+    strip.moveRequested.connect(lambda: moves.append(1))
+    tab = w.centre(next(w.items(lambda i: i.property("name") == "plan" and i.property("path"))))
+    for start, expected in ((tab, 0), (QPoint(800, tab.y()), 1)):
+        QTest.mousePress(w.root, Qt.LeftButton, Qt.NoModifier, start)
+        for dx in (5, 15, 30, 60):
+            QTest.mouseMove(w.root, start + QPoint(dx, 0))
+            pump()
+        QTest.mouseRelease(w.root, Qt.LeftButton, Qt.NoModifier, start + QPoint(60, 0))
+        w.settle()
+        assert len(moves) == expected

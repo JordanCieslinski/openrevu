@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic
 MenuBar {
     id: bar
     property bool typing: false              // a text field has the keys: it keeps the single letters and Copy
+    property bool busy: false                // a question is open: nothing else may change the document
     function keptForText(command) {
         return command.shortcut !== "" && (!/^(Ctrl|Meta)/.test(command.shortcut)
                                            || ["copy", "selectAll", "undo", "redo"].indexOf(command.id) >= 0)
@@ -21,7 +22,7 @@ MenuBar {
                     required property var modelData
                     text: modelData.title
                     shortcut: modelData.shortcut
-                    enabled: (backend.hasDocument || !modelData.needsDocument)
+                    enabled: !bar.busy && (backend.hasDocument || !modelData.needsDocument)
                              && !(bar.typing && bar.keptForText(modelData))
                     onTriggered: backend.run(modelData.id)
                 }

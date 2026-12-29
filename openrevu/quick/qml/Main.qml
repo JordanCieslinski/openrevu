@@ -45,6 +45,7 @@ ApplicationWindow {
     Component { id: macMenu; MacMenu { } }
     Component.onCompleted: if (mac) menuBar = macMenu.createObject(window)
     Binding { target: window.menuBar; property: "typing"; value: window.typing; when: window.mac && window.menuBar !== null }
+    Binding { target: window.menuBar; property: "busy"; value: dialogs.busy; when: window.mac && window.menuBar !== null }
 
     onClosing: (close) => {
         if (window.closing)
@@ -111,6 +112,7 @@ ApplicationWindow {
         function onStateChanged() { if (!backend.hasDocument) window.listShown = false }
         function onMessage(text) { toast.text = text; toastTimer.restart() }
         function onAboutToSwitch() { pages.forceActiveFocus() }
+        function onSwitched() { window.searchShown = false }       // its results were the other document's
         function onUiRequest(name) {
             if (name === "open") dialogs.open()
             else if (name === "saveAs") dialogs.saveAs()

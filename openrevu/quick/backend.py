@@ -79,6 +79,7 @@ class Backend(QObject):
     scaleRequested = Signal(str)                # what was measured for calibration, or ""
     uiRequest = Signal(str)                     # things only the window can do
     aboutToSwitch = Signal()                    # another tab is about to be shown: finish what is being typed
+    switched = Signal()                         # and now it is shown
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -223,6 +224,7 @@ class Backend(QObject):
             self._tool = "pan"
             self.toolChanged.emit()
         self.stateChanged.emit()
+        self.switched.emit()
 
     def _finish_typing(self):
         """Put what is being typed into the document, before it is saved or asked whether it changed."""
@@ -421,8 +423,11 @@ class Backend(QObject):
     @Slot("QVariant")
     def saveAs(self, value):
         path = local_path(value)
+        if not path:
+            self.cancelSaveAs()
+            return
         tab, self._saving_as = self._saving_as or self._current, None
-        if tab not in self._tabs or not path:
+        if tab not in self._tabs:
             return
         then = None
         if self._pending and self._pending[0] is tab:
@@ -442,8 +447,11 @@ class Backend(QObject):
     def _cannot_write(self, path):
         """Why the shown document must not be written to `path`, or ""."""
         # Windows drops trailing dots and spaces from a name, and a link leads to another one
-        if images.is_image(os.path.realpath(path).rstrip(". ")):
+        real = os.path.realpath(path).rstrip(". ")
+        if images.is_image(real):
             return "Choose a name ending in .pdf: a picture is never written over."
+        if not real.lower().endswith(".pdf") and not same_file(path, self.document.path):
+            return "Choose a name ending in .pdf."
         for tab in self._tabs:
             if tab is not self._current and tab.holds(path):
                 return f"{tab.name} is open in another tab. Choose another name."
