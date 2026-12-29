@@ -28,6 +28,7 @@ from .split_view import SplitView
 from .projects import open_project
 from .peer_ui import open_review
 from .visual_search import start_search
+from . import count_ui, quantities, quantity_ui
 from .toolchest import ToolChest, snapshot
 
 # tool groups shown as drop-down buttons (each remembers the last tool you used)
@@ -37,7 +38,8 @@ TOOL_GROUPS = {
     "Text & Review": ["Text", "Callout", "Note", "Highlight", "Highlighter", "Underline", "Strikeout", "Squiggly"],
     "Stamp & Sign": ["Stamp", "Signature", "Redact"],
     "Insert": ["Image", "Snapshot", "CopyText", "Link"],
-    "Measure": ["Calibrate", "Length", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
+    "Measure": ["Calibrate", "Length", "Polylength", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
+                "WallArea",
                 "Diameter", "Radius", "Radius3", "Angle", "Count", "CutPolygon", "CutRect", "CutEllipse",
                 "SketchRect", "SketchEllipse", "SketchLine", "SketchPolygon", "Viewport"],
 }
@@ -46,7 +48,7 @@ LABELS = {"CopyText": "Copy text", "RectArea": "Rectangle area", "EllipseArea": 
           "PolyCloud": "Cloud polygon", "CloudPlus": "Cloud+", "Highlighter": "Freehand highlighter",
           "Painter": "Format painter", "Radius": "Radius (centre, edge)", "Radius3": "Radius (three points)",
           "CutPolygon": "Cutout polygon", "CutRect": "Cutout rectangle", "CutEllipse": "Cutout ellipse",
-          "SketchRect": "Sketch rectangle to scale", "SketchEllipse": "Sketch ellipse to scale",
+          "SketchRect": "Sketch rectangle to scale", "WallArea": "Wall area", "SketchEllipse": "Sketch ellipse to scale",
           "SketchLine": "Sketch line to scale", "SketchPolygon": "Sketch polygon to scale"}
 SHORTCUTS = {"Select": "V", "Pan": "H", "Rectangle": "R", "Ellipse": "E", "Line": "L", "Arrow": "A",
              "Polyline": "Y", "Cloud": "C", "Pen": "P", "Text": "T", "Callout": "O", "Note": "N",
@@ -64,6 +66,8 @@ TOOL_HINTS = {
     "Calibrate": "Drag across a dimension that you know, then enter its real length.",
     "Length": "Click each point. Double-click to finish.",
     "Perimeter": "Click each corner. Double-click to finish.",
+    "Polylength": "Click each point of an open run. Double-click to finish.",
+    "WallArea": "Click along the wall. Double-click to finish. The height is the Height value.",
     "Area": "Click each corner. Double-click to finish.",
     "Volume": "Click each corner. Double-click to finish. The volume uses the Depth value.",
     "Polyline": "Click each point. Double-click to finish.",
@@ -84,7 +88,7 @@ TOOL_HINTS = {
     "Link": "Drag a region. Then enter a web address or a page number.",
     "CopyText": "Drag over text. OpenRevu copies it to the clipboard.",
     "Redact": "Drag an area. Then use Document > Apply redactions to remove the content.",
-    "Count": "Click each item to count. Set the group name in the toolbar.",
+    "Count": "Click each item to count; click a mark to remove it. Group, symbol and colour are in the toolbar.",
     "Radius": "Click the centre, then a point on the circle.",
     "Radius3": "Click three points along a curve, in order.",
     "CutPolygon": "Inside an area or volume, click each corner of the hole. Double-click or press Enter.",
@@ -675,6 +679,8 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         for lbl, w in (("Replies", self.p_replies), ("", self.p_reply)):
             pl.addRow(lbl, w)
         self._build_shape_props(pl)
+        self.measure_props = quantity_ui.MeasureProps(self)
+        pl.insertRow(pl.getWidgetPosition(self.p_replies)[0], self.measure_props)
         self.p_subject.editingFinished.connect(lambda: self._prop(lambda m: m.set_subject(self.p_subject.text())))
         self.p_comment.installEventFilter(self)
         self.p_status.activated.connect(lambda i: self._prop(lambda m: m.set_status(STATUSES[i])))
@@ -1045,6 +1051,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
                 self._act(sub, LABELS[n], lambda n=n: self.set_tool(n), icon=tool_icon(n))
         self.act_arch = self._act(m, "Show feet and inches (12' 6 1/2\")", self.toggle_arch_units)
         self.act_arch.setCheckable(True)
+        self._act(m, "Units and precision…", lambda: quantity_ui.units_dialog(self))
         self._act(m, "Manage scales…", self.show_scales)
         self._act(m, 'Remove viewport…', self.remove_viewport)
         self._act(m, "Measurement summary…", self.show_summary)
@@ -1238,6 +1245,8 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         self.opt_widgets = {"Stamp": [pt.addWidget(self.opt_stamp_lbl), pt.addWidget(self.w_stamp)],
                             "Count": [pt.addWidget(self.opt_group_lbl), pt.addWidget(self.w_group)],
                             "Volume": [pt.addWidget(self.w_depth)]}
+        self.opt_widgets["WallArea"] = self.opt_widgets["Volume"]
+        self.opt_widgets["Count"] += count_ui.build_toolbar(self, pt)
         self.w_stamp.currentTextChanged.connect(self._stamp_changed)
         self.w_stamp.currentIndexChanged.connect(self._stamp_changed)
         self.w_stamp.activated.connect(self._stamp_activated)
@@ -1323,9 +1332,11 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
 
     def _show_tool_options(self, tool: str):
         self.opt_separator.setVisible(tool in self.opt_widgets)
-        for key, acts in self.opt_widgets.items():
+        shown = self.opt_widgets.get(tool, [])
+        for acts in self.opt_widgets.values():
             for a in acts:
-                a.setVisible(key == tool)
+                a.setVisible(a in shown)
+        self.w_depth.setPrefix("Height " if tool == "WallArea" else "Depth ")
 
     def _each_canvas(self, attr, value):
         for w in self.canvases():
@@ -1478,6 +1489,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         cv.stamp_library, cv.custom_stamp = self.stamp_library, self._custom_stamp
         cv.color, cv.fill, cv.width, cv.opacity = self.color, self.fill_color, self.w_width.value(), self.w_opacity.value()
         cv.stamp_text, cv.count_group, cv.depth = self._stamp_text, self.w_group.text(), self.w_depth.value()
+        count_ui.apply_to(self, cv)
         cv.set_tool(next((n for n, a in self.tool_actions.items() if a.isChecked()), "Select"))
         self._activate.watch(cv)
         return cv
@@ -1986,14 +1998,17 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         headers = ["Page", "Subject", "Type", "Author", "Status", "Comment", "Value"] + [c["name"] for c in cols]
         if spaces:
             headers.append('Space')
+        items = ms.without_parts(markups)
+        extra, found = quantities.extra_columns(items, d)
+        headers += extra
         t.setColumnCount(len(headers))
         t.setHorizontalHeaderLabels(headers)
         self._align_headers(t, (6,))
         if d:
             q, st = self.mk_filter.text().lower(), self.mk_status.currentIndex()
             totals, groups = {}, {}
-            for m in ms.without_parts(markups):
-                r = m.measurement()
+            for m in items:
+                r = quantities.reported(m)
                 if r:
                     kind, value, unit = r
                     totals[kind, unit] = totals.get((kind, unit), 0) + value
@@ -2003,12 +2018,14 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
                 status = m.status
                 if st and STATUSES[st - 1] != status:
                     continue
-                val = d.fmt(*r) if r else ""
+                val = quantities.text(m)
                 cv = takeoff.values(m)
                 row = [str(m.page_no + 1), m.subject, m.kind, m.author, status, m.comment, val] \
                     + [custom_text(cv.get(c["name"])) for c in cols]
                 if spaces:
                     row.append(takeoff.space_for(m, spaces))
+                more = found.get((m.page_no, m.xref), {})
+                row += [quantities.column_text(more.get(h)) for h in extra]
                 if q and q not in " ".join(row).lower():
                     continue
                 i = t.rowCount()
@@ -2025,7 +2042,8 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
                 self._rows.append(m)
             for k, ((subj, kind, unit), (n, tot)) in enumerate(sorted(groups.items())):
                 self.meas_table.insertRow(k)
-                for c, v in enumerate((subj, str(n), d.fmt(kind, tot, unit).split(" ")[0], takeoff.unit_text(kind, unit))):
+                for c, v in enumerate((subj, str(n), quantities.number(d, kind, tot, unit),
+                                       takeoff.unit_text(kind, unit, d))):
                     item = W.QTableWidgetItem(v)
                     item.setToolTip(v)
                     if c in (1, 2):
@@ -2194,7 +2212,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         self.p_replies.clear()
         if m is not None:
             try:
-                self.p_info.setText(f"{m.kind} on page {m.page_no + 1}" + (f"\n{self.doc.fmt(*m.measurement())}" if m.measurement() else ""))
+                self.p_info.setText(f"{m.kind} on page {m.page_no + 1}" + (f"\n{quantities.text(m)}" if m.measurement() else ""))
                 self.p_subject.setText(m.subject)
                 self.p_comment.setPlainText(m.comment)
                 self.p_status.setCurrentIndex(STATUSES.index(m.status) if m.status in STATUSES else 0)
@@ -2226,6 +2244,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
             self.w_width.setValue(self.cv.width if self.cv else 1.5)
             self.w_opacity.setValue(self.cv.opacity if self.cv else 1.0)
         self._load_shape_props(m)
+        self.measure_props.load(m)
         self._busy = False
         for w in panel + (self.w_width, self.w_opacity):
             w.blockSignals(False)
@@ -2343,6 +2362,8 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
             return menu
         self.cv.add_selection_actions(menu, pt)
         markup_style.add_context_actions(self, menu, markup, pno, pt)
+        quantity_ui.context_actions(self, menu, markup)
+        count_ui.context_actions(self, menu, markup)
         menu.addAction(tool_icon("properties"), "Properties").triggered.connect(lambda: self.show_panel("Properties"))
         menu.addSeparator()
         menu.addAction(tool_icon("copy"), "Copy").triggered.connect(self.copy_markup)

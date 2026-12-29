@@ -16,9 +16,9 @@ import tempfile
 import pymupdf as fitz
 from PyQt5 import QtCore, QtWidgets as W
 
-from . import __version__, markup_shapes, scale_setup, takeoff_model, visual_match
+from . import __version__, counting, markup_shapes, quantities, scale_setup, takeoff_model, visual_match
 from ._util import undo_step
-from .core import STATUSES, UNITS, Document, Scale, _xget
+from .core import STATUSES, UNITS, Document, Markup, Scale, _xget
 from .filesafety import PasswordRequired, same_file
 from .geometry import SnapIndex, check_cutouts, self_crossing, visual_area
 
@@ -30,7 +30,8 @@ MAX_MATCHES = 500
 # Methods that change something: also refused while the user is half way through drawing.
 WRITES = {"open_document", "activate_document", "set_scale", "measure_length", "measure_perimeter", "measure_area",
           "fill_area", "place_counts", "place_symbol_counts", "add_markup", "update_markup", "delete_markups",
-          "set_assembly", "undo", "goto", "save_copy"}
+          "set_assembly", "set_measurement", "set_units", "undo", "goto", "save_copy"}
+QUANTITY_KEYS = {"height", "slope", "rise", "drop", "wall_sides", "openings", "total_as"}
 
 
 class Refused(Exception):
@@ -110,6 +111,26 @@ def outline(v, bounds, what="points") -> list:
 
 def rounded(values) -> list:
     return [round(float(v), 2) for v in values]
+
+
+def quantity_changes(item, unit) -> dict:
+    """The keys of an item that set measurement properties, as arguments of quantities.set_properties.
+    Lengths are in the scale's unit, openings in that unit squared."""
+    changes = {}
+    for key, name in (("height", "depth_in"), ("depth", "depth_in"), ("rise", "rise_in"), ("drop", "drop_in")):
+        if item.get(key) is not None:
+            v = number(item[key], key, 0, 1e6)
+            changes[name] = v / UNITS[unit] if v else None
+    if item.get("openings") is not None:
+        v = number(item["openings"], "openings", 0, 1e9)
+        changes["openings_sq_in"] = v / quantities.per_inch(unit, 2) or None
+    if item.get("slope") is not None:
+        changes["slope"] = string(item["slope"], "slope", 20, required=False)
+    if item.get("wall_sides") is not None:
+        changes["sides"] = integer(item["wall_sides"], "wall_sides", 1, 2)
+    if item.get("total_as") is not None:
+        changes["main"] = string(item["total_as"], "total_as", 20, required=False)
+    return changes
 
 
 # ---------- markup ids ----------
@@ -545,9 +566,9 @@ class Tools:
         cv = self._canvas(document)
         doc, pno = cv.doc, self._page(cv, page)
         bounds = fitz.Rect(doc._page(pno).rect)
-        allowed = {"subject", "color", "comment"} | {"length": {"points"}, "perimeter": {"points"},
-                                                     "area": {"points", "cutouts", "depth"},
-                                                     "fill": {"point"}}[kind]
+        allowed = {"subject", "color", "comment"} | QUANTITY_KEYS | {"length": {"points"}, "perimeter": {"points"},
+                                                                     "area": {"points", "cutouts", "depth"},
+                                                                     "fill": {"point"}}[kind]
         jobs = []
         for i, item in enumerate(listing(items, "items", 1, 10 if kind == "fill" else 200)):
             try:     # check everything before the first change
@@ -572,6 +593,8 @@ class Tools:
                     else:
                         shape = outline(item.get("points"), bounds)
                     args = (pno, shape)
+                if item.get("height") is not None and item.get("depth") is not None:
+                    raise Refused("give height or depth, not both")
                 if kind == "area":
                     holes = [outline(c, bounds, "cutout") for c in listing(item.get("cutouts", []), "cutouts", 0, 100)]
                     try:
@@ -582,7 +605,9 @@ class Tools:
                     if item.get("depth") is not None:
                         kw["depth"] = number(item["depth"], "depth", 1e-6, 1e6)
                 self._need_scale(doc, pno, shape)
-                job.update(args=args, kw=kw, warnings=self._warnings(doc, pno, shape))
+                changes = quantity_changes({k: item[k] for k in QUANTITY_KEYS if k in item},
+                                           doc.scale_at(pno, shape).unit)
+                job.update(args=args, kw=kw, warnings=self._warnings(doc, pno, shape), changes=changes)
                 jobs.append(job)
             except Refused as e:
                 raise Refused(f"item {i}: {e}") from None
@@ -594,6 +619,10 @@ class Tools:
             for i, job in enumerate(jobs):
                 try:
                     annot, _ = add(*job["args"], **job["kw"])
+                    if job["changes"]:
+                        xref = annot.xref
+                        quantities.set_properties(Markup(annot, pno, doc._page(pno), doc), **job["changes"])
+                        annot = next(a for a in doc._page(pno).annots() if a.xref == xref)
                 except (ValueError, RuntimeError) as e:
                     raise Refused(f"item {i}: {e}. Nothing was added.") from None
                 if job["comment"]:
@@ -606,9 +635,8 @@ class Tools:
         found = {m.xref: m for m in doc.markups(page_no=pno)}
         results = []
         for ident, xref, job in made:
-            k, value, unit = found[xref].measurement()
-            row = {"id": ident, "subject": job["subject"], "kind": k, "value": round(value, 4),
-                   "unit": takeoff_model.unit_text(k, unit), "text": doc.fmt(k, value, unit)}
+            row = {"id": ident, "subject": job["subject"], **self._quantity(found[xref]),
+                   "text": quantities.text(found[xref])}
             if job["warnings"]:
                 row["warnings"] = job["warnings"]
             results.append(row)
@@ -626,7 +654,8 @@ class Tools:
     def op_fill_area(self, page, items, document=None):
         return self._measure("fill", page, items, document)
 
-    def op_place_counts(self, page, points, group, color=None, comment=None, document=None):
+    def op_place_counts(self, page, points, group, color=None, comment=None, document=None, symbol="circle",
+                        size=None):
         cv = self._canvas(document)
         doc, pno = cv.doc, self._page(cv, page)
         bounds = fitz.Rect(doc._page(pno).rect)
@@ -634,11 +663,12 @@ class Tools:
         group = string(group, "group", 200).strip()
         col = colour(color, (0.8, 0, 0.8))
         comment = string(comment, "comment", required=False)
+        style = self._count_style(symbol, size)
 
         def change():
             ids = []
             for p in where:
-                annot = doc.add_count(pno, p, color=col, group=group)
+                annot = doc.add_count(pno, p, color=col, group=group, **style)
                 if comment:
                     annot.set_info(content=comment)
                     annot.update()
@@ -648,8 +678,16 @@ class Tools:
         ids = self._write(cv, change)
         return {"document": doc_id(doc), "page": pno + 1, "group": group, "placed": len(ids), "ids": ids}
 
+    @staticmethod
+    def _count_style(symbol, size):
+        if symbol not in counting.SYMBOLS:
+            raise Refused(f"symbol must be one of {counting.SYMBOLS}")
+        return {"symbol": symbol,
+                "size": None if size is None else number(size, "size", counting.MIN_SIZE, counting.MAX_SIZE)}
+
     # ---------- symbol search ----------
-    def op_find_symbols(self, page, box, pages=None, sensitivity=50, document=None):
+    def op_find_symbols(self, page, box, pages=None, sensitivity=50, document=None, turned=False, mirrored=False,
+                        region=None):
         cv = self._canvas(document)
         doc, pno = cv.doc, self._page(cv, page)
         rect = rectangle(box, doc._page(pno).rect, "box")
@@ -659,7 +697,10 @@ class Tools:
         if self.pending:
             raise Refused("a symbol search is already running")
         options = {"source": pno, "rect": rect, "pages": list(dict.fromkeys(where)),
-                   "sensitivity": integer(sensitivity, "sensitivity", 0, 100)}
+                   "sensitivity": integer(sensitivity, "sensitivity", 0, 100),
+                   "turns": bool(turned), "mirror": bool(mirrored)}
+        if region is not None:
+            options["region"] = tuple(rectangle(region, doc._page(where[0]).rect, "region"))
         self.pending = Pending(self, doc, rect, options)
         return self.pending
 
@@ -676,11 +717,13 @@ class Tools:
         return {"document": doc_id(doc), "search_id": search_id, "count": len(matches),
                 "already_counted": len(matches) - len(fresh),
                 "matches": [{"index": i, "page": m.page + 1, "point": rounded((m.x, m.y)),
-                             "score": round(m.score, 3), "already_counted": m not in fresh}
+                             "score": round(m.score, 3), "already_counted": m not in fresh,
+                             **({"turned": m.angle} if m.angle else {}),
+                             **({"mirrored": True} if m.mirrored else {})}
                             for i, m in enumerate(matches[:MAX_MATCHES])],
                 "truncated": len(matches) > MAX_MATCHES}
 
-    def op_place_symbol_counts(self, search_id, group, exclude=(), color=None):
+    def op_place_symbol_counts(self, search_id, group, exclude=(), color=None, symbol="circle", size=None):
         search = self.searches.get(string(search_id, "search_id", 40))
         cv = search and next((c for c in self._documents() if c.doc is search["doc"]), None)
         if cv is None:
@@ -690,6 +733,7 @@ class Tools:
             raise Refused("the document changed since the search; run find_symbols again")
         group = string(group, "group", 200).strip()
         col = colour(color, (0.8, 0, 0.8))
+        style = self._count_style(symbol, size)
         matches = search["matches"]
         skip = {integer(i, "exclude index", 0, len(matches) - 1)
                 for i in listing(list(exclude), "exclude", 0, len(matches))}
@@ -697,8 +741,8 @@ class Tools:
         pending = visual_match.uncounted(doc, kept, search["rect"])
         ids = []
         if pending:
-            ids = self._write(cv, lambda: [self._tag(doc, doc.add_count(m.page, (m.x, m.y), color=col,
-                                                                        group=group).xref) for m in pending])
+            ids = self._write(cv, lambda: [self._tag(doc, doc.add_count(m.page, (m.x, m.y), color=col, group=group,
+                                                                        **style).xref) for m in pending])
         return {"document": doc_id(doc), "group": group, "placed": len(ids), "excluded": len(skip),
                 "already_counted": len(kept) - len(pending), "ids": ids}
 
@@ -767,10 +811,77 @@ class Tools:
         row = {"id": f"{doc_id(doc)}:{key}", "page": m.page_no + 1, "kind": m.kind, "subject": m.subject,
                "comment": m.comment[:300], "author": m.author, "status": m.status, "rect": rounded(m.rect),
                "made_by_claude": _xget(doc.doc, m.xref, ID_KEY) is not None}
-        r = m.measurement()
-        if r:
-            row.update(measure=r[0], value=round(r[1], 4), unit=takeoff_model.unit_text(r[0], r[2]))
+        if m.measurement():
+            found = self._quantity(m)
+            row.update(measure=found.pop("kind"), **found)
         return row
+
+    @staticmethod
+    def _quantity(m):
+        """kind, value and unit as shown and totalled; the other quantities when properties give more."""
+        kind, value, unit = quantities.reported(m)
+        out = {"kind": kind, "value": round(value, 4), "unit": takeoff_model.unit_text(kind, unit, m.d)}
+        if quantities.props(m):
+            out["quantities"] = {name: {"value": round(v, 4), "unit": takeoff_model.unit_text(name, u, m.d)}
+                                 for name, (v, u) in quantities.quantities(m).items()}
+        return out
+
+    @staticmethod
+    def _units(length, area, volume) -> dict:
+        """The display units given, by kind of quantity; '' goes back to the scale's."""
+        try:
+            return {name: quantities.normalize_unit(v, dim) or None for dim, (name, v) in
+                    enumerate((("length", length), ("area", area), ("volume", volume)), 1) if v is not None}
+        except ValueError as e:
+            raise Refused(str(e)) from None
+
+    def op_set_measurement(self, markup_id, height=None, depth=None, slope=None, rise=None, drop=None,
+                           wall_sides=None, openings=None, total_as=None, label=None, length_unit=None,
+                           area_unit=None, volume_unit=None, precision=None):
+        cv, (m,) = self._resolve([markup_id])
+        doc = cv.doc
+        measured = m.measurement()
+        if not measured:
+            raise Refused("that markup is not a measurement")
+        if height is not None and depth is not None:
+            raise Refused("give height or depth, not both")
+        unit = measured[2] if measured[2] in UNITS else "ft"
+        changes = quantity_changes(dict(height=height, depth=depth, slope=slope, rise=rise, drop=drop,
+                                        wall_sides=wall_sides, openings=openings, total_as=total_as), unit)
+        if label is not None:
+            changes["label"] = bool(label)
+        units = self._units(length_unit, area_unit, volume_unit)
+        if units:
+            changes["units"] = units
+        if precision is not None:
+            changes["precision"] = integer(precision, "precision", 0, quantities.MAX_PRECISION)
+        if not changes:
+            raise Refused("give something to change")
+        try:
+            self._write(cv, lambda: quantities.set_properties(m, **changes))
+        except ValueError as e:
+            raise Refused(str(e)) from None
+        key = next(k for k, other in marked_keys(doc.markups()) if other.xref == m.xref)
+        fresh = next(other for other in doc.markups(page_no=m.page_no) if other.xref == m.xref)
+        return self._describe_markup(doc, key, fresh)
+
+    def op_set_units(self, length=None, area=None, volume=None, precision=None, estimator_names=None,
+                     quantity_columns=None, document=None):
+        cv = self._canvas(document)
+        doc = cv.doc
+        changes = self._units(length, area, volume)
+        if precision is not None:
+            changes["precision"] = integer(precision, "precision", 0, quantities.MAX_PRECISION)
+        if estimator_names is not None:
+            changes["names"] = bool(estimator_names)
+        if quantity_columns is not None:
+            changes["columns"] = bool(quantity_columns)
+        if changes:
+            try:
+                self._write(cv, lambda: quantities.set_document_units(doc, **changes))
+            except ValueError as e:
+                raise Refused(str(e)) from None
+        return {"document": doc_id(doc), "units": quantities.document_units(doc)}
 
     def op_list_markups(self, page=None, subject=None, author=None, kind=None, status=None, limit=200, offset=0,
                         document=None):
@@ -892,10 +1003,17 @@ class Tools:
                 raise Refused(f"no assembly named {name!r}")
             self._write(cv, lambda: takeoff_model.set_assembly(doc, remove=name))
         else:
-            if kind not in ("length", "perimeter", "area", "volume", "diameter", "radius", "angle", "count"):
-                raise Refused("kind must be length, perimeter, area, volume, diameter, radius, angle or count")
+            if kind not in ("length", "perimeter", "area", "volume", "wall area", "diameter", "radius", "angle",
+                            "count"):
+                raise Refused("kind must be length, perimeter, area, volume, wall area, diameter, radius, angle "
+                              "or count")
+            try:
+                unit = quantities.normalize_unit(string(unit, "unit", 10), quantities.DIMS.get(kind))
+            except ValueError as e:
+                raise Refused(str(e)) from None
             item = takeoff_model.Assembly(
-                name, string(subject, "subject", 200), kind, string(unit, "unit", 10),
+                name, string(subject, "subject", 200), kind,
+                unit,
                 number(material, "material", 0, 1e12), number(labor, "labor", 0, 1e12),
                 number(waste_pct, "waste_pct", 0, 1e4))
             self._write(cv, lambda: takeoff_model.set_assembly(doc, item))

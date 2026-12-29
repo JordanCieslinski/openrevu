@@ -557,7 +557,7 @@ class DocumentOps:
         t = W.QTableWidget(len(rows), 5)
         t.setHorizontalHeaderLabels(["Subject", "Measure", "Items", "Total", "Unit"])
         for i, ((s, k, u), (n, tot)) in enumerate(rows):
-            for c, v in enumerate((s, k, str(n), f"{tot:.3f}", unit_text(k, u))):
+            for c, v in enumerate((s, k, str(n), f"{tot:.3f}", unit_text(k, u, self.doc))):
                 t.setItem(i, c, W.QTableWidgetItem(v))
         lay.addWidget(t)
         b = W.QPushButton("Export CSV…")
