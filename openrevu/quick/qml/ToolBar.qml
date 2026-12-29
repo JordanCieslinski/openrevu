@@ -41,7 +41,7 @@ Panel {
                 // a hairline between the tools that point and those that draw
                 Rectangle {
                     visible: group.modelData.label === "Pen"
-                    x: -width - 4
+                    x: -(row.spacing + width) / 2       // in the middle of the gap
                     anchors.verticalCenter: parent.verticalCenter
                     width: visible ? 1 : 0
                     height: 20

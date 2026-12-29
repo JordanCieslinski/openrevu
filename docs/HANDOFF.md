@@ -16,20 +16,24 @@ Look: "very clean, minimalist, like Apple's design system". Earlier versions wer
 |---|---|---|
 | Branch | `feature/glass-mcp` = GitHub `main` | `feature/quick`, built on top of it |
 | Code | `openrevu/*.py` | `openrevu/quick/` |
-| State | Feature complete, released to the owner for testing | First main screen only |
+| State | Feature complete, released to the owner for testing | Main screen; being tried on the Mac |
 | Start | `openrevu` | `python -m openrevu.quick [file.pdf]` |
 
 On 29 December the owner chose Qt Quick with the Python engine kept. Agreed plan: main screen first, the owner tries it on the Mac, and only then do the other features move over. The classic app keeps working meanwhile.
 The approved design is in `docs/design/` (three pictures and `mockup.html`).
 
 ### New interface: what works
-Open/save/save as, continuous scroll and zoom, thumbnails, six tool buttons (select, pen, shapes, text, measure, more), selecting and editing, undo, an inspector that appears only on selection, markups list, Ctrl+K search, share, light/dark/follow system.
+Open/save/save as, several documents in tabs, pictures opened as PDFs (saving never writes over the picture), continuous scroll and zoom, thumbnails, selecting and editing, undo, an inspector that appears only on selection, markups list, Ctrl+K search, share, light/dark/follow system (remembered).
+- Pan (Shift+V, the starting tool and the last stop of Esc): drag pans, a click picks a markup, a double-click zooms in 2x at the pointer, Shift+double-click out, middle double-click fits the page. Select (V). Select Text (Shift+T): words and lines like an editor, copy, highlight, underline, strikeout; the page's characters come from the helper process.
+- Text boxes and callouts: a corner handle scales box and text together, a side rewraps; font size in the inspector; Set as Default per markup type, kept in QSettings under `quick/` (memory only with `OPENREVU_NO_SETTINGS`).
 Pages are drawn without markups in a helper process (`worker.py`, `render.py`); markups are drawn over them from the live document (`compose.py`). The interface thread never waits for a page.
 
+The first Mac build ran on the owner's M3 Pro, built there with `bash packaging/build-quick-mac.sh` (no GitHub needed). The changes made after that trial have not been seen on a Mac.
+
 ### New interface: known gaps
-- **Not run on a Mac at all**: title bar, traffic lights, menu bar, fonts, trackpad pinch.
-- **Not packaged**: `packaging/openrevu.spec` and `release.yml` build only the classic app. A Mac build of the new screen is the next step.
-- No snapping. The appearance choice is not remembered. Duplicate skips stamps and some other types. Turned markups cannot be resized.
+- **Unchecked on a Mac**: tabs beside the traffic lights, menu bar shortcuts, the new tools with a trackpad, opening pictures from Finder. Tests force the Mac layout on Windows with drawn stand-ins for the lights.
+- Text selection stays on one page. Only the first frame of a GIF opens. Rich-text boxes from other programs resize as plain boxes and their text does not scale.
+- No snapping. Duplicate skips stamps and some other types. Turned markups cannot be resized.
 - The measurement label has a white box that overlaps the drawing's text and leaves its text off centre. It comes from the engine (`core.py` labels), so it also affects the classic app.
 - Lengths show as decimal feet; the design shows feet and inches and "sq ft".
 - `arrange.py` imports `toolchest.py` -> `tool_look.py` -> PyQt5, so the new interface cannot use it yet. Never load PyQt5 and PySide6 in one process.
@@ -41,8 +45,8 @@ Pages are drawn without markups in a helper process (`worker.py`, `render.py`); 
 - Memory about 500-530 MB plus 105 MB for the helper; an empty window about 180 MB.
 
 ## Next steps
-1. Package `openrevu.quick` for macOS and Windows (`freeze_support` is in place, untested when frozen) and give the owner a Mac build.
-2. Fix the measurement label box, feet and inches, snapping, remembered appearance, and the drop/undo pause.
+1. The owner tries the new build on the Mac (quit the old app first; the build script waits for that).
+2. Fix the measurement label box, feet and inches, snapping and the drop/undo pause.
 3. After the owner approves the feel, move features over in batches: pages, stamps, forms, split view and windows, compare, takeoff tools and legends, tool chest, batch, signatures, printing, settings, MCP. `docs/revu-parity.md` lists them all.
 
 ## Not planned
@@ -59,12 +63,13 @@ Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint
 ## Environment on this PC
 - Classic: `~/.venvs/openrevu` (Python 3.12, PyQt5 5.15, PyMuPDF 1.26.5). New: `~/.venvs/openrevu-quick` (PySide6-Essentials 6.12.1, no PyQt5).
 - Classic tests: `QT_QPA_PLATFORM=offscreen OPENREVU_NO_SETTINGS=1 python -m pytest tests --ignore=tests/quick`. Split into four parts, two at a time (4-core PC). Last result: Windows 1,778 passed, 24 skipped; Mac 1,776; Linux 1,786; none failed.
-- New tests: `python -m pytest tests/quick` with the second environment: 134 passed.
+- New tests: `python -m pytest tests/quick` with the second environment: 246 passed.
 - `../notes/checks/` holds one-off check scripts (paths inside point to an old temporary folder) and `heavy.pdf`; `../notes/screenshots/` shows the new screen.
 - MuPDF caches decoded pictures: compare pixels from a freshly reopened copy. Offscreen text widths need `QT_QPA_FONTDIR=C:/Windows/Fonts`.
 - Undo goes through `_util.undo_step`/`mutates`; annotation xrefs change on save.
 
 ## GitHub
+- **The account's GitHub Actions minutes ran out on 29 December. Do not push casually**: every push starts runs. Commit locally, and ask the owner before pushing.
 - `mine` = https://github.com/JordanCieslinski/openrevu (**private**; confirm that before each push). `origin` = vineetpadia/openrevu, the original project: **never push there**.
 - No pull request unless asked. Do not push `v*` tags: they publish a release.
 - `ci.yml` tests on three systems. Mac build: `gh workflow run release.yml -R JordanCieslinski/openrevu --ref main`. In its `OpenRevu-macOS` artifact use `OpenRevu-1.0.0-macOS-arm64-app.zip`, not the other zip. Mac runners are often unavailable ("not acquired by Runner"): rerun the failed job.
