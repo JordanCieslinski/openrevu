@@ -488,3 +488,36 @@ def test_markups_list_starts_short_and_a_saved_height_wins(make):
     assert w.restoreState(saved)
     pump()
     assert abs(w.d_markups.height() - tall) <= 2
+
+
+class _Mac:
+    """The sys module of a Mac, as far as the window is concerned."""
+    platform = "darwin"
+
+    def __getattr__(self, name):
+        import sys
+        return getattr(sys, name)
+
+
+def test_the_window_opens_with_the_mac_code_paths(make, monkeypatch):
+    monkeypatch.setattr(glass, 'sys', _Mac())
+    monkeypatch.setattr(gui, 'sys', _Mac())
+    w = make()
+    menus = [a.menu() for a in w.menuBar().actions() if a.menu()]
+    assert menus and not any(m.property('glass') for m in menus)       # the system draws the menu bar
+
+
+def test_a_file_opened_in_finder_opens_in_the_window(make, tmp_path):
+    w = make()
+    path = tmp_path / 'finder.pdf'
+    with fitz.open() as d:
+        d.new_page()
+        d.save(path)
+    opener = gui.FileOpener(w)
+    class Event:                              # PyQt cannot make a QFileOpenEvent
+        type = staticmethod(lambda: QtCore.QEvent.FileOpen)
+        file = staticmethod(lambda: str(path))
+
+    assert opener.eventFilter(None, Event())
+    pump()
+    assert w.doc.path and os.path.samefile(w.doc.path, path)

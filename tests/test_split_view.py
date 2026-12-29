@@ -1,4 +1,5 @@
 """The split view, driven through the real window."""
+import sys
 import pathlib
 
 import pymupdf as fitz
@@ -483,7 +484,7 @@ def test_the_keys(win):
     actions = {a.shortcut().toString(): a for a in win.findChildren(W.QAction) if not a.shortcut().isEmpty()}
     actions["Ctrl+2"].trigger()
     assert win.split_open and win.splitter.orientation() == QT.Horizontal
-    actions["Ctrl+H"].trigger()
+    actions["Ctrl+Shift+H" if sys.platform == "darwin" else "Ctrl+H"].trigger()
     assert win.splitter.orientation() == QT.Vertical
     actions["F6"].trigger()
     assert not win.split_open

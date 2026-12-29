@@ -49,4 +49,7 @@ mcp_exe = EXE(PYZ(mcp.pure), mcp.scripts, [], exclude_binaries=True, name="OpenR
 # The window program comes last: COLLECT takes its console setting from the last EXE.
 coll = COLLECT(mcp_exe, exe, a.binaries, a.datas, mcp.binaries, mcp.datas, name="OpenRevu")
 app = BUNDLE(coll, name="OpenRevu.app", bundle_identifier="org.openrevu.OpenRevu",
-             info_plist={"CFBundleExecutable": "OpenRevu", "NSHighResolutionCapable": True}) if sys.platform == "darwin" else None
+             info_plist={"CFBundleExecutable": "OpenRevu", "NSHighResolutionCapable": True,
+                         "CFBundleDocumentTypes": [{"CFBundleTypeName": "PDF document", "CFBundleTypeRole": "Editor",
+                                                    "LSHandlerRank": "Alternate",
+                                                    "LSItemContentTypes": ["com.adobe.pdf"]}]}) if sys.platform == "darwin" else None

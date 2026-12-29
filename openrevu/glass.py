@@ -102,7 +102,7 @@ def apply_font(app):
 
 def round_menu(menu):
     """Give a menu and its submenus rounded corners and the glass material. Call before it is first shown."""
-    if sys.platform == "darwin" and menu.isTopLevel() and isinstance(menu.parentWidget(), W.QMenuBar):
+    if sys.platform == "darwin" and isinstance(menu.parentWidget(), W.QMenuBar):
         return  # the native menu bar draws these
     if menu.property("glass"):
         return

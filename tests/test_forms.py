@@ -594,7 +594,7 @@ def test_properties_dialog(app, tmp_path):
     assert dlg.changes() == {}
     dlg.show()
     QTest.keyClicks(dlg.name, "2")
-    QTest.mouseClick(dlg.flags["required"], Qt.LeftButton)
+    dlg.flags["required"].click()          # where the box itself is depends on the style of the system
     dlg.choices.setPlainText("Red | r\nTwo | 2")
     n = len(d._undo)
     QTest.mouseClick(dlg.findChild(W.QDialogButtonBox).button(W.QDialogButtonBox.Ok), Qt.LeftButton)

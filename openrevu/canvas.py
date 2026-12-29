@@ -1034,13 +1034,22 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             self._settle_wheel_zoom()
             return super().wheelEvent(ev)
         ev.accept()
-        delta = ev.angleDelta().y()
+        # one notch of a mouse wheel is 120; a trackpad sends many small steps
+        self._zoom_by(1.15 ** (max(-120, min(120, ev.angleDelta().y())) / 120), ev.pos())
+
+    def viewportEvent(self, ev):
+        if ev.type() == QtCore.QEvent.NativeGesture and ev.gestureType() == QtCore.Qt.ZoomNativeGesture:
+            self._zoom_by(max(.5, min(2.0, 1 + ev.value())), ev.pos())       # a pinch on a Mac trackpad
+            return True
+        return super().viewportEvent(ev)
+
+    def _zoom_by(self, factor, pos):
+        """Zoom around a viewport point: a quick preview now, a sharp page when the wheel or fingers rest."""
         now = self._wheel_zoom[0] if self._wheel_zoom else self.zoom
-        z = max(ZOOM_MIN, min(ZOOM_MAX, now * (1.15 if delta > 0 else 1 / 1.15)))
-        if not delta or z == now:
+        z = max(ZOOM_MIN, min(ZOOM_MAX, now * factor))
+        if z == now:
             return
         # Reuse the original anchor to avoid accumulating scrollbar rounding errors.
-        pos = ev.pos()
         keep = self._wheel_zoom[2] if self._wheel_zoom and pos == self._wheel_zoom[1] else self._doc_point(pos)
         self._wheel_zoom = z, pos, keep
         self._zooming = True

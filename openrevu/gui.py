@@ -2644,6 +2644,21 @@ def selftest() -> int:
     return 0
 
 
+class FileOpener(QtCore.QObject):
+    """macOS hands over files opened in Finder as events, not as arguments."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.FileOpen and ev.file():
+            path = ev.file()
+            QtCore.QTimer.singleShot(0, lambda: self.window.open(path))
+            return True
+        return False
+
+
 def main(argv=None):
     argv = sys.argv if argv is None else argv
     if len(argv) > 1 and argv[1] in ("--version", "-V"):
@@ -2659,6 +2674,7 @@ def main(argv=None):
     app.setStyle("Fusion")
     win = Main(argv[1] if len(argv) > 1 else None)
     install_excepthook(lambda: win)
+    app.installEventFilter(FileOpener(win))
     for extra in argv[2:]:
         win.open(extra)
     win.show()

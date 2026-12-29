@@ -134,3 +134,22 @@ def test_linked_views_transfer_only_settled_scrollbars(cv, app):
         src._settle_wheel_zoom()
         assert state(src) == pytest.approx(state(dest), abs=1) and state(dest) != before
     other.close()
+
+
+def test_small_trackpad_steps_add_up_to_one_wheel_notch(cv):
+    pos, start = cv.viewport().rect().center(), cv.zoom
+    for _ in range(30):
+        wheel(cv, pos, 4)
+    cv._settle_wheel_zoom()
+    assert cv.zoom == pytest.approx(start * 1.15)
+
+
+def test_a_pinch_zooms_around_the_fingers(cv):
+    pos, start = QtCore.QPoint(200, 150), cv.zoom
+    point = cv._to_pdf(1, cv.mapToScene(pos))
+    for value in (.1, .1):
+        W.QApplication.sendEvent(cv.viewport(), QtGui.QNativeGestureEvent(
+            QtCore.Qt.ZoomNativeGesture, QtCore.QPointF(pos), QtCore.QPointF(pos), QtCore.QPointF(pos), value, 0, 0))
+    cv._settle_wheel_zoom()
+    assert cv.zoom == pytest.approx(start * 1.21)
+    assert_anchor(cv, pos, point)
