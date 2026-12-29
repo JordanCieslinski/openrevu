@@ -900,9 +900,9 @@ def test_fill_is_fast_with_many_small_obstacles():
     for y in range(20, 1480, 12):
         for x in range(20, 1480, 12):
             free[y:y + 3, x:x + 3] = False  # ~15k islands
-    t = time.time()
+    t = time.process_time()                # not the clock: other programs may be busy
     outer, holes = find_region(free, (10, 700), min_hole=4)
-    assert time.time() - t < 5 and len(holes) > 10000
+    assert time.process_time() - t < 5 and len(holes) > 10000
 
 
 def test_resize_does_not_add_label_that_was_not_there(pdf):
