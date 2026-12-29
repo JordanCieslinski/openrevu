@@ -159,6 +159,7 @@ class StampManager(W.QDialog):
         super().__init__(parent)
         self.library = library or StampLibrary()
         self.doc, self.pno, self.chosen = doc, pno, None
+        self.to_pages = False               # chosen for "Apply to pages", not to place with a click
         self.setWindowTitle("Stamps")
         self.resize(560, 440)
         layout = W.QVBoxLayout(self)
@@ -189,6 +190,10 @@ class StampManager(W.QDialog):
         self.buttons["place"] = box.addButton("Place", W.QDialogButtonBox.ActionRole)
         self.buttons["place"].clicked.connect(lambda _=False: self.place())
         self.buttons["place"].setDefault(True)
+        self.buttons["pages"] = box.addButton("Apply to pages…", W.QDialogButtonBox.ActionRole)
+        self.buttons["pages"].clicked.connect(lambda _=False: self.apply_to_pages())
+        self.buttons["pages"].setAutoDefault(False)
+        self.buttons["pages"].setVisible(doc is not None)
         box.button(W.QDialogButtonBox.Close).setAutoDefault(False)
         box.rejected.connect(self.reject)
         layout.addWidget(box)
@@ -223,7 +228,7 @@ class StampManager(W.QDialog):
 
     def _enable(self, *_):
         row, count = self.list.currentRow(), self.list.count()
-        for key in ("edit", "duplicate", "delete", "place"):
+        for key in ("edit", "duplicate", "delete", "place", "pages"):
             self.buttons[key].setEnabled(row >= 0)
         self.buttons["up"].setEnabled(row > 0)
         self.buttons["down"].setEnabled(0 <= row < count - 1)
@@ -309,6 +314,11 @@ class StampManager(W.QDialog):
             self.chosen = self.current()
             self.accept()
 
+    def apply_to_pages(self):
+        if self.current():
+            self.to_pages = True
+            self.place()
+
 
 def manage_stamps(window):
     """Open the manager; Place arms the chosen stamp on the window."""
@@ -325,9 +335,11 @@ def manage_stamps(window):
         dialog.library_changed.connect(changed)
     try:
         dialog.exec_()
-        chosen = dialog.chosen
+        chosen, to_pages = dialog.chosen, dialog.to_pages
     finally:
         dialog.deleteLater()
-    if chosen:
+    if chosen and to_pages:
+        window.apply_stamp_to_pages(chosen)
+    elif chosen:
         window.arm_custom_stamp(chosen)
     return chosen

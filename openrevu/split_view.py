@@ -14,7 +14,7 @@ import os
 
 from PyQt5 import QtCore, QtGui, QtWidgets as W, sip
 
-from .canvas import GAP, Canvas
+from .canvas import Canvas
 
 NARROW = 440        # a pane narrower than this shortens the sync label
 MIN_PANE = 260
@@ -373,7 +373,7 @@ class SplitView:
 
         page, zoom, place = source.current_page(), source.zoom, source._doc_point(anchor(source))
         view = self._make_view(source.doc)
-        view.snap_enabled = source.snap_enabled
+        view.snap_enabled, view.page_layout = source.snap_enabled, source.page_layout
         self._open_second(orientation)
         self._add_view(self._second, view)
         self._update_titles()
@@ -383,9 +383,8 @@ class SplitView:
                 return
             self.view_link.busy = True         # setting the two up is not the user moving one
             try:
-                widest = max(p.rect.width for p in view.doc.doc)
                 # one zoom for both, though the panes may differ by a few pixels
-                z = (min(source.viewport().width(), view.viewport().width()) - 2 * GAP) / widest if fitted else zoom
+                z = view.width_zoom(min(source.viewport().width(), view.viewport().width())) if fitted else zoom
                 for cv in (source, view):
                     cv._quiet += 1
                     cv._zoom_to(z, anchor(cv), place)
@@ -443,7 +442,7 @@ class SplitView:
     def _is_fitted(self, cv) -> bool:
         if cv is None or not cv.doc.page_count:
             return False
-        fit = (cv.viewport().width() - 2 * GAP) / max(p.rect.width for p in cv.doc.doc)
+        fit = cv.width_zoom(cv.viewport().width())
         return abs(cv.zoom / max(fit, 1e-6) - 1) < 0.02
 
     def _refit_later(self, canvases):

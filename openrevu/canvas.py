@@ -6,7 +6,7 @@ from math import dist, sqrt
 import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
-from . import forms, markup_shapes
+from . import forms, markup_shapes, views
 from .core import UNITS, Document, Markup, Scale
 from .form_ui import FormController, paint_highlights
 from .geometry import SnapIndex, constrain, vertex_action, vertices
@@ -65,6 +65,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
     jumped = QtCore.pyqtSignal()           # the view went to a page
     repainted = QtCore.pyqtSignal(object)  # drawn again after a change: the pages, or None for all
     reloaded = QtCore.pyqtSignal()         # laid out again after a change
+    escaped = QtCore.pyqtSignal()          # Esc with nothing to cancel or deselect
 
     def __init__(self, doc: Document):
         super().__init__()
@@ -79,6 +80,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
         self.doc = doc
         self.zoom, self.tool = 1.25, "Select"
+        self.page_layout = "single"            # a key of views.LAYOUTS
         self.color = (1.0, 0.0, 0.0)
         self.width, self.opacity = 1.5, 1.0
         self.fill = None  # fill colour for new rectangles/ellipses; None = no fill
@@ -172,16 +174,21 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._rects = []
         self._page_ids = []
         self._seen = self._stamp()
-        y, maxw = GAP, 0
+        sizes = []
         for p in self.doc.doc:
             self._page_ids.append(p.xref)
-            w, h = p.rect.width * self.zoom, p.rect.height * self.zoom
-            self._rects.append(QtCore.QRectF(0, y, w, h))
-            y += h + GAP
-            maxw = max(maxw, w)
+            sizes.append((p.rect.width * self.zoom, p.rect.height * self.zoom))
+        y, maxw = GAP, max((w for w, _ in sizes), default=0)
+        width = maxw if self.page_layout == "single" else 2 * maxw + GAP
+        for row in views.rows(len(sizes), self.page_layout):
+            for i, column in row:
+                w, h = sizes[i]                # a pair meets at the spine in the middle
+                x = (width - w) / 2 if column is None else width / 2 + GAP / 2 if column else width / 2 - GAP / 2 - w
+                self._rects.append(QtCore.QRectF(x, y, w, h))
+            y += max(sizes[i][1] for i, _ in row) + GAP
+        maxw = width
         self._cur_page = max(0, min(self._cur_page, len(self._rects) - 1))
-        for i, r in enumerate(self._rects):
-            r.moveLeft((maxw - r.width()) / 2)
+        for r in self._rects:
             self.scene().addRect(r, QtGui.QPen(QtCore.Qt.NoPen), QtGui.QBrush(QtCore.Qt.white)).setZValue(0)
         self.scene().setSceneRect(-GAP, -INSET, maxw + 2 * GAP, y + 2 * INSET)
         self.render_visible()
@@ -333,8 +340,11 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             return
         self.render_visible()
         c = self.mapToScene(self.viewport().rect().center())
+        here = lambda r: r.top() - GAP / 2 <= c.y() <= r.bottom() + GAP / 2  # noqa: E731
+        if self.page_layout != "single" and self._cur_page < len(self._rects) and here(self._rects[self._cur_page]):
+            return                             # the right page of a pair stays the current one
         for i, r in enumerate(self._rects):
-            if r.top() - GAP / 2 <= c.y() <= r.bottom() + GAP / 2:
+            if here(r):
                 if i != self._cur_page:
                     self._cur_page = i
                     self.page_changed.emit(i)
@@ -354,6 +364,8 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._quiet += 1
         try:
             self.verticalScrollBar().setValue(int(self._rects[i].top() - GAP - INSET + y_offset * self.zoom))
+            if self.page_layout != "single":
+                self._show_across(self._rects[i])
         finally:
             self._quiet -= 1
         self._cur_page = i
@@ -362,8 +374,45 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         if not self._quiet:
             self.jumped.emit()
 
+    def _show_across(self, r):
+        """Scroll sideways as little as shows the page; its left edge if it is wider than the view."""
+        bar, view = self.horizontalScrollBar(), self.viewport().width()
+        left = bar.value() + self.mapFromScene(r.topLeft()).x() - GAP
+        right = left + r.width() + 2 * GAP
+        if right - left > view or left < bar.value():
+            bar.setValue(int(left))
+        elif right > bar.value() + view:
+            bar.setValue(int(right - view))
+
     def current_page(self) -> int:
         return self._cur_page
+
+    def step_page(self, step):
+        """The next or previous page, or pair of pages."""
+        if self.page_layout == "single" or not self._rects:
+            return self.goto_page(self._cur_page + step)
+        rows = views.rows(len(self._rects), self.page_layout)
+        at = next(k for k, row in enumerate(rows) if any(i == self._cur_page for i, _ in row))
+        self.goto_page(rows[max(0, min(len(rows) - 1, at + step))][0][0])
+
+    def set_page_layout(self, mode):
+        if mode == self.page_layout:
+            return
+        self._settle_wheel_zoom()
+        self.commit_text()
+        page = self._cur_page
+        self.page_layout = mode
+        self._reset()
+        self.relayout()
+        self.fit_width() if mode != "single" else self._zoom_to(self.zoom, self.viewport().rect().center(), None)
+        self.goto_page(page)
+
+    def width_zoom(self, pixels) -> float:
+        """The zoom at which the widest row fits a viewport `pixels` wide."""
+        widest = max(p.rect.width for p in self.doc.doc)
+        if self.page_layout == "single":
+            return (pixels - 2 * GAP) / widest
+        return (pixels - 3 * GAP) / (2 * widest)
 
     def set_zoom(self, z, anchor=None):
         pos = self.viewport().rect().center() if anchor is None else anchor
@@ -374,8 +423,11 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             return None
         sp = self.mapToScene(pos)
         # In a side margin, still anchor to the page at this height.
-        i = min(range(len(self._rects)), key=lambda n: max(self._rects[n].top() - sp.y(),
-                                                          sp.y() - self._rects[n].bottom()))
+        def away(n):
+            r = self._rects[n]
+            y = max(r.top() - sp.y(), sp.y() - r.bottom())
+            return y if self.page_layout == "single" else (max(y, 0), max(r.left() - sp.x(), sp.x() - r.right()))
+        i = min(range(len(self._rects)), key=away)
         return i, self._to_pdf(i, sp)
 
     def _put_under(self, pos, keep):
@@ -406,13 +458,20 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             pg = self.doc.doc[self._cur_page].rect
             vp = self.viewport()
             inset = INSET if vp.height() > 6 * INSET else 0
-            z = min((vp.width() - 2 * GAP) / pg.width, (vp.height() - 2 * (GAP + inset)) / pg.height)
+            wide = self.width_zoom(vp.width()) if self.page_layout != "single" else (vp.width() - 2 * GAP) / pg.width
+            z = min(wide, (vp.height() - 2 * (GAP + inset)) / pg.height)
             self._zoom_to(z, QtCore.QPoint(vp.width() // 2, GAP + inset), (self._cur_page, (pg.width / 2, 0)))
+            self._centre_pair()
 
     def fit_width(self):
         if self.doc.page_count:
-            w = max(p.rect.width for p in self.doc.doc)
-            self.set_zoom((self.viewport().width() - 2 * GAP) / w)
+            self.set_zoom(self.width_zoom(self.viewport().width()))
+            self._centre_pair()
+
+    def _centre_pair(self):
+        if self.page_layout != "single":
+            bar = self.horizontalScrollBar()
+            bar.setValue((bar.minimum() + bar.maximum()) // 2)
 
     # ---------- coordinates ----------
     def page_at(self, scene_pt):
@@ -526,6 +585,11 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._settle_wheel_zoom()
         self.commit_text()                   # a press outside the text editor finishes it
         sp = self.mapToScene(ev.pos())
+        if self.page_layout != "single" and ev.button() != QtCore.Qt.MiddleButton:
+            at = self.page_at(sp)              # the page of a pair that is worked on is the current one
+            if at is not None and at != self._cur_page:
+                self._cur_page = at
+                self.page_changed.emit(at)
         if ev.button() == QtCore.Qt.MiddleButton:
             self._mode, self._last = "pan", ev.pos()
             return
@@ -1072,6 +1136,8 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             self.field_request.emit("delete")
         elif key == qt.Key_Escape:
             idle = not self.drawing() and self._mode is None
+            if idle and not self.selection and not self.tool_chest_item and self.tool not in ("Painter", "Eraser"):
+                self.escaped.emit()
             self.cancel()
             self.select(None)
             if idle and self.tool in ("Painter", "Eraser"):

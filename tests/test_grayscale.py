@@ -257,8 +257,10 @@ def test_gui_flatten_warns_and_grayscale_runs(pdf, monkeypatch):
     win.open(pdf)
     d = win.doc
     d.add_length(0, [(10, 120), (90, 120)])
+    from openrevu import page_tools_ui
     asked = []
-    monkeypatch.setattr(W.QMessageBox, "question", lambda *a: asked.append(a[1:3]) or W.QMessageBox.No)
+    monkeypatch.setattr(page_tools_ui.FlattenDialog, "exec_",
+                        lambda self: asked.append((self.windowTitle(), self.warning.text())) or W.QDialog.Rejected)
     win.flatten()
     assert asked[0][0] == "Flatten" and "1 measurement markup(s)" in asked[0][1]
     monkeypatch.setattr(win, "_grayscale_options", lambda: ([0], True))
