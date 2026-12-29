@@ -294,6 +294,7 @@ def run_print(parent, doc, current=0, selected=(), status=None, *, only_selected
     only_selected starts with "Selected thumbnails" chosen ("Print selected pages")."""
     dialog = PrintDialog(doc, current, selected, parent, only_selected=only_selected)
     if dialog.exec_() != W.QDialog.Accepted:
+        dialog.deleteLater()                    # or every print leaves a child on the window
         return False
     progress = W.QProgressDialog("Printing…", "Cancel", 0, 0, parent)
     progress.setWindowModality(_Qt.WindowModal)
@@ -314,3 +315,5 @@ def run_print(parent, doc, current=0, selected=(), status=None, *, only_selected
         return False
     finally:
         progress.close()
+        progress.deleteLater()
+        dialog.deleteLater()

@@ -2,13 +2,25 @@
 from __future__ import annotations
 
 import pymupdf as fitz  # PyMuPDF
-from PyQt5 import QtCore, QtWidgets as W
+from PyQt5 import QtCore, QtGui, QtWidgets as W
 
+from . import forms, page_clip
 from .core import Scale
 from .compare_worker import run_compare
+from .form_ui import edit_properties
+from .glass import round_menu
 from .pages import parse_pages
 
 ERRORS = (ValueError, IndexError, RuntimeError, PermissionError, OSError, KeyError)
+
+FIELD_LABELS = {"text": "Text field", "checkbox": "Checkbox", "radio": "Radio button", "combo": "Dropdown",
+                "list": "List", "button": "Button", "signature": "Signature"}
+DATA_FILTERS = {"FDF (*.fdf)": ".fdf", "XFDF (*.xfdf)": ".xfdf", "CSV (*.csv)": ".csv"}
+
+
+def plain(text: str) -> str:
+    """Text that may quote names from a PDF, shown as text and never as markup."""
+    return QtCore.Qt.convertFromPlainText(text) if QtCore.Qt.mightBeRichText(text) else text
 
 
 class DocumentOps:
@@ -25,18 +37,25 @@ class DocumentOps:
             W.QMessageBox.warning(self, "OpenRevu", str(e))
             return None
 
-    def _structural(self, fn, *a, **kw):
-        if self._need_doc() and self._run(fn, *a, structural=True, **kw):
+    def _page_op(self, fn, *a, **kw):
+        """Run a change of the page layout and refresh what lists pages. None if it failed (already shown)."""
+        if not self._need_doc():
+            return None
+        result = self._run(fn, *a, structural=True, **kw)
+        if result is not None:
             self.refresh_thumbs()
             self.refresh_toc()
             self.page_spin.setMaximum(max(1, self.doc.page_count))
             self.page_lbl.setText(f" / {self.doc.page_count} ")
+        return result
+
+    _structural = _page_op
 
     def insert_blank(self):
         if self._need_doc():
             at, ok = W.QInputDialog.getInt(self, "Insert blank", "Insert before page:", self.cv.current_page() + 1, 1, self.doc.page_count + 1)
             if ok:
-                self._structural(self.doc.insert_blank, at - 1)
+                self._page_op(page_clip.insert_blank, self.doc, at - 1)
 
     def insert_pdf(self):
         if self._need_doc():
@@ -44,19 +63,19 @@ class DocumentOps:
             if p:
                 at, ok = W.QInputDialog.getInt(self, "Insert", "Insert before page:", self.doc.page_count + 1, 1, self.doc.page_count + 1)
                 if ok:
-                    self._structural(self.doc.insert_pdf, p, at - 1)
+                    self.page_ops.insert_files([p], at - 1)      # asks for a password if the file needs one
 
     def insert_image(self):
         if self._need_doc():
             p, _ = W.QFileDialog.getOpenFileName(self, "Insert image", "", "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)")
             if p:
-                self._structural(self.doc.insert_image_page, p)
+                self._page_op(page_clip.insert_image, self.doc, p, self.doc.page_count)
 
     def delete_pages(self):
         if self._need_doc():
             pg = self._ask_pages("Delete pages", str(self.cv.current_page() + 1))
             if pg:
-                self._structural(self.doc.delete_pages, pg)
+                self._page_op(page_clip.delete, self.doc, pg)
 
     def rotate_pages(self):
         if self._need_doc():
@@ -73,7 +92,8 @@ class DocumentOps:
             if ok:
                 b, ok = W.QInputDialog.getInt(self, "Move page", "To position:", 1, 1, n)
                 if ok:
-                    self._structural(self.doc.move_page, a - 1, b - 1)
+                    a, b = a - 1, b - 1                      # page_clip.move takes the page to go before
+                    self._page_op(page_clip.move, self.doc, [a], b if b <= a else b + 1)
 
     def extract_pages(self):
         if self._need_doc():
@@ -81,7 +101,7 @@ class DocumentOps:
             if pg:
                 p, _ = W.QFileDialog.getSaveFileName(self, "Save extracted pages", "", "PDF (*.pdf)")
                 if p:
-                    self._run(self.doc.extract_pages, pg, p, msg=f"Extracted {len(pg)} page(s)")
+                    self._run(page_clip.extract, self.doc, pg, p, msg=f"Extracted {len(pg)} page(s)")
 
     def split_doc(self):
         if self._need_doc():
@@ -429,20 +449,6 @@ class DocumentOps:
             self.refresh_thumbs(); self.refresh_toc(); self.refresh_sheets()
             W.QMessageBox.information(self, "Slip sheet", rep.summary())
 
-    def fill_form(self):
-        if not self._need_doc():
-            return
-        fields = self.doc.form_fields()
-        if not fields:
-            return self.statusBar().showMessage("No form fields in this PDF")
-        names = sorted({f["name"] for f in fields})
-        n, ok = W.QInputDialog.getItem(self, "Form field", "Field:", names, 0, False)
-        if ok:
-            cur = next(f["value"] for f in fields if f["name"] == n)
-            v, ok = W.QInputDialog.getText(self, n, "Value:", text=str(cur or ""))
-            if ok:
-                self._run(self.doc.set_form_value, n, v)
-
     def layers_dialog(self):
         if not self._need_doc():
             return
@@ -593,3 +599,210 @@ class DocumentOps:
             f"{s['field']}: {s['signer']} — " + ("VALID and TRUSTED" if s["verdict_ok"] else
             f"NOT VERIFIED ({'intact' if s['intact'] else 'MODIFIED'}, {'trusted' if s['trusted'] else 'untrusted'}, "
             f"{'unchanged since signing' if s['whole_file'] else 'EDITED AFTER SIGNING'})") for s in sigs) or "No signatures")
+
+
+class FormOps:
+    """The commands of Document > Forms, mixed into Main like DocumentOps."""
+
+    def add_field(self, kind):
+        """Arm the view: the next drag on the page makes a field of this kind."""
+        if not self._need_doc():
+            return
+        self.set_tool("Select", announce=False)
+        if self.cv.set_field_mode(("add", kind)):
+            self.statusBar().showMessage(f"Drag a rectangle for the new {FIELD_LABELS[kind].lower()}. Esc cancels.")
+
+    def toggle_field_mode(self):
+        on = self.act_edit_fields.isChecked()
+        if not self._need_doc():
+            return self.act_edit_fields.setChecked(False)
+        self.set_tool("Select", announce=False)
+        self.cv.set_field_mode("edit" if on else None)
+        self.act_edit_fields.setChecked(self.cv.field_mode == "edit")
+        if self.cv.field_mode == "edit":
+            self.statusBar().showMessage("Drag to move or resize a field, double-click for properties. Esc ends.")
+        else:
+            self.statusBar().showMessage("Finished editing fields.")
+
+    def _field_drawn(self, cv, kind, pno, rect):
+        if cv is not self.cv:
+            return
+        name = forms.unique_name(cv.doc, forms.TYPE_NAMES[kind])
+        extra = {}
+        if kind in ("combo", "list"):
+            extra["choices"] = ("Choice 1", "Choice 2")     # these cannot exist without choices
+        field = self._run(forms.add_field, cv.doc, pno, rect, name, kind, "Button" if kind == "button" else None,
+                          **extra)
+        cv.set_field_mode("edit")
+        if field is not None:
+            cv.picked = field
+            self.field_properties(field)
+
+    def _field_moved(self, cv, field, rect):
+        moved = self._run(forms.move_field, cv.doc, field, rect)
+        if moved is not None:
+            cv.picked = moved
+        cv.viewport().update()
+
+    def _target_field(self, field=None):
+        """The given field, or the one picked in Edit fields. None, after saying what to do, without one."""
+        if not self._need_doc():
+            return None
+        if field is None and self.cv.field_mode == "edit":
+            field = self.cv.picked_field()
+        if field is None:
+            self.statusBar().showMessage("Turn on Document ▸ Forms ▸ Edit fields and click a field first, "
+                                         "or right-click a field.")
+        return field
+
+    def field_properties(self, field=None):
+        field = self._target_field(field)
+        if field is None:
+            return
+        cv, generation = self.cv, self.doc.generation
+        try:
+            new = edit_properties(cv.doc, field, self)
+        except ERRORS as e:
+            new = None
+            W.QMessageBox.warning(self, "Field properties", plain(str(e)))
+        cv.reload() if cv.doc.generation != generation else cv.invalidate()
+        if new is not None:
+            cv.picked = new
+        self._after_change()
+
+    def duplicate_field(self, field=None):
+        field = self._target_field(field)
+        if field is not None:
+            new = self._run(forms.duplicate_field, self.doc, field)
+            if new is not None:
+                self.cv.picked = new
+                self.cv.viewport().update()
+
+    def delete_field(self, field=None):
+        field = self._target_field(field)
+        if field is not None and self._run(forms.delete_field, self.doc, field,
+                                           msg="Field deleted. Undo brings it back.") is not None:
+            self.cv.picked = None
+            self.cv.viewport().update()
+
+    def reset_form(self):
+        if self._need_doc():
+            n = self._run(forms.reset_form, self.doc)
+            if n is not None:
+                n = 0 if n is True else n
+                self.statusBar().showMessage(f"{n} field(s) reset." if n else "No field needed to be reset.")
+
+    def tab_order_dialog(self, pno):
+        """A dialog with the fields of one page in tab order, to drag or move into place."""
+        dlg = W.QDialog(self)
+        dlg.setWindowTitle(f"Tab order, page {pno + 1}")
+        layout = W.QVBoxLayout(dlg)
+        layout.addWidget(W.QLabel("Drag the fields into the order that Tab follows."))
+        items = W.QListWidget()
+        items.setDragDropMode(W.QAbstractItemView.InternalMove)
+        items.setDefaultDropAction(QtCore.Qt.MoveAction)
+        for f in forms.fields(self.doc, pno):
+            item = W.QListWidgetItem(f"{f.name}  ({FIELD_LABELS[f.kind].lower()})")
+            item.setData(QtCore.Qt.UserRole, f.xref)
+            items.addItem(item)
+        items.setCurrentRow(0)
+        layout.addWidget(items)
+
+        def shift(step):
+            row = items.currentRow()
+            if 0 <= row + step < items.count() and row >= 0:
+                item = items.takeItem(row)
+                items.insertItem(row + step, item)
+                items.setCurrentRow(row + step)
+
+        row = W.QHBoxLayout()
+        for text, step in (("Move up", -1), ("Move down", 1)):
+            b = W.QPushButton(text, autoDefault=False)
+            b.clicked.connect(lambda _=False, s=step: shift(s))
+            row.addWidget(b)
+        row.addStretch(1)
+        layout.addLayout(row)
+        bb = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        layout.addWidget(bb)
+        dlg.items = items
+        return dlg
+
+    def set_tab_order(self, field=None):
+        if not self._need_doc():
+            return
+        pno = field.page if field is not None else self.cv.current_page()
+        if not forms.fields(self.doc, pno):
+            return self.statusBar().showMessage("This page has no form fields.")
+        dlg = self.tab_order_dialog(pno)
+        if dlg.exec_() == W.QDialog.Accepted:
+            order = [dlg.items.item(i).data(QtCore.Qt.UserRole) for i in range(dlg.items.count())]
+            self._run(forms.set_tab_order, self.doc, pno, order)
+        dlg.deleteLater()
+
+    def import_form_data(self):
+        if not self._need_doc():
+            return
+        path, _ = W.QFileDialog.getOpenFileName(self, "Import form data", "", "Form data (*.fdf *.xfdf *.csv)")
+        if not path:
+            return
+        report = self._run(forms.import_data, self.doc, path)
+        if report is None:
+            return
+        text = f"{len(report['applied'])} field(s) filled, {len(report['unchanged'])} already had the value."
+        if report["unknown"]:
+            text += "\n\nNot in this form: " + ", ".join(report["unknown"][:20])
+        if report["rejected"]:
+            text += "\n\nRefused:\n" + "\n".join(f"{n}: {why}" for n, why in list(report["rejected"].items())[:20])
+        W.QMessageBox.information(self, "Import form data", plain(text))
+
+    def export_form_data(self):
+        if not self._need_doc():
+            return
+        if not forms.fields(self.doc):
+            return self.statusBar().showMessage("This PDF has no form fields.")
+        stem = (self.doc.path or "form.pdf").rsplit(".", 1)[0]
+        path, chosen = W.QFileDialog.getSaveFileName(self, "Export form data", stem + ".fdf",
+                                                     ";;".join(DATA_FILTERS))
+        if not path:
+            return
+        if not path.lower().endswith(tuple(DATA_FILTERS.values())):
+            path += DATA_FILTERS.get(chosen, ".fdf")
+        n = self._run(forms.export_data, self.doc, path)
+        if n is not None:
+            self.statusBar().showMessage(f"Data of {n} field(s) exported.")
+
+    def show_field_menu(self, field, pos):
+        self.build_field_menu(field).exec_(pos)
+
+    @staticmethod
+    def _blank_icon() -> QtGui.QIcon:
+        """Gives a menu an icon column, so that a tickable item lines up with the others."""
+        blank = QtGui.QPixmap(16, 16)
+        blank.fill(QtCore.Qt.transparent)
+        return QtGui.QIcon(blank)
+
+    def build_field_menu(self, field) -> W.QMenu:
+        menu = W.QMenu(self)
+        round_menu(menu)
+        first = menu.addAction("Field properties…")
+        first.setIcon(self._blank_icon())
+        first.triggered.connect(lambda: self.field_properties(field))
+        menu.addAction("Duplicate").triggered.connect(lambda: self.duplicate_field(field))
+        menu.addAction("Delete").triggered.connect(lambda: self.delete_field(field))
+        menu.addAction("Set tab order…").triggered.connect(lambda: self.set_tab_order(field))
+        menu.addSeparator()
+        edit = menu.addAction("Edit fields")
+        edit.setCheckable(True)
+        edit.setChecked(self.cv.field_mode == "edit")
+
+        def toggle(on):
+            self.act_edit_fields.setChecked(on)
+            self.toggle_field_mode()
+            if on:
+                self.cv.picked = field
+                self.cv.viewport().update()
+
+        edit.triggered.connect(toggle)
+        return menu

@@ -273,6 +273,8 @@ class PageOps:
         self.doc.delete_pages(pnos)
         keep = [i for i in range(n) if i not in pnos]
         self._remap_scales({old: new for new, old in enumerate(keep)})
+        from .page_clip import _prune_fields       # imported here: page_clip imports core, which imports this
+        _prune_fields(self.doc)                    # no form fields left behind without a page
 
     @mutates
     def rotate_pages(self, pnos, degrees):
@@ -291,15 +293,19 @@ class PageOps:
         n = len(self.doc)
         order = [i for i in range(n) if i != src]
         order.insert(dst, src)
-        self.doc.select(order)
-        self._remap_scales({old: new for new, old in enumerate(order)})
+        self._arrange(order)
 
     @mutates
     def reorder(self, order):
         if sorted(order) != list(range(len(self.doc))):
             raise ValueError("order must be a permutation of all pages")
-        self.doc.select(list(order))
-        self._remap_scales({old: new for new, old in enumerate(order)})
+        self._arrange(list(order))
+
+    def _arrange(self, order):
+        """Put the pages in `order` (old page numbers). Not Document.select: it drops the form fields, page labels
+        and assemblies of a PDF."""
+        from .page_clip import _reorder
+        _reorder(self, order)
 
     @mutates
     def crop_page(self, pno, rect):

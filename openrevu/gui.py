@@ -2,21 +2,26 @@
 start page, document tabs, tool-group toolbar, Properties toolbar, left/right panels, Markups List."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
 
 import pymupdf as fitz  # PyMuPDF
-from PyQt5 import QtCore, QtGui, QtWidgets as W
+from PyQt5 import QtCore, QtGui, QtWidgets as W, sip
 
 from . import __version__
-from .glass import BUTTON, GlassOverlay, RailBar, add_glass_action, round_menu  # noqa: F401  (add_glass_action re-exported)
+from .glass import BUTTON, GlassOverlay, RailBar, add_glass_action, pref_on, round_menu  # noqa: F401  (add_glass_action re-exported)
 from .appearance import HistoryCanvas as Canvas, install, prepare, tool_icon
+from .icons import MEASURE_TOOLS
 from .core import STATUSES, Document
-from .gui_ops import ERRORS, DocumentOps, parse_pages  # noqa: F401  (parse_pages re-exported)
-from .printing import chosen_pages, print_document
+from .gui_ops import ERRORS, FIELD_LABELS, DocumentOps, FormOps, parse_pages, plain  # noqa: F401
 from .filesafety import same_file
-from . import recovery, takeoff, scale_setup, markup_style, workspaces
+from . import forms, recovery, takeoff, scale_setup, markup_style, stamp_ui, workspaces
+from .mcp_bridge import McpBridge
+from .page_panel import PageList, PageOpsUi
+from .print_ui import run_print
+from .stamp_library import StampLibrary
 from .reference import toggle_reference
 from .projects import open_project
 from .peer_ui import open_review
@@ -38,6 +43,7 @@ SHORTCUTS = {"Select": "V", "Pan": "H", "Rectangle": "R", "Ellipse": "E", "Line"
              "Polyline": "Y", "Cloud": "C", "Pen": "P", "Text": "T", "Callout": "O", "Note": "N",
              "Highlight": "I", "Stamp": "S", "Length": "M", "Count": "K", "Fill": "F"}
 PERSISTENT_TOOLS = {"Count"}  # these stay active after each placement
+MANAGE_STAMPS = "Manage stamps…"
 STAMPS = ["APPROVED", "REVIEWED", "REJECTED", "DRAFT", "FOR CONSTRUCTION", "VOID", "AS BUILT", "CONFIDENTIAL"]
 ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400]
 TOOL_HINTS = {
@@ -180,11 +186,63 @@ class StartPage(W.QWidget):
         self.recent.setFixedHeight(min(210, 28 * self.recent.count() + 4))     # as tall as the list, no more
 
 
-class ThumbList(W.QListWidget):
+def mcp_command() -> list[str]:
+    """The program Claude has to start: the one beside the packaged app, or the one of this Python."""
+    suffix = ".exe" if sys.platform == "win32" else ""
+    here = os.path.dirname(sys.executable)
+    if getattr(sys, "frozen", False):
+        return [os.path.join(here, "OpenRevuMCP" + suffix)]
+    for folder in (here, os.path.join(here, "Scripts")):
+        script = os.path.join(folder, "openrevu-mcp" + suffix)
+        if os.path.isfile(script):
+            return [script]
+    python = os.path.join(here, "python" + suffix) if suffix else sys.executable    # not pythonw: no stdio there
+    return [python if os.path.isfile(python) else sys.executable, "-m", "openrevu.mcp_server"]
+
+
+class ThumbDelegate(W.QStyledItemDelegate):
+    """A page picture with a hairline edge and its number. The selection is one rounded shape around both."""
+
+    def paint(self, painter, option, index):
+        picture = index.data(QtCore.Qt.DecorationRole)
+        label = str(index.data(QtCore.Qt.DisplayRole) or "")
+        box = QtCore.QRect(option.rect.x(), option.rect.y() + 6, option.rect.width(), 100)
+        full = picture.availableSizes()[0] if picture else QtCore.QSize(77, 100)
+        size = full.scaled(100, 100, QtCore.Qt.KeepAspectRatio)     # actualSize() overshoots on scaled screens
+        page = QtCore.QRect(QtCore.QPoint(box.center().x() - size.width() // 2, box.bottom() + 1 - size.height()), size)
+        metrics = option.fontMetrics
+        text = QtCore.QRect(option.rect.x(), box.bottom() + 4, option.rect.width(), metrics.height())
+        label = metrics.elidedText(label, QtCore.Qt.ElideRight, text.width() - 8)
+        selected = bool(option.state & W.QStyle.State_Selected)
+        painter.save()
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        if selected:
+            width = max(page.width(), metrics.horizontalAdvance(label)) + 12
+            shape = QtCore.QRect(box.center().x() - width // 2, page.top() - 5, width, text.bottom() - page.top() + 8)
+            shape = shape.intersected(option.rect)          # never leaves paint behind outside its item
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(option.palette.highlight())
+            painter.drawRoundedRect(shape, 6, 6)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, False)
+        if picture:
+            painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+            painter.drawPixmap(page, picture.pixmap(full))
+        edge = QtGui.QColor(option.palette.color(QtGui.QPalette.Text))
+        edge.setAlpha(70)
+        painter.setPen(QtGui.QPen(edge, 0))                  # one device pixel at every screen scale
+        painter.setBrush(QtCore.Qt.NoBrush)
+        painter.drawRect(page.adjusted(-1, -1, 0, 0))
+        painter.setPen(option.palette.color(QtGui.QPalette.HighlightedText if selected else QtGui.QPalette.Text))
+        painter.drawText(text, QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop, label)
+        painter.restore()
+
+
+class ThumbList(PageList):
     """Page thumbnails: one centred column, and more as the panel widens."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self.setItemDelegate(ThumbDelegate(self))
         self.cell = QtCore.QSize(124, 128)
 
     def resizeEvent(self, ev):
@@ -199,7 +257,7 @@ class ThumbList(W.QListWidget):
         super().resizeEvent(ev)
 
 
-class Main(DocumentOps, W.QMainWindow):
+class Main(DocumentOps, FormOps, W.QMainWindow):
     def __init__(self, path=None, prefs=None):
         super().__init__()
         self.setWindowTitle("OpenRevu")
@@ -209,6 +267,11 @@ class Main(DocumentOps, W.QMainWindow):
         prepare(self.prefs)
         self.clipboard: dict | None = None
         self.chest = ToolChest()
+        self.stamp_library = StampLibrary()
+        self._stamp_text, self._custom_stamp = STAMPS[0], None
+        self._shown_cv = None
+        self._has_measures = False                 # the open document has measurement markups
+        self.mcp = McpBridge(self)                 # off until the user turns it on, at every start
         self.color = (1.0, 0.0, 0.0)
         self.fill_color = None
         self._rows: list = []
@@ -229,6 +292,8 @@ class Main(DocumentOps, W.QMainWindow):
         self._build_menus()
         self._build_toolbars()
         self._build_statusbar()
+        self.mcp.state_changed.connect(self._claude_state)
+        self.mcp.activity.connect(self._claude_activity)
         self.setAcceptDrops(True)
         g, s = self.prefs.get("geometry"), self.prefs.get("state")
         if g and s:
@@ -342,21 +407,32 @@ class Main(DocumentOps, W.QMainWindow):
             n += 1
         return n
 
+    def commit_form(self, cv=None) -> bool:
+        """Write a form value that is still being typed. False (and a message) if it was refused: do not go on."""
+        cv = cv or self.cv
+        if cv is None or cv.forms.commit():
+            return True
+        W.QMessageBox.warning(self, "Form field", plain(cv.last_form_error or "That value was not accepted."))
+        return False
+
     def _need_doc(self) -> bool:
         if not self.cv:
             self.statusBar().showMessage("No document is open.")
-        return self.cv is not None
+            return False
+        return self.commit_form()
 
     def _run(self, fn, *a, structural=False, msg=None, **kw):
         """Run a document operation. Show errors in a dialog and refresh the window."""
         if structural and getattr(self, 'peer_dialog', None) and self.peer_dialog.cv is self.cv:
             W.QMessageBox.information(self, 'Peer review', 'Disconnect the review before changing the page layout.')
             return None
+        if not self.commit_form():
+            return None
         gen = self.cv.doc.generation
         try:
             r = fn(*a, **kw)
         except ERRORS as e:
-            W.QMessageBox.warning(self, "OpenRevu", str(e))
+            W.QMessageBox.warning(self, "OpenRevu", plain(str(e)))
             if self.cv.doc.generation != gen:      # the failed operation was rolled back: the page objects are new
                 self.cv.reload()
                 self._after_change()
@@ -456,11 +532,11 @@ class Main(DocumentOps, W.QMainWindow):
         self.thumbs = ThumbList(viewMode=W.QListView.IconMode, iconSize=QtCore.QSize(100, 100),
                                 gridSize=QtCore.QSize(124, 128), resizeMode=W.QListView.Adjust,
                                 movement=W.QListView.Static, wordWrap=True)
-        self.thumbs.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
-        self.thumbs.setSelectionMode(W.QAbstractItemView.ExtendedSelection)
         self.thumbs.itemClicked.connect(lambda it: self.cv and self.cv.goto_page(self.thumbs.row(it)))
-        self.thumbs.customContextMenuRequested.connect(self._thumb_menu)
         self._add_panel(self.left_tabs, self.thumbs, "Thumbnails", "thumbnails")
+        self.page_ops = PageOpsUi(self.thumbs, lambda: self.doc, self._page_op, lambda: self.cv.current_page(),
+                                  print_pages=lambda rows: self.print_doc(rows, True),
+                                  status=self.statusBar().showMessage)
 
         bw = W.QWidget()
         bl = W.QVBoxLayout(bw)
@@ -660,8 +736,9 @@ class Main(DocumentOps, W.QMainWindow):
         return super().eventFilter(obj, ev)
 
     # ---------- menus ----------
-    def _act(self, menu, text, fn, key=None, icon=None):
+    def _act(self, menu, text, fn, key=None, icon=None, role=W.QAction.NoRole):
         a = menu.addAction(text)
+        a.setMenuRole(role)     # macOS moves entries by their words ("Properties", "Settings") unless told not to
         a.triggered.connect(lambda _=False, f=fn: f())
         if key:
             a.setShortcut(QtGui.QKeySequence(key))
@@ -689,16 +766,21 @@ class Main(DocumentOps, W.QMainWindow):
         self._act(f, "Export measurement summary (CSV)…", lambda: self._export("summary"))
         self._act(f, "Print…", self.print_doc, "Ctrl+P", tool_icon("print"))
         f.addSeparator()
+        self.act_claude = self._act(f, "Allow Claude to connect", self._toggle_claude)
+        self.act_claude.setCheckable(True)
+        self._act(f, "How to connect Claude…", self.show_claude_help)
+        f.addSeparator()
         self._act(f, "Close tab", lambda: self.close_tab(self.tabs.currentIndex()), "Ctrl+W")
-        self._act(f, "Quit", self.close, "Ctrl+Q")
+        self._act(f, "Quit", self.close, "Ctrl+Q", role=W.QAction.QuitRole)
 
         e = mb.addMenu("&Edit")
         self.act_undo = self._act(e, "Undo", self.undo, "Ctrl+Z", tool_icon("undo"))
         self.act_redo = self._act(e, "Redo", self.redo, "Ctrl+Y", tool_icon("redo"))
         e.addSeparator()
+        self._act(e, "Cut markup", self.cut_markup, "Ctrl+X")
         self._act(e, "Copy markup", self.copy_markup, "Ctrl+C", tool_icon("copy"))
         self._act(e, "Paste markup", self.paste_markup, "Ctrl+V")
-        self._act(e, "Duplicate markup", lambda: (self.copy_markup(), self.paste_markup()), "Ctrl+D", tool_icon("duplicate"))
+        self._act(e, "Duplicate markup", self.duplicate_selected, "Ctrl+D", tool_icon("duplicate"))
         self._act(e, "Delete markup", self.delete_selected, "Delete", tool_icon("delete"))
         e.addSeparator()
         self._act(e, "Find…", lambda: (self.show_panel("Search"), self.search_edit.setFocus()), "Ctrl+F", tool_icon("search"))
@@ -707,10 +789,13 @@ class Main(DocumentOps, W.QMainWindow):
         self._act(e, "Find and count symbols…", lambda: start_search(self))
 
         v = mb.addMenu("&View")
-        self._act(v, "Toggle split view (pin current drawing)", lambda: toggle_reference(self), "F6")
+        self._act(v, "Toggle split view (pin current drawing)", self.toggle_split, "F6")
         self.act_snap = self._act(v, "Snap to drawing (F8)", lambda: self.cv and self.cv.set_snap_enabled(self.act_snap.isChecked()))
         self.act_snap.setCheckable(True)
         self.act_snap.setToolTip('Hold Alt to bypass snapping. Shift constrains angles to 45° increments.')
+        self.act_highlight = self._act(v, "Highlight form fields", self._toggle_highlight)
+        self.act_highlight.setCheckable(True)
+        self.act_highlight.setChecked(pref_on(self.prefs.get("highlight_fields", "on")))
         v.addSeparator()
         self._act(v, "Zoom in", lambda: self.cv and self.cv.set_zoom(self.cv.zoom * 1.25), "Ctrl+=", tool_icon("zoom-in"))
         self._act(v, "Zoom out", lambda: self.cv and self.cv.set_zoom(self.cv.zoom / 1.25), "Ctrl+-", tool_icon("zoom-out"))
@@ -729,21 +814,27 @@ class Main(DocumentOps, W.QMainWindow):
             v.addAction(d.toggleViewAction())
 
         d = mb.addMenu("&Document")
+        pages = d.addMenu("Pages")
         for text, fn in (("Insert blank page…", self.insert_blank), ("Insert pages from PDF…", self.insert_pdf),
                          ("Insert image as page…", self.insert_image), ("Delete pages…", self.delete_pages),
                          ("Rotate pages…", self.rotate_pages), ("Move page…", self.move_page),
                          ("Extract pages…", self.extract_pages), ("Split document…", self.split_doc),
                          ("Crop page…", self.crop_page), ("Set page labels…", self.page_labels)):
-            self._act(d, text, fn)
-        d.addSeparator()
+            self._act(pages, text, fn)
+        stamping = d.addMenu("Stamp pages")          # text and pictures written onto the pages themselves
         for text, fn in (("Header / footer…", self.header_footer), ("Watermark (text)…", self.watermark),
-                         ("Watermark (image)…", self.watermark_image), ("Bates numbering…", self.bates),
-                         ("Flatten markups", self.flatten), ("Apply redactions", self.apply_redactions),
+                         ("Watermark (image)…", self.watermark_image), ("Bates numbering…", self.bates)):
+            self._act(stamping, text, fn)
+        d.addSeparator()
+        for text, fn in (("Flatten markups", self.flatten), ("Grayscale…", self.grayscale),
+                         ("Apply redactions", self.apply_redactions),
                          ("Redact text matches…", self.redact_text), ("OCR (needs tesseract)…", self.ocr),
                          ("Auto-bookmark sheets", self.auto_bookmarks), ("Auto-link sheet references", self.auto_links),
                          ("Properties…", self.metadata), ("Compare with another PDF…", self.compare),
-                         ("Fill form field…", self.fill_form), ("Layers…", self.layers_dialog)):
+                         ("Layers…", self.layers_dialog)):
             self._act(d, text, fn)
+        d.addSeparator()
+        self._build_forms_menu(d.addMenu("Forms"))
 
         m = mb.addMenu("&Measure")
         self._act(m, "Calibrate scale (drag a known length)", lambda: self.set_tool("Calibrate"))
@@ -764,15 +855,43 @@ class Main(DocumentOps, W.QMainWindow):
         self._act(s, "Place visual signature", lambda: self.set_tool("Signature"))
         self._act(s, "Digitally sign (PKCS#12)…", self.digital_sign)
         self._act(s, "Verify signatures…", self.verify_signatures)
+        s.addSeparator()
+        self._act(s, MANAGE_STAMPS, self.manage_stamps)
 
         h = mb.addMenu("&Help")
         self._act(h, "About", lambda: W.QMessageBox.about(
-            self, "OpenRevu", f"OpenRevu {__version__}\nFree PDF markup, measurement, and review tool.\nAGPL-3.0-or-later."))
+            self, "OpenRevu", f"OpenRevu {__version__}\nFree PDF markup, measurement, and review tool.\nAGPL-3.0-or-later."),
+            role=W.QAction.AboutRole)
 
         install(self, v)
         workspaces.install(self, v)
         for menu in mb.findChildren(W.QMenu):
             round_menu(menu)
+
+    def toggle_split(self):
+        toggle_reference(self)
+        view = getattr(getattr(self, "reference", None), "view", None)
+        if view:
+            view.forms_enabled = False          # the pinned view is for looking; fields are filled in the tab
+            view.set_highlight_fields(False)
+
+    def _build_forms_menu(self, menu):
+        add = menu.addMenu("Add field")
+        if sys.platform != "darwin":           # the macOS menu bar lines ticks up itself
+            add.menuAction().setIcon(self._blank_icon())
+        for kind, label in FIELD_LABELS.items():
+            self._act(add, label, lambda k=kind: self.add_field(k))
+        self._act(menu, "Field properties…", self.field_properties)
+        self._act(menu, "Duplicate", self.duplicate_field)
+        self._act(menu, "Delete", self.delete_field)
+        self._act(menu, "Set tab order…", self.set_tab_order)
+        menu.addSeparator()
+        self._act(menu, "Reset form", self.reset_form)
+        self._act(menu, "Import data…", self.import_form_data)
+        self._act(menu, "Export data…", self.export_form_data)
+        menu.addSeparator()
+        self.act_edit_fields = self._act(menu, "Edit fields", self.toggle_field_mode)
+        self.act_edit_fields.setCheckable(True)
 
     # ---------- toolbars ----------
     def _make_tool_action(self, name: str) -> W.QAction:
@@ -928,7 +1047,8 @@ class Main(DocumentOps, W.QMainWindow):
         for w in (self.w_width, self.w_opacity):
             w.setObjectName("propField")                      # arrow keys and the wheel still step the value
             w.setButtonSymbols(W.QAbstractSpinBox.NoButtons)
-            w.setFixedWidth(92)
+            w.setMinimumWidth(92)                             # and as wide as its text needs in this font
+            w.setSizePolicy(W.QSizePolicy.Minimum, W.QSizePolicy.Fixed)
             w.setKeyboardTracking(False)
             pt.addWidget(w)
         self.w_width.valueChanged.connect(lambda v: self._set_numeric("width", v))
@@ -942,7 +1062,13 @@ class Main(DocumentOps, W.QMainWindow):
         # tool options, shown only when relevant
         self.opt_stamp_lbl = W.QLabel(" Stamp ")
         self.w_stamp = W.QComboBox(editable=True)
-        self.w_stamp.addItems(STAMPS)
+        self.w_stamp.setInsertPolicy(W.QComboBox.NoInsert)
+        self.w_stamp.setIconSize(QtCore.QSize(52, 20))
+        self.w_stamp.setMinimumWidth(250)            # room for a picture and a name
+        self.w_stamp.setMaxVisibleItems(24)
+        self.w_stamp.wheelEvent = self._stamp_wheel          # "Manage stamps…" is last: keep it in sight
+        self.w_stamp.setSizeAdjustPolicy(W.QComboBox.AdjustToContents)
+        self._fill_stamp_combo()
         self.opt_group_lbl = W.QLabel(" Count group ")
         self.w_group = W.QLineEdit("Count")
         self.w_group.setMaximumWidth(120)
@@ -950,7 +1076,9 @@ class Main(DocumentOps, W.QMainWindow):
         self.opt_widgets = {"Stamp": [pt.addWidget(self.opt_stamp_lbl), pt.addWidget(self.w_stamp)],
                             "Count": [pt.addWidget(self.opt_group_lbl), pt.addWidget(self.w_group)],
                             "Volume": [pt.addWidget(self.w_depth)]}
-        self.w_stamp.currentTextChanged.connect(lambda t: self._each_canvas("stamp_text", t))
+        self.w_stamp.currentTextChanged.connect(self._stamp_changed)
+        self.w_stamp.currentIndexChanged.connect(self._stamp_changed)
+        self.w_stamp.activated.connect(self._stamp_activated)
         self.w_group.textChanged.connect(lambda t: self._each_canvas("count_group", t))
         self.w_depth.valueChanged.connect(lambda v: self._each_canvas("depth", v))
         self._paint_swatch(self.btn_stroke, self.color)
@@ -1000,6 +1128,10 @@ class Main(DocumentOps, W.QMainWindow):
     def _build_statusbar(self):
         sb = self.statusBar()
         sb.setSizeGripEnabled(False)
+        self.lbl_claude = W.QLabel()                    # only there while the connection is on
+        self.lbl_claude.setStyleSheet("padding: 0 10px;")
+        sb.addPermanentWidget(self.lbl_claude)
+        self.lbl_claude.hide()
         self.lbl_scale, self.lbl_page, self.lbl_zoom = W.QLabel(), W.QLabel(), W.QLabel()
         for lbl in (self.lbl_scale, self.lbl_page, self.lbl_zoom):
             lbl.setStyleSheet("padding: 0 10px;")
@@ -1012,7 +1144,7 @@ class Main(DocumentOps, W.QMainWindow):
                 lbl.setText("")
             return
         d, p = cv.doc, cv.current_page()
-        scale_setup.update_scale_labels(self, d, p)
+        scale_setup.update_scale_labels(self, d, p, warn=cv.tool in MEASURE_TOOLS or self._has_measures)
         self.lbl_page.setText(f"Page {p + 1} of {d.page_count}")
         pct = round(cv.zoom * 72 / 96 * 100)
         self.lbl_zoom.setText(f"{pct}%")
@@ -1067,8 +1199,16 @@ class Main(DocumentOps, W.QMainWindow):
         cv.zoom_changed.connect(lambda _z: self._update_status_widgets())
         cv.tool_done.connect(self._tool_done)
         cv.context_requested.connect(self._canvas_menu)
+        cv.form_changed.connect(lambda c=cv: self._form_filled(c))
+        cv.field_mode_changed.connect(self._sync_field_actions)
+        cv.field_drawn.connect(lambda kind, pno, rect, c=cv: self._field_drawn(c, kind, pno, rect))
+        cv.field_moved.connect(lambda field, rect, c=cv: self._field_moved(c, field, rect))
+        cv.field_request.connect(self._field_request)
+        cv.field_menu.connect(self.show_field_menu)
+        cv.set_highlight_fields(self.act_highlight.isChecked())
+        cv.stamp_library, cv.custom_stamp = self.stamp_library, self._custom_stamp
         cv.color, cv.fill, cv.width, cv.opacity = self.color, self.fill_color, self.w_width.value(), self.w_opacity.value()
-        cv.stamp_text, cv.count_group, cv.depth = self.w_stamp.currentText(), self.w_group.text(), self.w_depth.value()
+        cv.stamp_text, cv.count_group, cv.depth = self._stamp_text, self.w_group.text(), self.w_depth.value()
         cv.set_tool(next((n for n, a in self.tool_actions.items() if a.isChecked()), "Select"))
         i = self.tabs.addTab(cv, title)
         self._add_close_button(i, cv)
@@ -1077,6 +1217,7 @@ class Main(DocumentOps, W.QMainWindow):
         self.refresh_all()
         QtCore.QTimer.singleShot(0, cv.fit_width)  # start at page width, like Revu
         self.statusBar().showMessage(f"{title}: {d.page_count} page(s). Pick a tool from the toolbar.")
+        QtCore.QTimer.singleShot(0, lambda: self._form_notes(cv))     # after the messages about opening
 
     def _add_close_button(self, i, cv):
         """A close button that follows the theme (Qt's own cross is always dark)."""
@@ -1103,6 +1244,8 @@ class Main(DocumentOps, W.QMainWindow):
         if i < 0:
             return
         cv = self.tabs.widget(i)
+        if not self.commit_form(cv):
+            return
         if cv.doc.modified:
             r = W.QMessageBox.question(self, "Unsaved changes", "Save changes before you close?",
                                        W.QMessageBox.Save | W.QMessageBox.Discard | W.QMessageBox.Cancel)
@@ -1130,6 +1273,7 @@ class Main(DocumentOps, W.QMainWindow):
             self.close_tab(0)
             if self.tabs.count() == n:
                 return ev.ignore()
+        self.mcp.stop()
         self.prefs.set("geometry", self.saveGeometry())
         self.prefs.set("state", self.saveState())
         ev.accept()
@@ -1237,39 +1381,12 @@ class Main(DocumentOps, W.QMainWindow):
             if p:
                 self._run(self.doc.export_png, self.cv.current_page(), p, 200)
 
-    def print_doc(self):
+    def print_doc(self, selected=None, only_selected=False):
         if not self._need_doc():
             return
-        from PyQt5 import QtPrintSupport as P
-        pr = P.QPrinter(P.QPrinter.HighResolution)
-        dialog = P.QPrintDialog(pr, self)
-        dialog.setMinMax(1, self.doc.page_count)
-        dialog.setOption(P.QAbstractPrintDialog.PrintCurrentPage, True)
-        dialog.setOption(P.QAbstractPrintDialog.PrintPageRange, True)
-        if dialog.exec_() != W.QDialog.Accepted:
-            return
-        pages = chosen_pages(pr, self.doc.page_count, self.cv.current_page())
-        if not pages:
-            return W.QMessageBox.warning(self, 'Print', 'Choose a valid page range.')
-        if pr.outputFileName() and same_file(pr.outputFileName(), self.doc.path):
-            return W.QMessageBox.warning(self, 'Print', 'Print to a different file to keep the original intact.')
-        progress = W.QProgressDialog('Printing…', 'Cancel', 0, 0, self)
-        progress.setWindowModality(QtCore.Qt.WindowModal)
-        progress.setAutoReset(False)
-
-        def update(done, total):
-            progress.setMaximum(total)
-            progress.setValue(done)
-            return not progress.wasCanceled()
-
-        try:
-            ok = print_document(pr, self.doc, update, pages)
-            self.statusBar().showMessage('Print job sent' if ok else 'Print cancelled')
-        except ERRORS as exc:
-            W.QMessageBox.warning(self, 'Print failed', str(exc))
-        finally:
-            progress.close()
-            progress.deleteLater()
+        self.thumbs.flush()
+        run_print(self, self.doc, self.cv.current_page(), self.thumbs.rows() if selected is None else selected,
+                  self.statusBar().showMessage, only_selected=only_selected)
 
     # ---------- tools & the Properties toolbar ----------
     def set_tool(self, name, announce=True):
@@ -1283,6 +1400,7 @@ class Main(DocumentOps, W.QMainWindow):
             if isinstance(w, Canvas):
                 w.set_tool(name)
         self._show_tool_options(name)
+        self._update_status_widgets()                       # measuring tools warn about an unset scale
         if announce:  # a silent switch keeps the result message of the tool that just finished
             hint = TOOL_HINTS.get(name, "")
             self.statusBar().showMessage(f"{LABELS.get(name, name)}. {hint}".strip())
@@ -1343,7 +1461,199 @@ class Main(DocumentOps, W.QMainWindow):
 
     # ---------- refresh ----------
     def _tab_changed(self, _i):
+        old, cv = self._shown_cv, self.cv
+        if old is not cv and old is not None and not sip.isdeleted(old) and self.tabs.indexOf(old) >= 0:
+            if not old.forms.commit():          # stay with the field whose value was refused
+                self.tabs.setCurrentWidget(old)
+                self.commit_form(old)
+                return
+        self._shown_cv = cv
+        self._sync_field_actions()
         self.refresh_all()
+
+    # ---------- forms ----------
+    def _form_filled(self, cv):
+        """A value was written in `cv`, which need not be the tab in front any more."""
+        i = self.tabs.indexOf(cv)
+        # while tabs switch, the current index is already the new one and the current widget still the old one
+        if cv is self.cv and i == self.tabs.currentIndex():
+            self._after_change()
+            return
+        if i >= 0 and cv.doc.modified and not self.tabs.tabText(i).startswith("*"):
+            self.tabs.setTabText(i, "*" + self.tabs.tabText(i))
+
+    def _sync_field_actions(self):
+        self.act_edit_fields.setChecked(bool(self.cv and self.cv.field_mode == "edit"))
+
+    def _field_request(self, what):
+        self.field_properties() if what == "properties" else self.delete_field()
+
+    def _toggle_highlight(self):
+        on = self.act_highlight.isChecked()
+        self.prefs.set("highlight_fields", "on" if on else "off")
+        for i in range(self.tabs.count()):
+            self.tabs.widget(i).set_highlight_fields(on)
+
+    def _form_notes(self, cv):
+        """Once for each document: what OpenRevu cannot do with its form."""
+        if sip.isdeleted(cv) or self.tabs.indexOf(cv) < 0:
+            return
+        try:
+            if forms.is_dynamic_xfa(cv.doc):
+                box = W.QMessageBox(W.QMessageBox.Information, "XFA form", forms.XFA_MESSAGE, W.QMessageBox.Ok, self)
+                box.setTextFormat(QtCore.Qt.PlainText)
+                box.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+                box.setModal(False)          # nothing waits for the answer, so nothing is blocked
+                box.show()
+            elif forms.has_scripts(cv.doc):
+                self.statusBar().showMessage("This PDF has scripts. Calculations are kept but not run.")
+        except (RuntimeError, ValueError):
+            pass
+
+    # ---------- stamps ----------
+    def _stamp_icon(self, name):
+        try:
+            picture = stamp_ui._pixmap(self.stamp_library.preview(name, 208), 104, 40)
+        except stamp_ui.ERRORS:
+            return QtGui.QIcon()
+        icon = QtGui.QIcon(picture)
+        icon.addPixmap(picture, QtGui.QIcon.Selected)          # no highlight tint over the stamp's colours
+        return icon
+
+    def _fill_stamp_combo(self):
+        box = self.w_stamp
+        box.blockSignals(True)
+        box.clear()
+        box.addItems(STAMPS)
+        names = self.stamp_library.names()
+        if names:
+            box.insertSeparator(box.count())
+            for name in names:
+                box.addItem(self._stamp_icon(name), name, "library")
+        box.insertSeparator(box.count())
+        box.addItem(MANAGE_STAMPS, "manage")
+        if self._custom_stamp not in names:
+            self._custom_stamp = None
+        self._show_stamp()
+        box.lineEdit().setCursorPosition(0)
+        box.blockSignals(False)
+
+    def _show_stamp(self):
+        """Put the stamp in use back into the combo box."""
+        box = self.w_stamp
+        for i in range(box.count()):
+            if self._custom_stamp and box.itemData(i) == "library" and box.itemText(i) == self._custom_stamp:
+                return box.setCurrentIndex(i)
+        i = box.findText(self._stamp_text)
+        box.setCurrentIndex(i) if i >= 0 and box.itemData(i) is None else box.setEditText(self._stamp_text)
+
+    def _stamp_changed(self, *_):
+        box = self.w_stamp
+        i, text = box.currentIndex(), box.currentText()
+        kind = box.itemData(i) if i >= 0 and box.itemText(i) == text else None     # typed text is its own stamp
+        if kind == "manage":
+            return
+        if kind is not None:
+            box.lineEdit().setCursorPosition(0)      # a long name is shown from its start
+        self._custom_stamp = text if kind == "library" else None
+        if kind != "library":
+            self._stamp_text = text
+        self._each_canvas("custom_stamp", self._custom_stamp)
+        self._each_canvas("stamp_text", self._stamp_text)
+
+    def _stamp_wheel(self, e):
+        box = self.w_stamp                  # the wheel goes through the stamps but never opens "Manage stamps…"
+        if e.angleDelta().y() < 0 and box.currentIndex() >= box.count() - 3:
+            return e.accept()
+        W.QComboBox.wheelEvent(box, e)
+
+    def _stamp_activated(self, i):
+        if self.w_stamp.itemData(i) == "manage":
+            self._show_stamp()
+            QtCore.QTimer.singleShot(0, self.manage_stamps)       # once the list has closed
+
+    def manage_stamps(self):
+        stamp_ui.manage_stamps(self)
+
+    def library_changed(self):
+        self._fill_stamp_combo()
+        self._each_canvas("custom_stamp", self._custom_stamp)
+        self._refresh_chest()
+
+    def arm_custom_stamp(self, name):
+        """The next click or drag with the Stamp tool places this stamp of the library."""
+        if name not in self.stamp_library.names():
+            return self.statusBar().showMessage(f"There is no stamp named '{name}' any more.")
+        self._custom_stamp = name
+        self._show_stamp()
+        self.w_stamp.lineEdit().setCursorPosition(0)
+        self._each_canvas("custom_stamp", name)
+        if not self.cv:
+            return self.statusBar().showMessage("Open a document to place the stamp.")
+        self.set_tool("Stamp", announce=False)
+        self.statusBar().showMessage(f"Click or drag on the page to place '{name}'.")
+
+    # ---------- Claude ----------
+    def _toggle_claude(self):
+        if not self.act_claude.isChecked():
+            return self.mcp.stop()
+        if not self.mcp.start():
+            W.QMessageBox.warning(self, "Claude", plain(self.mcp.error))
+
+    def _claude_state(self, on):
+        self.act_claude.setChecked(on)          # setChecked does not trigger the action, so this cannot loop
+        self.lbl_claude.setText("Claude can connect" if on else "")
+        self.lbl_claude.setVisible(on)
+
+    def _claude_activity(self, text):
+        if text.startswith("Claude:"):
+            self.lbl_claude.setText("Claude connected")
+        self.statusBar().showMessage(text)
+
+    def claude_help_dialog(self):
+        command = mcp_command()
+        line = 'claude mcp add openrevu -- ' + " ".join(f'"{c}"' if i == 0 or " " in c else c
+                                                       for i, c in enumerate(command))
+        entry = {"command": command[0], **({"args": command[1:]} if command[1:] else {})}
+        config = json.dumps({"mcpServers": {"openrevu": entry}}, indent=2)
+        dlg = W.QDialog(self)
+        dlg.setWindowTitle("Connect Claude")
+        dlg.setFixedWidth(640)
+        layout = W.QVBoxLayout(dlg)
+        intro = "Set this up once. Then turn on File ▸ Allow Claude to connect whenever Claude should work with you."
+        if command[1:] or not getattr(sys, "frozen", False):
+            intro += ' Running from source also needs this once, in the OpenRevu folder: pip install -e ".[mcp]"'
+        layout.addWidget(W.QLabel(intro, wordWrap=True))
+        dlg.fields = []
+        for title, text, lines in (("Claude Code: run this in a terminal", line, 1),
+                                   ("Claude Desktop: add to claude_desktop_config.json", config,
+                                    config.count("\n") + 1)):
+            layout.addWidget(W.QLabel(title))
+            field = W.QPlainTextEdit(text, readOnly=True)
+            field.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
+            if lines == 1:
+                field.setFixedHeight(3 * field.fontMetrics().lineSpacing() + 12)
+            else:
+                field.setFixedHeight((lines + 1) * field.fontMetrics().lineSpacing() + 12)
+                field.setLineWrapMode(W.QPlainTextEdit.NoWrap)
+            layout.addWidget(field)
+            copy = W.QPushButton("Copy", autoDefault=False)
+            copy.clicked.connect(lambda _=False, t=text: W.QApplication.clipboard().setText(t))
+            row = W.QHBoxLayout()
+            row.addStretch(1)
+            row.addWidget(copy)
+            layout.addLayout(row)
+            dlg.fields.append((field, copy))
+        close = W.QDialogButtonBox(W.QDialogButtonBox.Close)
+        close.rejected.connect(dlg.reject)
+        layout.addWidget(close)
+        dlg.resize(640, layout.totalHeightForWidth(640))       # the wrapped text needs its full height
+        return dlg
+
+    def show_claude_help(self):
+        dlg = self.claude_help_dialog()
+        dlg.exec_()
+        dlg.deleteLater()
 
     def _after_change(self):
         takeoff.refresh(self)
@@ -1452,6 +1762,7 @@ class Main(DocumentOps, W.QMainWindow):
             for col, width in enumerate((60, 140, 90, 90, 90, 260, 100)):
                 t.setColumnWidth(col, width)
             self._mk_widths_set = True
+        self._has_measures = bool(d) and bool(totals)
         self._rebuild_custom_fields()
         if d:
             lines = [f"{k.title()}: {d.fmt(k, v, u)}" for (k, u), v in sorted(totals.items())]
@@ -1596,27 +1907,6 @@ class Main(DocumentOps, W.QMainWindow):
         if self.cv and item.data(QtCore.Qt.UserRole) is not None:
             on = item.checkState() == QtCore.Qt.Checked
             self._run(self.doc.set_layer, item.data(QtCore.Qt.UserRole), on, structural=True)
-
-    def _thumb_menu(self, pos):
-        if not self.cv:
-            return
-        rows = sorted({self.thumbs.row(i) for i in self.thumbs.selectedItems()})
-        if not rows:
-            return
-        m = W.QMenu(self)
-        round_menu(m)
-        acts = {
-            m.addAction("Rotate clockwise"): lambda: self._run(self.doc.rotate_pages, rows, 90, structural=True),
-            m.addAction("Rotate counter-clockwise"): lambda: self._run(self.doc.rotate_pages, rows, -90, structural=True),
-            m.addAction("Delete page(s)"): lambda: self._run(self.doc.delete_pages, rows, structural=True),
-            m.addAction("Insert blank page after"): lambda: self._run(self.doc.insert_blank, rows[-1] + 1, structural=True),
-            m.addAction("Move up"): lambda: self._run(self.doc.move_page, rows[0], max(0, rows[0] - 1), structural=True),
-            m.addAction("Move down"): lambda: self._run(self.doc.move_page, rows[0], min(self.doc.page_count - 1, rows[0] + 1), structural=True),
-        }
-        a = m.exec_(self.thumbs.mapToGlobal(pos))
-        if a in acts:
-            acts[a]()
-            self.refresh_thumbs()
 
     # ---------- properties panel ----------
     def _load_props(self):
@@ -1824,16 +2114,31 @@ class Main(DocumentOps, W.QMainWindow):
             else:
                 self.statusBar().showMessage("Nothing to redo.")
 
-    def copy_markup(self):
+    def copy_markup(self) -> bool:
         m = self._selected()
         if m is None:
-            return
+            return False
         if not m.can_copy:
-            return self.statusBar().showMessage(f"A {m.subject or m.kind} markup cannot be copied. Place a new one instead.")
+            self.statusBar().showMessage(f"A {m.subject or m.kind} markup cannot be copied. Place a new one instead.")
+            return False
         try:
             self.clipboard = m.to_dict()
         except ERRORS as e:
             self.statusBar().showMessage(str(e))
+            return False
+        return True
+
+    def cut_markup(self):
+        if self.cv and len(self.cv.selection) > 1:
+            return self.statusBar().showMessage("Select a single markup to cut.")
+        if self.copy_markup():                  # nothing is removed that could not be copied
+            self.cv.delete_selection()
+
+    def duplicate_selected(self):
+        if self.cv and self.cv.field_mode:
+            return self.duplicate_field()
+        if self.copy_markup():
+            self.paste_markup()
 
     def paste_markup(self, pno=None, pt=None):
         """Paste the copied markup: at a clicked point if given, otherwise offset slightly on the current page."""
@@ -1844,7 +2149,10 @@ class Main(DocumentOps, W.QMainWindow):
         self._run(self.doc.add_from_dict, page, self.clipboard, off, msg="Pasted")
 
     def delete_selected(self):
-        if self.cv:
+        if self.cv and self.cv.field_mode:
+            if self.cv.picked_field() is not None:
+                self.delete_field()
+        elif self.cv:
             self.cv.delete_selection()
 
     # ---------- bookmarks / tool chest / search ----------
@@ -1887,6 +2195,15 @@ class Main(DocumentOps, W.QMainWindow):
             it.setIcon(0, tool_icon("Stamp"))
             it.setData(0, QtCore.Qt.UserRole, ("stamp", s))
             stamps.addChild(it)
+        for name in self.stamp_library.names():
+            it = W.QTreeWidgetItem([name])
+            try:     # as a pixmap, so the row is as wide as the stamp and tool icons keep their size
+                it.setData(0, QtCore.Qt.DecorationRole,
+                           stamp_ui._pixmap(self.stamp_library.preview(name, 144), 72, 30))
+            except stamp_ui.ERRORS as e:
+                it.setToolTip(0, str(e))
+            it.setData(0, QtCore.Qt.UserRole, ("custom", name))
+            stamps.addChild(it)
         mine = W.QTreeWidgetItem(["My Tools"])
         mine.setFlags(QtCore.Qt.ItemIsEnabled)
         mf = mine.font(0); mf.setBold(True); mine.setFont(0, mf)
@@ -1907,8 +2224,11 @@ class Main(DocumentOps, W.QMainWindow):
         if kind == "tool":
             self.set_tool(value)
         elif kind == "stamp":
-            self.w_stamp.setCurrentText(value)
+            self.w_stamp.setCurrentIndex(self.w_stamp.findText(value))        # the built-in one comes first
+            self._stamp_changed()
             self.set_tool("Stamp")
+        elif kind == "custom":
+            self.arm_custom_stamp(value)
         elif kind == "saved":
             self._arm_chest(value)
 

@@ -286,6 +286,8 @@ class Tools:
         if write:
             if any(cv._start is not None or cv._pts for cv in canvases):
                 return "the user is drawing a markup"
+            if any(cv.forms.editing for cv in canvases):
+                return "the user is filling in a form field"
             if app.activePopupWidget() is not None:
                 return "a menu is open"
             comment = self.window.p_comment

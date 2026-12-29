@@ -26,7 +26,7 @@ from . import forms
 
 Qt = QtCore.Qt
 _STYLE = ("QLineEdit, QPlainTextEdit, QListWidget, QComboBox {border: 1px solid palette(highlight);"
-          " border-radius: 2px; padding: 0 1px; background: palette(base); color: palette(text);}")
+          " border-radius: 2px; padding: 0 1px; background: white; color: black;}")   # paper, in either theme
 
 
 class EditorSignals(QtCore.QObject):
@@ -53,6 +53,11 @@ class EditorSignals(QtCore.QObject):
             sig = (self.cancel if key == Qt.Key_Escape else self.commit if enter else
                    self.next if key == Qt.Key_Tab else self.previous if key == Qt.Key_Backtab else None)
             if sig is None:
+                # a list or dropdown does not claim letters itself, so "R" would pick the Rectangle tool
+                if t == QtCore.QEvent.ShortcutOverride and e.text().isprintable() and e.text() \
+                        and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+                    e.accept()
+                    return True
                 return False
             if t == QtCore.QEvent.ShortcutOverride:  # keep window shortcuts from taking the key
                 e.accept()
@@ -149,7 +154,7 @@ def editor_for(field: forms.Field, parent=None, zoom: float = 1.0):
 def _size(ed, field, zoom):
     r = fitz.Rect(field.rect)
     pt = field.font_size or (12 if field.kind == "list" or field.kind == "text" and field.multiline
-                             else min(12, r.height * 0.66))
+                             else min(24, r.height * 0.8))     # about what the page rendering does with "auto"
     font = ed.font()
     font.setPixelSize(max(int(pt * zoom), 6))
     ed.setFont(font)
@@ -469,4 +474,6 @@ class FieldPropertiesDialog(W.QDialog):
 def edit_properties(doc, field, parent=None):
     """Show the dialog and apply it. Returns the updated Field, or None if cancelled."""
     dlg = FieldPropertiesDialog(field, parent, doc)
-    return dlg.field if dlg.exec_() == W.QDialog.Accepted else None
+    result = dlg.field if dlg.exec_() == W.QDialog.Accepted else None
+    dlg.deleteLater()
+    return result

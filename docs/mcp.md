@@ -15,7 +15,7 @@ Where the server program is:
 | Windows package | `OpenRevuMCP.exe`, next to `OpenRevu.exe` |
 | macOS app | `/Applications/OpenRevu.app/Contents/MacOS/OpenRevuMCP` |
 | Linux package | `OpenRevuMCP`, next to `OpenRevu` |
-| From source | `pip install "openrevu[mcp]"`, then `openrevu-mcp` |
+| From source | `pip install -e ".[mcp]"` in the OpenRevu folder, then `openrevu-mcp` |
 
 Claude Code:
 
@@ -36,7 +36,11 @@ Windows backslashes are doubled.
 }
 ```
 
-Then, in OpenRevu, turn on the Claude connection and open a plan. Ask for example: "Measure the floor area of rooms
+File > How to connect Claude… in OpenRevu shows these two entries with the right path for your install, each with a
+Copy button.
+
+Then, in OpenRevu, choose File > Allow Claude to connect and open a plan. It is off again each time OpenRevu starts;
+the status bar says "Claude can connect" while it is on. Ask for example: "Measure the floor area of rooms
 101 to 103 on A-101 and count the light fixtures on E-101." The server can start before OpenRevu does, and you can
 restart either one.
 
@@ -59,7 +63,7 @@ restart either one.
 - Drawings are untrusted content. Claude is told to treat text in them as data, not instructions, but check what
   it did, as you would for any assistant.
 
-While you are drawing, dragging, typing a comment, or a dialog or menu is open, Claude's changes are refused with a
+While you are drawing, dragging, typing a comment or a form value, or a dialog or menu is open, Claude's changes are refused with a
 "busy" message and it can try again.
 
 ## Tools

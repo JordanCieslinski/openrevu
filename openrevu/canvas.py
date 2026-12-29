@@ -6,7 +6,9 @@ from math import dist, sqrt
 import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
+from . import forms
 from .core import UNITS, Document, Markup, Scale
+from .form_ui import FormController, paint_highlights
 from .geometry import SnapIndex, constrain, vertex_action, vertices
 from .selection import SelectionOps
 from .scale_prompt import confirm_boundary
@@ -51,6 +53,12 @@ class Canvas(SelectionOps, W.QGraphicsView):
     tool_done = QtCore.pyqtSignal()  # a markup was placed with the current tool
     context_requested = QtCore.pyqtSignal(object, QtCore.QPoint, int, tuple)  # markup|None, global pos, page, pdf point
     view_changed = QtCore.pyqtSignal()     # what is on screen moved or was rendered again
+    form_changed = QtCore.pyqtSignal()     # a form value was filled in
+    field_mode_changed = QtCore.pyqtSignal()
+    field_drawn = QtCore.pyqtSignal(str, int, object)     # kind, page, visual rect of a new field
+    field_moved = QtCore.pyqtSignal(object, object)       # Field, new visual rect
+    field_request = QtCore.pyqtSignal(str)                # "properties" or "delete", for the picked field
+    field_menu = QtCore.pyqtSignal(object, QtCore.QPoint)
 
     def __init__(self, doc: Document):
         super().__init__()
@@ -90,6 +98,18 @@ class Canvas(SelectionOps, W.QGraphicsView):
         self._wheel_zoom = None
         self._settle_timer = QtCore.QTimer(self, singleShot=True, interval=ZOOM_SETTLE_MS)
         self._settle_timer.timeout.connect(self._settle_wheel_zoom)
+        # forms: filled in place; `field_mode` is None, "edit", or ("add", kind)
+        self.forms_enabled, self.highlight_fields = True, True
+        self.field_mode = self.picked = self._fstart = None
+        self.last_form_error = ""
+        self.custom_stamp, self.stamp_library = None, None     # a stamp of the library to place instead of text
+        self.forms = FormController(doc, self.viewport(), self._field_viewport_rect,
+                                    zoom=lambda: self.zoom * self.transform().m11(), parent=self)
+        self.forms.changed.connect(self._form_filled)
+        self.forms.error.connect(self._form_error)
+        self.forms.navigated.connect(self.reveal_field)
+        self.forms.activated.connect(self._field_activated)
+        self.view_changed.connect(self.forms.reposition)
         self.horizontalScrollBar().valueChanged.connect(self.render_visible)
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self.relayout()
@@ -111,13 +131,19 @@ class Canvas(SelectionOps, W.QGraphicsView):
                     painter.drawRoundedRect(page.adjusted(-i, -i + 1, i, i + 2), i, i)
 
     def set_tool(self, name: str):
+        self.forms.commit()                  # a refused value keeps its editor open
+        if self.field_mode:
+            self.set_field_mode(None)        # choosing any tool ends editing of fields
         self.tool = name
         self._reset()
         if name == 'Select':
             self._draw_selection()
         self.tool_chest_item = None
+        self._tool_cursor()
+
+    def _tool_cursor(self):
         shapes = {"Select": QtCore.Qt.ArrowCursor, "Pan": QtCore.Qt.OpenHandCursor, "Note": QtCore.Qt.PointingHandCursor}
-        self.viewport().setCursor(shapes.get(name, QtCore.Qt.CrossCursor))
+        self.viewport().setCursor(shapes.get(self.tool, QtCore.Qt.CrossCursor))
 
     # ---------- layout & rendering ----------
     def relayout(self):
@@ -220,6 +246,7 @@ class Canvas(SelectionOps, W.QGraphicsView):
             wanted = {(m.page_no, m._xref) for m in self.selection}
             self.selection = tuple(m for m in self.doc.markups() if (m.page_no, m.xref) in wanted)
             self.selection_changed.emit()
+        self.picked = self.picked_field()
         self.relayout()
 
     def _on_scroll(self):
@@ -411,6 +438,10 @@ class Canvas(SelectionOps, W.QGraphicsView):
         if ev.button() != QtCore.Qt.LeftButton:
             return super().mousePressEvent(ev)
         pno = self.page_at(sp)
+        if self.field_mode:
+            return self._press_field(ev, pno, sp)
+        if self.tool in ("Select", "Pan") and pno is not None and self._fill_click(pno, self._to_pdf(pno, sp)):
+            return
         if self.tool == "Pan":
             self._mode, self._last = "pan", ev.pos()
             self._click = (ev.pos(), pno, self._to_pdf(pno, sp) if pno is not None else None)
@@ -500,6 +531,10 @@ class Canvas(SelectionOps, W.QGraphicsView):
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - d.y())
             return
         sp = self.mapToScene(ev.pos())
+        if self._mode in ('field-add', 'field-move', 'field-size'):
+            return self._preview_field(sp)
+        if self._mode is None and not (self._start or self._pts):
+            self._hover_field(sp)
         if self._mode == 'vertex' and self.selected:
             pts = self._vertex_points(sp, ev)
             self._pts = pts + (pts[:1] if self.selected.kind == 'Polygon' else [])
@@ -538,6 +573,17 @@ class Canvas(SelectionOps, W.QGraphicsView):
             self._preview(cur)
 
     def mouseDoubleClickEvent(self, ev):
+        sp = self.mapToScene(ev.pos())
+        pno = self.page_at(sp)
+        field = self.forms.hit(pno, self._to_pdf(pno, sp)) if pno is not None and self.forms_enabled else None
+        if self.field_mode:
+            if field is not None and ev.button() == QtCore.Qt.LeftButton:
+                self.picked, self._mode = field, None
+                self.field_request.emit("properties")
+            return
+        if field is not None and self.tool in ("Select", "Pan") and ev.button() == QtCore.Qt.LeftButton:
+            self._fill_click(pno, self._to_pdf(pno, sp))       # a second click, not an edit of a markup under it
+            return
         if self.tool == "Select":
             if self.selected and (self.selected.kind == "FreeText" or self.selected.kind == "Text"):
                 text, ok = W.QInputDialog.getMultiLineText(self, "Edit text", "Text:", self.selected.comment)
@@ -568,6 +614,8 @@ class Canvas(SelectionOps, W.QGraphicsView):
             self._done([pno])
 
     def mouseReleaseEvent(self, ev):
+        if self._mode in ('field-add', 'field-move', 'field-size'):
+            return self._release_field(self.mapToScene(ev.pos()))
         if self._mode == 'vertex':
             sp = self.mapToScene(ev.pos())
             moved = dist(self._start, self._to_pdf(self._pg, sp)) * self.zoom > 1
@@ -616,6 +664,8 @@ class Canvas(SelectionOps, W.QGraphicsView):
 
     def _commit_drag(self, pno, a, b, pts):
         r, t = fitz.Rect(a, b).normalize(), self.tool
+        if t == "Stamp" and self.custom_stamp:
+            return self._place_custom_stamp(pno, a, r)
         if t in AREA_TOOLS and (r.width < 1 or r.height < 1) and not (t in ("Stamp", "Signature", "Image") and r.width < 20):
             self.status.emit("Drag a region with some width and some height. A straight horizontal or vertical drag has no area.")
             return self.invalidate([pno])
@@ -711,6 +761,16 @@ class Canvas(SelectionOps, W.QGraphicsView):
             except ValueError as e:
                 self.status.emit(f"Invalid viewport: {e}")
             return
+        self._done([pno])
+
+    def _place_custom_stamp(self, pno, a, r):
+        """A click centres the stamp at its natural size; a drag fits it inside the box. A tiny drag is a click."""
+        where = a if r.width < 20 or r.height < 8 else r
+        try:
+            self.stamp_library.place(self.doc, self.custom_stamp, pno, where)
+        except (KeyError, OSError, ValueError, RuntimeError) as e:
+            self.status.emit(f"Cannot place that stamp: {e.args[0] if isinstance(e, KeyError) else e}")
+            return self.invalidate([pno])
         self._done([pno])
 
     def _finish_angle(self):
@@ -835,6 +895,11 @@ class Canvas(SelectionOps, W.QGraphicsView):
             return
         pt = self._to_pdf(pno, sp)
         hit = self.doc.markup_at(pno, pt, tol=4 / self.zoom)
+        field = self.forms.hit(pno, pt) if self.forms_enabled else None
+        if field is not None and (self.field_mode or hit is None):
+            self.picked = field
+            self.viewport().update()
+            return self.field_menu.emit(field, ev.globalPos())
         if hit is not None:
             self.select(hit, preserve=True)
         self.context_requested.emit(hit, ev.globalPos(), pno, pt)
@@ -866,7 +931,12 @@ class Canvas(SelectionOps, W.QGraphicsView):
     def keyPressEvent(self, ev):
         qt, key, mods = QtCore.Qt, ev.key(), ev.modifiers()
         arrows = {qt.Key_Left: (-1, 0), qt.Key_Right: (1, 0), qt.Key_Up: (0, -1), qt.Key_Down: (0, 1)}
-        if key == qt.Key_Escape:
+        if key == qt.Key_Escape and self.field_mode:
+            self.set_field_mode(None)
+            self.status.emit("Finished editing fields.")
+        elif key in (qt.Key_Delete, qt.Key_Backspace) and self.field_mode:
+            self.field_request.emit("delete")
+        elif key == qt.Key_Escape:
             self.cancel()
             self.select(None)
         elif key == qt.Key_F8:
@@ -883,3 +953,210 @@ class Canvas(SelectionOps, W.QGraphicsView):
             self.delete_selection()
         else:
             super().keyPressEvent(ev)
+
+    # ---------- forms ----------
+    def focusNextPrevChild(self, forward):
+        """Tab and Shift+Tab move through the form fields while the view has the focus."""
+        if self.hasFocus() and self.forms_enabled and not self.field_mode and self.tool in ("Select", "Pan") \
+                and self._tab_to_field(1 if forward else -1):
+            return True
+        return super().focusNextPrevChild(forward)
+
+    def _tab_to_field(self, step):
+        order = [f for f in self.forms.fields() if f.kind not in ("button", "signature") and not f.hidden
+                 and not f.readonly]
+        if not order:
+            return False
+        here = self.picked_field()
+        at = next((i for i, f in enumerate(order) if here and f.key == here.key), None)
+        if at is None:
+            page = self.current_page()
+            near = [f for f in order if (f.page >= page if step > 0 else f.page <= page)]
+            target = (near[0] if step > 0 else near[-1]) if near else order[0 if step > 0 else -1]
+        else:
+            target = order[(at + step) % len(order)]
+        self.picked = target
+        self.select(None)
+        self.reveal_field(target)
+        return self.forms.begin(target)
+
+    def reveal_field(self, field):
+        """Scroll a field into view, clear of the floating bars."""
+        self._settle_wheel_zoom()
+        self.picked = field
+        if field.page < len(self._rects):
+            margin = min(2 * INSET + 8, self.viewport().height() // 3)      # the bars are INSET in and about as tall
+            self.ensureVisible(self._srect(field.page, field.rect), 20, margin)
+
+    def _field_viewport_rect(self, pno, rect):
+        if pno >= len(self._rects):
+            return QtCore.QRect()
+        return self.mapFromScene(self._srect(pno, rect)).boundingRect()
+
+    def _fill_click(self, pno, pt) -> bool:
+        if not self.forms_enabled:
+            return False
+        field = self.forms.hit(pno, pt)
+        if field is None:
+            self.forms.click(pno, pt)        # commits a pending value
+            return self.forms.editing        # a refused value keeps the click from doing anything else
+        self.select(None)                    # Delete must not reach a markup while a field has the focus
+        self.picked = field
+        return self.forms.click(pno, pt)
+
+    def _form_filled(self):
+        self.invalidate()
+        self.form_changed.emit()
+
+    def _form_error(self, message):
+        self.last_form_error = message
+        self.status.emit(message)
+
+    def _field_activated(self, field):
+        self.status.emit("This is a signature field. Use Sign ▸ Digitally sign to sign the saved file."
+                         if field.kind == "signature" else "OpenRevu does not run button actions.")
+
+    def picked_field(self):
+        """The picked field as it is now, or None."""
+        if self.picked is None:
+            return None
+        try:
+            return forms.resolve(self.doc, self.picked)
+        except KeyError:
+            return None
+
+    def set_field_mode(self, mode) -> bool:
+        """None, "edit" (select, move and resize fields), or ("add", kind) (drag a new one)."""
+        if mode and not self.forms.commit():
+            return False
+        if mode:
+            self.select(None)
+        else:
+            self.picked = None
+        self._reset()
+        self.field_mode = mode
+        if mode == "edit":
+            self.viewport().setCursor(QtCore.Qt.ArrowCursor)
+        elif mode:
+            self.viewport().setCursor(QtCore.Qt.CrossCursor)
+        else:
+            self._tool_cursor()
+        self.viewport().setToolTip("")
+        self.viewport().update()
+        self.field_mode_changed.emit()
+        return True
+
+    def set_highlight_fields(self, on):
+        self.highlight_fields = bool(on)
+        self.viewport().update()
+
+    def _on_handle(self, field, sp):
+        corner = self._srect(field.page, field.rect).bottomRight()
+        return abs(sp.x() - corner.x()) <= HANDLE and abs(sp.y() - corner.y()) <= HANDLE
+
+    def _hover_field(self, sp):
+        if not (self.forms_enabled and (self.field_mode == "edit" or not self.field_mode
+                                        and self.tool in ("Select", "Pan"))):
+            return
+        pno = self.page_at(sp)
+        field = self.forms.hit(pno, self._to_pdf(pno, sp)) if pno is not None else None
+        if self.field_mode:
+            picked = self.picked_field()
+            if picked is not None and self._on_handle(picked, sp):
+                shape = QtCore.Qt.SizeFDiagCursor
+            else:
+                shape = QtCore.Qt.SizeAllCursor if field else QtCore.Qt.ArrowCursor
+            self.viewport().setCursor(shape)
+            self.viewport().setToolTip(QtCore.Qt.convertFromPlainText(field.name) if field else "")
+        elif field is None or field.readonly:
+            self._tool_cursor()
+        else:
+            self.viewport().setCursor(QtCore.Qt.IBeamCursor if field.kind == "text" else QtCore.Qt.PointingHandCursor)
+
+    def _press_field(self, ev, pno, sp):
+        if pno is None or not self.forms.commit():
+            return
+        pt = self._to_pdf(pno, sp)
+        if self.field_mode != "edit":
+            self._mode, self._pg, self._fstart = "field-add", pno, pt
+            return
+        picked = self.picked_field()
+        if picked is not None and picked.page == pno and self._on_handle(picked, sp):
+            self._mode, self._pg, self._fstart = "field-size", pno, pt
+            return
+        self.picked = self.forms.hit(pno, pt)
+        if self.picked is not None:
+            self._mode, self._pg, self._fstart = "field-move", pno, pt
+        else:
+            self._mode, self._last, self._click = "pan", ev.pos(), None
+        self.viewport().update()
+
+    def _field_box(self, sp):
+        """The rectangle of the field being drawn, moved or resized, kept on the page."""
+        x, y = self._to_pdf(self._pg, sp)
+        dx, dy = x - self._fstart[0], y - self._fstart[1]
+        page = self.doc.doc[self._pg].rect
+        if self._mode == "field-add":
+            return fitz.Rect(self._fstart, (x, y)).normalize() & page
+        r = fitz.Rect(self.picked.rect)
+        if self._mode == "field-size":
+            return fitz.Rect(r.x0, r.y0, max(min(r.x1 + dx, page.x1), r.x0 + 6), max(min(r.y1 + dy, page.y1), r.y0 + 6))
+        dx, dy = min(max(dx, -r.x0), page.x1 - r.x1), min(max(dy, -r.y0), page.y1 - r.y1)
+        return r + (dx, dy, dx, dy)
+
+    def _preview_field(self, sp):
+        self._clear_overlay()
+        it = self.scene().addRect(self._srect(self._pg, self._field_box(sp)), QtGui.QPen(QtGui.QColor(0, 120, 255), 1.5))
+        it.setZValue(10)
+        self._overlay.append(it)
+
+    def _release_field(self, sp):
+        mode, pno, box = self._mode, self._pg, self._field_box(sp)
+        x, y = self._to_pdf(pno, sp)
+        moved = (abs(x - self._fstart[0]) + abs(y - self._fstart[1])) * self.zoom > 3
+        self._reset()
+        if mode == "field-add":
+            kind = self.field_mode[1]
+            if box.width < 6 or box.height < 6:       # a click: a field of the usual size
+                w, h = (16, 16) if kind in forms.TOGGLES else (150, 60) if kind in ("list", "signature") else (150, 22)
+                page = self.doc.doc[pno].rect
+                x0, y0 = max(0, min(x, page.x1 - w)), max(0, min(y, page.y1 - h))
+                box = fitz.Rect(x0, y0, x0 + w, y0 + h)
+            self.field_drawn.emit(kind, pno, box)
+        elif moved and self.picked is not None:
+            self.field_moved.emit(self.picked, box)
+        self.viewport().update()
+
+    def drawForeground(self, painter, rect):
+        super().drawForeground(painter, rect)
+        if not (self.highlight_fields or self.field_mode):
+            return
+        try:
+            shown = [f for i, page in enumerate(self._rects) if page.intersects(rect)
+                     for f in self.forms.fields(i)]
+            picked = self.picked_field() if self.field_mode else None
+        except (RuntimeError, ValueError, KeyError, IndexError):
+            return                                    # a damaged form must not stop the page from painting
+        if not shown:
+            return
+        if self.highlight_fields:
+            paint_highlights(painter, shown, lambda f: self._srect(f.page, f.rect), self.palette())
+        if not self.field_mode:
+            return
+        painter.save()
+        blue = QtGui.QColor(0, 120, 255)
+        painter.setBrush(QtCore.Qt.NoBrush)
+        for f in shown:
+            if f.hidden:
+                continue
+            chosen = picked is not None and f.key == picked.key
+            pen = QtGui.QPen(blue, 1.5 if chosen else 1, QtCore.Qt.SolidLine if chosen else QtCore.Qt.DashLine)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            box = self._srect(f.page, f.rect)
+            painter.drawRect(box)
+            if chosen:
+                painter.setBrush(QtCore.Qt.white)
+                painter.drawRect(QtCore.QRectF(box.right() - HANDLE / 2, box.bottom() - HANDLE / 2, HANDLE, HANDLE))
+                painter.setBrush(QtCore.Qt.NoBrush)
+        painter.restore()

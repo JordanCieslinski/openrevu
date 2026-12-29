@@ -642,7 +642,12 @@ def stylesheet(t, name: str) -> str:
     handle_hover = "rgba(255,255,255,100)" if dark else "rgba(0,0,0,105)"
     backdrop = BACKDROPS[name]
     r = RADIUS
-    return f'''
+    # Fusion outlines an empty box or radio button in a shade of the window colour, which vanishes on dark
+    boxes = f"""
+    QCheckBox::indicator:unchecked, QRadioButton::indicator:unchecked {{ width: 12px; height: 12px;
+        border: 1px solid {handle_hover}; border-radius: 3px; background: {t.panel}; }}
+    QRadioButton::indicator:unchecked {{ border-radius: 7px; }}""" if dark else ""
+    return boxes + f'''
     QMainWindow::separator {{ width: 5px; height: 5px; }}
     QMainWindow::separator:vertical {{ background: {_hairline(t, 1, 0)}; }}
     QMainWindow::separator:horizontal {{ background: {_hairline(t, 0, 1)}; }}
@@ -689,7 +694,7 @@ def stylesheet(t, name: str) -> str:
     QTabBar::tab:selected {{ background: {pressed}; color: {t.text}; }}
 
     QMenu {{ background: {t.panel}; color: {t.text}; border: 1px solid {edge}; border-radius: {MENU_RADIUS}px;
-        padding: 4px; }}
+        padding: 4px; menu-scrollable: 1; }}          /* a short screen scrolls a menu: never two columns */
     QMenu[glass="true"] {{ background: transparent; }}
     QMenu::item {{ padding: 4px 40px 4px 28px; border-radius: {r}px; background: transparent; }}
     QMenu::item:selected {{ background: {t.accent}; color: white; }}

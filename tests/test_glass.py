@@ -236,6 +236,7 @@ def test_mouse_on_glass_never_reaches_the_drawing(make):
         QtTest.QTest.mouseMove(panel, gap + QtCore.QPoint(60, 0))
         QtTest.QTest.mouseRelease(panel, QtCore.Qt.LeftButton, pos=gap + QtCore.QPoint(60, 0))
         QtTest.QTest.mouseDClick(panel, QtCore.Qt.LeftButton, pos=gap)
+        QtTest.QTest.mouseRelease(panel, QtCore.Qt.LeftButton, pos=gap)     # or Qt thinks it is held for good
         wheel = QtGui.QWheelEvent(QtCore.QPointF(gap), QtCore.QPointF(panel.mapToGlobal(gap)), QtCore.QPoint(),
                                   QtCore.QPoint(0, -240), QtCore.Qt.NoButton, QtCore.Qt.NoModifier,
                                   QtCore.Qt.NoScrollPhase, False)

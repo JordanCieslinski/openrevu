@@ -179,7 +179,7 @@ Links to files and programs are never opened.
 4. For a polyline or a polygon, click each point. Double-click to finish.
 5. Open **Measurement summary** to see the totals.
 
-**Measure → Scale presets** offers architectural, engineering and metric scales for selected pages or a default. **Manage scales** lists page scales and lets you edit detail viewports. The uncalibrated indicator refers to the page outside detail viewports. Always check a known dimension before pricing work.
+**Measure → Scale presets** offers architectural, engineering and metric scales for selected pages or a default. **Manage scales** lists page scales and lets you edit detail viewports. The uncalibrated indicator refers to the page outside detail viewports. In the status bar it is highlighted only while a measuring tool is active or when the document has measurements. Always check a known dimension before pricing work.
 
 You can also set the scale as a ratio. Use the menu **Measure > Set scale by ratio**, or the **Measurements** panel.
 The status bar always shows the scale of the current page.
@@ -292,11 +292,15 @@ The command `openrevu-cli sheets` makes the bookmarks and links in a batch.
 - Extract pages, split a document, and merge documents
 - Set page labels
 
+The page commands are under **Document > Pages**.
+
 ### Document
 
 - Header and footer. You can use `{page}`, `{pages}`, and `{date}`.
 - Text watermark and image watermark
 - Bates numbers
+
+Header and footer, watermarks and Bates numbers are under **Document > Stamp pages**.
 - Flatten (put markups into the page). Flattened measurements are no longer in the takeoff.
 - Grayscale: convert all or some pages to gray, with or without the markups. Text and line work stay vector.
   A page with hatch patterns gets a gray overlay instead, so its original colors are still in the file.

@@ -6,37 +6,46 @@ from openrevu.core import Document, Scale
 from .test_gui import win, app
 
 
-@pytest.mark.parametrize('mode, expected', [(P.QPrinter.AllPages, [0, 1, 2]),
-                                          (P.QPrinter.CurrentPage, [1]), (P.QPrinter.PageRange, [1, 2])])
-def test_print_dialog_pages_and_bands(win, tmp_path, monkeypatch, mode, expected):
+@pytest.mark.parametrize('choice, expected', [('all', 3), ('this', 1), ('ranged', 2)])
+def test_print_dialog_pages(win, tmp_path, monkeypatch, choice, expected):
     output = str(tmp_path / 'print.pdf')
     win.cv.goto_page(1)
-    calls = []
-    render = win.doc.render
+    monkeypatch.setattr(W.QFileDialog, 'getSaveFileName', staticmethod(lambda *a, **k: (output, '')))
 
-    def record(i, scale, clip=None):
-        calls.append((i, clip))
-        return render(i, scale, clip)
+    def drive(dialog):
+        dialog.printer_box.setCurrentIndex(dialog.printer_box.findData(None))    # Save as PDF, never a printer
+        dialog.device.setResolution(72)
+        if choice == 'ranged':
+            dialog.range_text.setText('2-3')
+        getattr(dialog, choice).setChecked(True)
+        dialog.accept()
+        return dialog.result()
 
-    def accept(dialog):
-        printer = dialog.printer()
-        printer.setOutputFormat(P.QPrinter.PdfFormat)
-        printer.setOutputFileName(output)
-        printer.setResolution(100)
-        printer.setFromTo(2, 3)
-        printer.setPrintRange(mode)
-        return W.QDialog.Accepted
-
-    monkeypatch.setattr(win.doc, 'render', record)
-    monkeypatch.setattr(P.QPrintDialog, 'exec_', accept)
-    monkeypatch.setattr(printing, 'BAND_BYTES', 512 * 1024)
+    monkeypatch.setattr(print_ui.PrintDialog, 'exec_', drive)
     win.print_doc()
-    assert sorted({i for i, _ in calls}) == expected
-    assert len(calls) > len(expected) and all(clip for _, clip in calls)
     with fitz.open(output) as printed:
-        assert len(printed) == len(expected)
+        assert len(printed) == expected
         for page in printed:
             assert min(page.get_pixmap().samples) < 180
+
+
+def test_a_page_printed_in_many_bands_has_no_seams(tmp_path, monkeypatch):
+    def printed(name, budget):
+        monkeypatch.setattr(printing, 'BAND_BYTES', budget)
+        drawn, bands = [], printing._bands
+        monkeypatch.setattr(printing, '_bands', lambda *a: drawn.append(bands(*a)) or drawn[-1])
+        printer = P.QPrinter()
+        printer.setOutputFormat(P.QPrinter.PdfFormat)
+        printer.setOutputFileName(str(tmp_path / name))
+        printer.setResolution(72)
+        assert printing.print_document(printer, drawing())
+        monkeypatch.setattr(printing, '_bands', bands)
+        with fitz.open(str(tmp_path / name)) as pdf:
+            return len(drawn[0]), pdf[0].get_pixmap(colorspace=fitz.csGRAY).samples
+
+    (one, whole), (many, banded) = printed('one.pdf', 32 * 2 ** 20), printed('many.pdf', 64 * 1024)
+    assert one == 1 and many > 10
+    assert sum(abs(a - b) > 40 for a, b in zip(whole, banded)) < len(whole) // 1000
 
 
 def test_print_cancel_after_first_band(win, tmp_path):

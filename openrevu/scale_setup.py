@@ -32,15 +32,17 @@ def is_calibrated(doc, page):
     return page in doc.page_scales or default_calibrated(doc)
 
 
-def update_scale_labels(window, doc, page):
-    """Refresh both the permanent status indicator and the measurement panel."""
+def update_scale_labels(window, doc, page, warn=True):
+    """Refresh both the permanent status indicator and the measurement panel. An unset scale is highlighted in the
+    status bar only when `warn`: something is being measured, or has been."""
     calibrated = is_calibrated(doc, page)
     scale = doc.scale_for(page)
     count = sum(p == page for p, _, _ in doc.viewports)
     state = 'Calibrated' if calibrated else '⚠ UNCALIBRATED'
-    status = f'Scale: 1 in = {scale.unit_per_pt * 72:.4g} {scale.unit} · {state}'
+    shown = state if calibrated or warn else 'Not calibrated'
+    status = f'Scale: 1 in = {scale.unit_per_pt * 72:.4g} {scale.unit} · {shown}'
     window.lbl_scale.setText(status + (' (viewports on page)' if count else ''))
-    style = ('padding: 0 10px;' if calibrated else
+    style = ('padding: 0 10px;' if calibrated or not warn else
              'background: #ffda80; color: #462200; font-weight: bold; padding: 2px 5px;')
     if window.lbl_scale.styleSheet() != style:
         window.lbl_scale.setStyleSheet(style)
