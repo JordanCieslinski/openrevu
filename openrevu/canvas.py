@@ -10,6 +10,7 @@ from . import forms, markup_shapes
 from .core import UNITS, Document, Markup, Scale
 from .form_ui import FormController, paint_highlights
 from .geometry import SnapIndex, constrain, vertex_action, vertices
+from .measure_shapes import CUTOUT_TOOLS, MEASURE_SHAPES, RADIUS_TOOLS, SKETCH_TOOLS, MeasureShapes
 from .selection import SelectionOps
 from .scale_prompt import confirm_boundary
 from .shape_tools import GESTURE_TOOLS, OUTLINE_TOOLS, POINT_TOOLS, ShapeTools
@@ -41,10 +42,11 @@ AREA_TOOLS = {"Rectangle", "Ellipse", "Cloud", "Highlight", "Underline", "Strike
 
 
 SNAP_TOOLS = POLY_TOOLS | ANGLE_TOOLS | POINT_TOOLS | {'Dimension', 'Rectangle', 'Ellipse', 'Cloud', 'Line', 'Arrow', 'Diameter',
-                                         'RectArea', 'EllipseArea', 'Viewport', 'Calibrate', 'Count'}
+                                         'RectArea', 'EllipseArea', 'Viewport', 'Calibrate', 'Count'} | RADIUS_TOOLS \
+    | CUTOUT_TOOLS | SKETCH_TOOLS
 
 
-class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
+class Canvas(SelectionOps, ShapeTools, MeasureShapes, W.QGraphicsView):
     snap_changed = QtCore.pyqtSignal(bool)
     status = QtCore.pyqtSignal(str)
     changed = QtCore.pyqtSignal()          # document content changed
@@ -98,6 +100,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._start = None
         self._pts: list = []
         self._init_shape_tools()
+        self._init_measure_shapes()
         self._mode = None   # move, resize, vertex, marquee, or pan
         self._last = None
         self._cur_page = 0
@@ -121,6 +124,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self.forms.activated.connect(self._field_activated)
         self.view_changed.connect(self.forms.reposition)
         self.view_changed.connect(self._place_editor)
+        self.view_changed.connect(self._place_entry)
         self.horizontalScrollBar().valueChanged.connect(self.render_visible)
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
         for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
@@ -449,7 +453,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             if self.selection and self.single_markup() and not markup_shapes.is_locked(self.selected):
                 m = self.selected
                 handles = [self._to_scene(m.page_no, p) for p in vertices(m)]
-                if len(self.selection) == 1:
+                if len(self.selection) == 1 and not m.is_cutout:
                     handles.insert(0, self._srect(m.page_no, m.rect).adjusted(-3, -3, 3, 3).bottomRight())
                 for pt in handles:
                     box = QtCore.QRectF(pt.x() - HANDLE / 2, pt.y() - HANDLE / 2, HANDLE, HANDLE)
@@ -558,6 +562,8 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             return  # multi-click tools stay on one page
         self._pg = pno
         pt = self._precision(pno, pt, ev.modifiers(), self._pts[-1] if self._pts else None, True)
+        if t in MEASURE_SHAPES:
+            return self._press_measure(pno, pt)
         if t in DRAG_TOOLS or t == "Pen":
             self._start, self._pts = pt, [pt]
         elif t in POLY_TOOLS or t in ANGLE_TOOLS or t in POINT_TOOLS:
@@ -590,7 +596,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
     def _press_select(self, ev, pno, pt, sp):
         toggle = bool(ev.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.ShiftModifier))
         if (not toggle and self.selection and self.selected.page_no == pno and self.single_markup()
-                and not markup_shapes.is_locked(self.selected)):
+                and not markup_shapes.is_locked(self.selected) and not self.selected.is_cutout):
             if ev.modifiers() & QtCore.Qt.AltModifier:
                 action = vertex_action(self.selected, pt, HANDLE / self.zoom)
                 if action:
@@ -611,10 +617,14 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             else:
                 self._mode, self._start, self._pg = 'marquee', pt, pno
             return
+        if hit:
+            hit = self._cutout_click(hit, pt)
         self.select(hit, preserve=True)
         if hit:
             if any(map(markup_shapes.is_locked, self.selection)):
                 return self.status.emit("This markup is locked. Unlock it first.")
+            if hit.is_cutout:
+                return self.status.emit("Cutout selected. Delete removes it and restores the quantity.")
             self._mode, self._start, self._pg = "move", pt, pno
         else:
             self._mode, self._last = "pan", ev.pos()
@@ -709,6 +719,8 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             return
         if self.tool in OUTLINE_TOOLS:
             return self._finish_points()
+        if self.tool == "CutPolygon":
+            return self._finish_cut_polygon()
         if self.tool in POLY_TOOLS and self._pts and self._pg is not None:
             pts, pno, t, d = list(self._pts), self._pg, self.tool, self.doc
             self._reset()
@@ -768,6 +780,10 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
                 r = self.selected.rect
                 self._edit_selection(lambda m: m.resize(fitz.Rect(r.x0, r.y0, max(r.x1 + dx, r.x0 + 2),
                                                                   max(r.y1 + dy, r.y0 + 2))))
+            return
+        if self.tool in MEASURE_SHAPES:
+            if self._pg is not None and self.tool not in SKETCH_TOOLS:
+                self._release_measure(sp, ev.modifiers())
             return
         if not (self._start and self._pg is not None):
             return
@@ -978,6 +994,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._pts, self._start, self._pg = [], None, None
         self._clear_overlay()
         self._reset_shape_tools()
+        self._reset_measure_shapes()
 
     def cancel(self):
         self._reset()
@@ -991,7 +1008,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         if not pts:
             return
         sp = [self._to_scene(self._pg, p) for p in pts]
-        if self._mode != 'vertex' and self._shape_preview(sp):
+        if self._mode != 'vertex' and (self._measure_preview(sp) or self._shape_preview(sp)):
             return
         path = QtGui.QPainterPath()
         if self.tool in ("Rectangle", "Cloud", "Highlight", "Underline", "Strikeout", "Squiggly", "Text", "Callout",
@@ -1078,6 +1095,8 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
                 self.tool_ended.emit()
         elif key in (qt.Key_Return, qt.Key_Enter) and self.tool in OUTLINE_TOOLS:
             self._finish_points()
+        elif key in (qt.Key_Return, qt.Key_Enter) and self.tool == "CutPolygon":
+            self._finish_cut_polygon()
         elif key == qt.Key_F8:
             self.set_snap_enabled(not self.snap_enabled)
         elif key == qt.Key_G and mods & qt.ControlModifier:

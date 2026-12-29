@@ -39,7 +39,8 @@ class ShapeTools:
 
     def drawing(self) -> bool:
         """True while a markup is being drawn or its text typed."""
-        return bool(self._start is not None or self._pts or self._outline is not None or self.text_editor)
+        return bool(self._start is not None or self._pts or self._outline is not None or self.text_editor
+                    or self._sketch)
 
     def _markup(self, pno, xref):
         return next((m for m in self.doc.markups(page_no=pno) if m.xref == xref), None)

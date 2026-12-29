@@ -373,7 +373,7 @@ def build_server():
 
     @tool(destructive=True, idempotent=True)
     def set_assembly(name: str, subject: Optional[str] = None,
-                     kind: Optional[Literal["length", "perimeter", "area", "volume", "diameter", "angle",
+                     kind: Optional[Literal["length", "perimeter", "area", "volume", "diameter", "radius", "angle",
                                             "count"]] = None,
                      unit: Annotated[Optional[str], Field(description="the measurement unit, e.g. ft or ea")] = None,
                      material: float = 0, labor: float = 0, waste_pct: float = 0, remove: bool = False,

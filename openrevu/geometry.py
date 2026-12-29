@@ -1,7 +1,7 @@
 """Visual-page geometry for the canvas. Snap tolerance is supplied in page units."""
 from collections import defaultdict
 from itertools import combinations
-from math import dist, floor, isfinite, sqrt
+from math import cos, dist, floor, hypot, isfinite, pi, sin, sqrt, tau
 
 from . import markup_shapes
 
@@ -37,6 +37,82 @@ def intersection(ab, cd):
     s = ((u - x) * dy - (v - y) * dx) / det
     if 0 <= t <= 1 and 0 <= s <= 1:
         return x + t * dx, y + t * dy
+
+
+def visual_area(pts) -> float:
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))) / 2
+
+
+def on_or_inside(p, poly, tolerance=.5) -> int:
+    """1 if p is inside the polygon, 0 if on its edge (within the tolerance), -1 if outside."""
+    x, y = p
+    inside = False
+    for a, b in zip(poly, poly[1:] + poly[:1]):
+        if dist(p, project(p, a, b)) <= tolerance:
+            return 0
+        if (a[1] > y) != (b[1] > y) and x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]):
+            inside = not inside
+    return 1 if inside else -1
+
+
+def crosses(a, b, tolerance=.5) -> bool:
+    """Do the outlines cross each other (touching and running along an edge do not count)?"""
+    def side(p, q, r):
+        d = ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) / (dist(p, q) or 1)
+        return 0 if abs(d) <= tolerance else (1 if d > 0 else -1)
+
+    edges = list(zip(b, b[1:] + b[:1]))
+    return any(side(p, q, r) * side(p, q, s) < 0 and side(r, s, p) * side(r, s, q) < 0
+               for p, q in zip(a, a[1:] + a[:1]) for r, s in edges)
+
+
+def self_crossing(pts) -> bool:
+    edges = list(zip(pts, pts[1:] + pts[:1]))
+    return any(intersection(ab, edges[j]) is not None
+               for i, ab in enumerate(edges) for j in range(i + 2, len(edges) - (i == 0)))
+
+
+def check_cutout(area, hole, others=()):
+    """A hole outside its area, or over another hole, would silently give a wrong quantity."""
+    def samples(poly):   # corners, edge middles and the centre: the centre catches two identical holes
+        mids = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in zip(poly, poly[1:] + poly[:1])]
+        return poly + mids + [(sum(p[0] for p in poly) / len(poly), sum(p[1] for p in poly) / len(poly))]
+
+    if any(on_or_inside(p, area) < 0 for p in samples(hole)[:-1]) or crosses(hole, area):
+        raise ValueError("a cutout reaches outside its area")
+    for other in others:
+        if (crosses(hole, other) or any(on_or_inside(p, other) > 0 for p in samples(hole))
+                or any(on_or_inside(p, hole) > 0 for p in samples(other))):
+            raise ValueError("two cutouts overlap; they would be subtracted twice")
+
+
+def check_cutouts(area, holes):
+    for i, hole in enumerate(holes):
+        check_cutout(area, hole, holes[:i])
+
+
+def ellipse_points(rect, n=144):
+    """A polygon for the ellipse in rect (x0, y0, x1, y1), made a shade larger so its area is the true area."""
+    x0, y0, x1, y1 = rect
+    grow = sqrt(tau / n / sin(tau / n))
+    cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 * grow, (y1 - y0) / 2 * grow
+    return [(cx + rx * cos(tau * i / n), cy + ry * sin(tau * i / n)) for i in range(n)]
+
+
+def circle_through(a, b, c):
+    """(centre, radius) of the circle through three points. ValueError if they are in a line."""
+    d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]))
+    # twice the triangle's area, against its longest side: how far one point is off the line through the others
+    longest = max(dist(a, b), dist(b, c), dist(a, c))
+    if not longest or abs(d) / 2 / longest < .05:
+        raise ValueError("the three points are in a line; click points that follow the curve")
+    sq = [p[0] ** 2 + p[1] ** 2 for p in (a, b, c)]
+    o = ((sq[0] * (b[1] - c[1]) + sq[1] * (c[1] - a[1]) + sq[2] * (a[1] - b[1])) / d,
+         (sq[0] * (c[0] - b[0]) + sq[1] * (a[0] - c[0]) + sq[2] * (b[0] - a[0])) / d)
+    r = dist(o, a)
+    if r > 1e6:
+        raise ValueError("the three points are in a line; click points that follow the curve")
+    return o, r
 
 
 class SnapIndex:
@@ -109,7 +185,9 @@ class SnapIndex:
 
 
 def vertices(m):
-    return m.points() if m.kind in ('Line', 'PolyLine', 'Polygon') else []
+    if m.kind not in ('Line', 'PolyLine', 'Polygon') or m.is_cutout:
+        return []                                # a cut-out is only deleted and drawn again
+    return m.points()
 
 
 def vertex_action(m, pt, radius):
@@ -141,7 +219,7 @@ def write_vertices(m, points):
         raise ValueError('Invalid number of vertices')
     if not all(isfinite(v) for p in points for v in p):
         raise ValueError('Coordinates must be finite')
-    if kind and kind not in ('angle', 'length', 'area', 'perimeter', 'volume'):
+    if kind and kind not in ('angle', 'length', 'area', 'perimeter', 'volume', 'radius'):
         raise ValueError('This measurement does not support vertex editing')
     if kind == 'angle' and len(points) != 3:
         raise ValueError('Angles require three points')
@@ -149,6 +227,12 @@ def write_vertices(m, points):
         raise ValueError('Adjacent vertices must be distinct')
     if closed and m.d.scale_at(m.page_no, points).area(points) <= 0:
         raise ValueError('Polygon has no area')
+    holes = m.cutouts() if kind in ('area', 'volume') else []
+    try:
+        check_cutouts(vertices(m), [h.points() for h in holes])
+        valid = True
+    except ValueError:
+        valid = False                            # a filled region's holes may already touch its edge
     page = m._page
     crop, height = page.cropbox, page.mediabox.height
     raw = ' '.join(f'{x + crop.x0:.8f} {height - y - crop.y0:.8f}' for x, y in m.d._tus(m.page_no, points))
@@ -158,3 +242,5 @@ def write_vertices(m, points):
         m._remeasure(kind)
         if kind in ('area', 'volume') and m.measurement()[1] <= 0:
             raise ValueError('Cutouts must be smaller than the area')
+    if holes and valid:
+        check_cutouts(list(points), [h.points() for h in holes])

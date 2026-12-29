@@ -7,6 +7,7 @@ import getpass
 import json
 import math
 import os
+import re
 import tempfile
 import weakref
 from dataclasses import dataclass
@@ -15,13 +16,13 @@ from typing import BinaryIO
 import pymupdf as fitz  # PyMuPDF
 
 from ._util import mutates as _mutates, undo_step
-from . import markup_shapes, pdfmeasure
+from . import markup_shapes, pdfmeasure, geometry
 from .filesafety import FileChangedError, PasswordRequired, fingerprint, staged_save
 from .pages import PageOps
 from .sheets import SheetOps
 
 TAG = "OpenRevu"
-UNITS = {"mm": 1 / 25.4, "cm": 1 / 2.54, "m": 1 / 0.0254, "in": 1.0, "ft": 1 / 12.0, "yd": 1 / 36.0}
+UNITS = {"mm": 25.4, "cm": 2.54, "m": 0.0254, "in": 1.0, "ft": 1 / 12.0, "yd": 1 / 36.0}
 STATUSES = ["", "Accepted", "Rejected", "Cancelled", "Completed", "Reviewed"]
 MEASURE_KEY, STATUS_KEY, PARENT_KEY = "OR_Measure", "OR_Status", "OR_Parent"
 VERTEX_TYPES = {"Line", "PolyLine", "Polygon", "Ink"}
@@ -32,7 +33,8 @@ CUSTOM_KEY = "OR_Custom"
 COLUMN_TYPES = ("text", "number", "choice")
 BASE_COLUMNS = ("Page", "Subject", "Type", "Author", "Status", "Comment", "Value")
 RECREATABLE_KINDS = {"Square", "Circle", "Line", "PolyLine", "Polygon", "Ink", "FreeText", "Text"}  # can be copied / saved as tools
-RESIZABLE_MEASURES = {"length", "perimeter", "area", "volume", "diameter", "angle"}
+RESIZABLE_MEASURES = {"length", "perimeter", "area", "volume", "diameter", "radius", "angle"}
+RADIUS_LINE, CUTOUT = "Radius line", "Cutout"
 
 
 @dataclass
@@ -143,6 +145,43 @@ def feet_inches(inches: float, denominator: int = 16) -> str:
     return f"{sign}{feet}' {inch_text}\"" if feet else f"{sign}{inch_text}\""
 
 
+_MARKS = {"′": "'", "’": "'", "‘": "'", "″": '"', "”": '"', "“": '"'}
+_FRACTION = r"(?:\d+[\s-]+\d+/\d+|\d+/\d+|\d+(?:\.\d*)?|\.\d+)"
+_FEET = re.compile(rf"(?:({_FRACTION})\s*(?:'|ft\.?|feet|foot))?[\s-]*(?:({_FRACTION})\s*(?:\"|''|in\.?|inch(?:es)?)?)?", re.I)
+_PLAIN = re.compile(rf"({_FRACTION})\s*(mm|cm|m|yd)?", re.I)
+
+
+def _number(text: str) -> float:
+    whole = 0.0
+    parts = re.split(r"[\s-]+", text.strip())
+    if len(parts) == 2:
+        whole = float(parts.pop(0))
+    top, _, bottom = parts[0].partition("/")
+    if bottom and not float(bottom):
+        raise ValueError("a fraction cannot be divided by zero")
+    return whole + float(top) / float(bottom or 1)
+
+
+def parse_length(text: str, unit: str) -> float:
+    """A typed length in `unit`: 12'-6", 6 1/2", 12.5 (already in `unit`), 3.5 m, 800mm, 2 yd."""
+    t = str(text).strip()
+    for mark, plain in _MARKS.items():
+        t = t.replace(mark, plain)
+    error = ValueError(f"{str(text).strip()!r} is not a length; type it like 12'6\", 12.5, 3.5m or 800mm")
+    plain = _PLAIN.fullmatch(t)
+    if plain:
+        value = _number(plain[1]) * (UNITS[unit] / UNITS[plain[2].lower()] if plain[2] else 1)
+    else:
+        m = _FEET.fullmatch(t)
+        if not m or not any(m.groups()) or not re.search(r"['\"a-z]", t, re.I):
+            raise error
+        inches = 12 * _number(m[1] or "0") + _number(m[2] or "0")
+        value = inches * UNITS[unit]
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("a length must be more than zero")
+    return value
+
+
 def format_value(kind: str, val: float, unit: str, style: str = "decimal", denominator: int = 16) -> str:
     """Human-readable measurement, e.g. 'area' 12.5 'ft' -> '12.50 ft²'.
     With style='feet-inches', lengths in feet or inches read like 12' 6 1/2\"."""
@@ -151,7 +190,7 @@ def format_value(kind: str, val: float, unit: str, style: str = "decimal", denom
         return f"{val:.1f}°"
     if kind == "count":
         return f"{val:g} ea"
-    if style == "feet-inches" and kind in ("length", "perimeter", "diameter") and unit in ("ft", "in"):
+    if style == "feet-inches" and kind in ("length", "perimeter", "diameter", "radius") and unit in ("ft", "in"):
         return feet_inches(val * (12 if unit == "ft" else 1), denominator)
     return f"{val:.2f} {unit}{suffix}"
 
@@ -283,6 +322,84 @@ class Markup:
         return out
 
     # --- editing (each checkpoints for undo) ---
+    @property
+    def is_cutout(self) -> bool:
+        """A hole in an area or volume measurement (a child of it)."""
+        return (self.kind == "Polygon" and _xget(self.d.doc, self.xref, PARENT_KEY) is not None
+                and self.subject == CUTOUT)
+
+    def parent(self):
+        """The markup a cut-out or label belongs to, or None."""
+        ref = _xget(self.d.doc, self.xref, PARENT_KEY)
+        if ref is None:
+            return None
+        xref = int(ref.split()[0])
+        return next((Markup(a, self.page_no, self._page, self.d) for a in self._page.annots() or []
+                     if a.xref == xref), None)
+
+    def cutouts(self):
+        return [c for c in self._children_markups() if c.kind == "Polygon" and c.subject == CUTOUT]
+
+    def outline(self):
+        """The corners of an area or volume (an ellipse as a polygon), in visual coordinates."""
+        if self.kind == "Circle":
+            return geometry.ellipse_points(self._inner())
+        return self.points()
+
+    def _inner(self):
+        """The drawn rectangle of a Square or Circle: annot.rect also holds the border padding."""
+        a, (l, t, r, b) = self.annot.rect, self._rd()
+        return self.d._rv(self.page_no, fitz.Rect(a.x0 + l, a.y0 + t, a.x1 - r, a.y1 - b))
+
+    def net_area(self, children=None) -> float:
+        """Area on the paper in pt², less the cut-outs."""
+        if children is None:
+            children = self._children_markups()
+        if self.kind == "Circle":
+            r = self._inner()
+            gross = math.pi / 4 * r.width * r.height
+        else:
+            gross = polygon_area(self.points())
+        return gross - sum(polygon_area(c.points()) for c in children if c.subject == CUTOUT)
+
+    def radius_geometry(self):
+        """(centre, a point on the curve) of a radius measurement, in visual coordinates."""
+        if self.kind == "Circle":
+            r = self._inner()
+            c = ((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+            line = next((m for m in self._children_markups() if m.subject == RADIUS_LINE), None)
+            end = line.points()[-1] if line else (r.x1, c[1])
+            n = math.dist(c, end) or 1
+            return c, (c[0] + (end[0] - c[0]) * r.width / 2 / n, c[1] + (end[1] - c[1]) * r.width / 2 / n)
+        a, through, b = self.points()
+        return geometry.circle_through(a, through, b)[0], through
+
+    def _radius_ends(self):
+        """The radius line as drawn: from the centre, or from the page edge if the centre is off the page."""
+        c, p = self.radius_geometry()
+        page = self._page.rect
+        t = 1.0
+        for v, w, low, high in ((p[0], c[0], page.x0, page.x1), (p[1], c[1], page.y0, page.y1)):
+            if w < low <= v:
+                t = min(t, (v - low) / (v - w))
+            elif w > high >= v:
+                t = min(t, (high - v) / (w - v))
+        return (p[0] + (c[0] - p[0]) * t, p[1] + (c[1] - p[1]) * t), p
+
+    def _draw_radius(self, children=None):
+        """(Re)draw the radius line in the colour and width of its circle or arc."""
+        ends = self._radius_ends()
+        for child in (self._children_markups() if children is None else children):
+            if child.subject == RADIUS_LINE:
+                self._page.delete_annot(child.annot)
+        a = self._page.add_line_annot(*self.d._tus(self.page_no, ends))
+        a.set_colors(stroke=tuple(self.annot.colors.get("stroke") or (0, 0.4, 1)))
+        a.set_border(width=self.annot.border.get("width", 1.5))
+        a.set_opacity(self.annot.opacity)
+        a.set_info(title=self.d.author, subject=RADIUS_LINE)
+        a.update()
+        self.d.doc.xref_set_key(a.xref, PARENT_KEY, f"{self.xref} 0 R")
+
     def check_unlocked(self):
         if markup_shapes.is_locked(self):
             raise ValueError("this markup is locked; unlock it first")
@@ -326,6 +443,8 @@ class Markup:
             markup_shapes.propagate(self, opacity=o)
 
     def set_subject(self, s):
+        if self.is_cutout:
+            raise ValueError("a cutout has no subject of its own")
         self._edit()
         self.annot.set_info(subject=s)
         self.annot.update()
@@ -351,6 +470,8 @@ class Markup:
         """Replace the vertices (visual coordinates) of a line, polyline or polygon markup."""
         from .geometry import write_vertices
         self.check_unlocked()
+        if self.is_cutout:
+            raise ValueError("a cutout cannot be reshaped; delete it and draw it again")
         points = list(points)
         kind = (markup_shapes.read(self.d.doc, self.xref) or {}).get("t")
         if kind == "arc" and len(points) != 3:
@@ -377,6 +498,8 @@ class Markup:
 
     def _check_transformable(self, resize=False):
         self.check_unlocked()
+        if self.is_cutout:
+            raise ValueError("a cutout cannot be moved or resized by itself; delete it and draw it again")
         k = self.kind
         if k in TEXT_MARKUP_TYPES:
             if resize:
@@ -401,6 +524,10 @@ class Markup:
         old = self.annot.rect
         if old.width == 0 or old.height == 0:
             raise ValueError("degenerate markup")
+        if m and m[0] == "radius":                    # stays a circle
+            new, was = fitz.Rect(new_rect), self.rect
+            f = max(new.width / was.width, new.height / was.height)
+            new_rect = fitz.Rect(new.x0, new.y0, new.x0 + was.width * f, new.y0 + was.height * f)
         self._edit()
         self._apply(self.d._ru(self.page_no, new_rect))
         if m:
@@ -415,6 +542,17 @@ class Markup:
 
     def _label_center(self, kind):
         """Where the measurement label goes (visual coordinates)."""
+        if kind == "radius":
+            (cx, cy), (px, py) = self.radius_geometry()
+            r = math.dist((cx, cy), (px, py)) or 1
+            ux, uy = (px - cx) / r, (py - cy) / r
+            v = self.measurement()                     # half the label's box, as _label draws it
+            half = 3.1 * len("R " + self.d.fmt(*v)) + 4 if v else 30
+            off = abs(ux) * half + abs(uy) * 8 + 4     # from a point to the box's centre, clear of the point
+            if self.kind != "Circle":
+                return px + ux * off, py + uy * off    # just outside the curve
+            far = -off if r > 2 * off else -(r + off)  # opposite the radius line; outside a small circle
+            return cx + ux * far, cy + uy * far
         if self.kind == "Circle":
             vr = self.rect
             return ((vr.x0 + vr.x1) / 2, (vr.y0 + vr.y1) / 2)
@@ -435,8 +573,9 @@ class Markup:
         for c in labels:
             self._page.delete_annot(c)
         text = self.d.fmt(kind, val, unit)
+        text = {"diameter": "Ø ", "radius": "R "}.get(kind, "") + text
         color = tuple(self.annot.colors.get("stroke") or (0, 0.4, 1))   # the label has the colour of its markup
-        self.d._label(self.page_no, self._label_center(kind), "Ø " + text if kind == "diameter" else text, color, self)
+        self.d._label(self.page_no, self._label_center(kind), text, color, self)
 
     def _relabel(self, kind):
         """Redraw the label from the stored value. The value itself is never changed."""
@@ -450,12 +589,20 @@ class Markup:
             return  # imported measurements use live geometry and their own scale
         if children is None:
             children = self._children_markups()
-        if self.kind == "Circle":
+        if kind == "radius":
+            centre, edge = self.radius_geometry()
+            sc = d.scale_at(pno, [centre if self.kind == "Circle" else edge])
+            val = sc.unit_per_pt * math.dist(centre, edge)
+        elif self.kind == "Circle":
             l, t, r_, b_ = self._rd()
             vr = self.rect
             w, h = vr.width - l - r_, vr.height - t - b_
             sc = d.scale_at(pno, [vr.tl, vr.br])
-            val = sc.unit_per_pt * w if kind == "diameter" else 3.141592653589793 / 4 * w * h * sc.unit_per_pt ** 2
+            if kind == "diameter":
+                val = sc.unit_per_pt * w
+            else:
+                cut = sum(sc.area(c.points()) for c in children if c.subject == CUTOUT)
+                val = math.pi / 4 * w * h * sc.unit_per_pt ** 2 - cut
         else:
             pts = self.points()
             sc = d.scale_at(pno, pts)
@@ -483,6 +630,8 @@ class Markup:
         d.doc.xref_set_key(self.xref, MEASURE_KEY, f"({kind}:{val:.10g}:{unit})")
         if kind in ('area', 'length') and pdfmeasure.intent(d.doc, self.xref, self.kind) == kind:
             pdfmeasure.mark_measurement(d.doc, self.xref, self.kind, kind, unit, sc.unit_per_pt)
+        if kind == "radius":
+            self._draw_radius(children)
         self._redraw_label(kind, val, unit, children)
 
     def _apply(self, new_u: fitz.Rect, children=True):
@@ -504,6 +653,10 @@ class Markup:
             pad = (vb.x0 - old.x0, vb.y0 - old.y0, old.x1 - vb.x1, old.y1 - vb.y1)
             new_vb = fitz.Rect(new_u.x0 + pad[0], new_u.y0 + pad[1], new_u.x1 - pad[2], new_u.y1 - pad[3])
             old, new_u = vb, new_vb
+        if self.kind in ("Square", "Circle"):  # annot.rect includes the /RD border padding; set_rect wants the inner rect
+            l, t, r_, b_ = self._rd()
+            old = fitz.Rect(old.x0 + l, old.y0 + t, old.x1 - r_, old.y1 - b_)
+            new_u = fitz.Rect(new_u.x0 + l, new_u.y0 + t, new_u.x1 - r_, new_u.y1 - b_)
         sx = new_u.width / old.width if old.width else 1.0
         sy = new_u.height / old.height if old.height else 1.0
         f = lambda p: (new_u.x0 + (p[0] - old.x0) * sx, new_u.y0 + (p[1] - old.y0) * sy)  # noqa: E731
@@ -512,17 +665,14 @@ class Markup:
         if self.kind in VERTEX_TYPES:
             self._write_vertices(f)
         else:
-            if self.kind in ("Square", "Circle"):  # annot.rect includes the /RD border padding; set_rect wants the inner rect
-                l, t, r_, b_ = self._rd()
-                new_u = fitz.Rect(new_u.x0 + l, new_u.y0 + t, new_u.x1 - r_, new_u.y1 - b_)
             a.set_rect(new_u)
         a.update()
         if children:
             dxu, dyu = new_u.x0 - old.x0, new_u.y0 - old.y0  # translation is identical for padded and inner boxes
             for c in self._children():
                 m = Markup(c, self.page_no, page, self.d)
-                if m.kind == "Polygon" and m.subject == "Cutout":
-                    m._write_vertices(f)          # a cut-out follows its parent: same move and same scaling
+                if m.kind == "Polygon" and m.subject == CUTOUT or m.subject == RADIUS_LINE:
+                    m._write_vertices(f)          # cut-outs and radius lines follow: same move and same scaling
                 elif math.isclose(sx, 1, abs_tol=1e-6) and math.isclose(sy, 1, abs_tol=1e-6):
                     m._apply(fitz.Rect(c.rect.x0 + dxu, c.rect.y0 + dyu, c.rect.x1 + dxu, c.rect.y1 + dyu), children=False)
 
@@ -978,6 +1128,8 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
                     continue
                 if prior is not None:
                     pts = [m.rect.tl, m.rect.br] if m.kind == "Circle" else m.points()
+                    if measure[0] == "radius" and m.kind != "Circle":
+                        pts = pts[1:2]           # an arc takes the scale at its middle point
                     center = fitz.Point(self._centroid(pts))
                     if self._scale_at(m.page_no, center, *prior) == self.scale_at(m.page_no, pts):
                         continue  # another viewport or page override still controls this markup
@@ -1259,12 +1411,100 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         elif not cutouts:
             pdfmeasure.mark_measurement(self.doc, a.xref, 'Polygon', 'area', sc.unit, sc.unit_per_pt)
         for c in cutouts:
-            ca = self._page(pno).add_polygon_annot(self._tus(pno, c))
-            self._finish(ca, (0.5, 0.5, 0.5), 1, "Cutout", fill=(1, 1, 1), opacity=0.8)
-            self.doc.xref_set_key(ca.xref, PARENT_KEY, f"{a.xref} 0 R")
+            self._cutout_annot(pno, c, a.xref)
         if label:
             self._label(pno, self._centroid(pts), txt, color, a)
         return a, v
+
+    def _cutout_annot(self, pno, pts, parent):
+        a = self._page(pno).add_polygon_annot(self._tus(pno, pts))
+        self._finish(a, (0.5, 0.5, 0.5), 1, CUTOUT, fill=(1, 1, 1), opacity=0.8)
+        self.doc.xref_set_key(a.xref, PARENT_KEY, f"{parent} 0 R")
+        return a
+
+    def area_at(self, pno, point):
+        """The topmost area or volume measurement whose outline holds the point, or None."""
+        for m in reversed(self.markups(page_no=pno)):
+            r = m.measurement()
+            if r and r[0] in ("area", "volume") and geometry.on_or_inside(point, m.outline()) >= 0:
+                return m
+        return None
+
+    def add_cutout(self, parent: Markup, pts):
+        """Cut the polygon pts out of an area or volume measurement. Returns the cut-out annotation."""
+        r = parent.measurement()
+        if not r or r[0] not in ("area", "volume"):
+            raise ValueError("a cutout needs an area or volume measurement")
+        parent.check_unlocked()
+        pts = [tuple(map(float, p)) for p in pts]
+        if len(pts) > 3 and math.dist(pts[0], pts[-1]) < 1e-5:
+            pts.pop()
+        if len(pts) < 3 or polygon_area(pts) < 1:
+            raise ValueError("a cutout needs an area")
+        if geometry.self_crossing(pts):
+            raise ValueError("the edges of the cutout cross each other")
+        geometry.check_cutouts(parent.outline(), [pts])
+        holes = [c.points() for c in parent.cutouts()]
+        geometry.check_cutout(parent.outline(), pts, holes)
+        old = parent.net_area()
+        if old - polygon_area(pts) <= max(old * 1e-6, .5):
+            raise ValueError("a cutout cannot remove the whole area")
+        with undo_step(self):
+            a = self._cutout_annot(parent.page_no, pts, parent.xref)
+            self._rescale_net(parent, r, old)
+        return a
+
+    def _rescale_net(self, m, measured, old_net):
+        """After a cut-out came or went: the quantity changes in proportion to the net area, so a value kept from an
+        earlier scale (and a volume's depth) stay as they were."""
+        kind, val, unit = measured
+        children = m._children_markups()
+        net = m.net_area(children)
+        val *= net / old_net
+        self.doc.xref_set_key(m.xref, MEASURE_KEY, f"({kind}:{val:.10g}:{unit})")
+        if kind == "area" and m.kind == "Polygon":   # other viewers must not show the area without its holes
+            if any(c.subject == CUTOUT for c in children):
+                for k in ("IT", "MeasurementTypes"):
+                    self.doc.xref_set_key(m.xref, k, "null")
+            else:
+                pdfmeasure.mark_measurement(self.doc, m.xref, "Polygon", "area", unit, math.sqrt(val / net))
+        m._redraw_label(kind, val, unit, children)
+
+    def add_radius(self, pno, centre, edge, color=(0, 0.4, 1), label=True, subject="Radius"):
+        """Circle around `centre` through `edge`; records its radius."""
+        rad = math.dist(centre, edge)
+        if rad < 1:              # outside the undo step, like every refusal here: nothing is reloaded
+            raise ValueError("the circle is too small; click the centre, then a point on the circle")
+        sc = self.scale_at(pno, [centre])
+        v = rad * sc.unit_per_pt
+        with undo_step(self):
+            a = self._page(pno).add_circle_annot(self._ru(pno, fitz.Rect(centre[0] - rad, centre[1] - rad,
+                                                                         centre[0] + rad, centre[1] + rad)))
+            self._finish(a, color, 1.5, subject, measure=f"radius:{v:.10g}:{sc.unit}")
+            line = self._page(pno).add_line_annot(*self._tus(pno, [centre, edge]))   # holds the direction
+            line.set_info(subject=RADIUS_LINE)
+            line.update()
+            self.doc.xref_set_key(line.xref, PARENT_KEY, f"{a.xref} 0 R")
+            return self._finish_radius(pno, a, v, sc.unit, label), v
+
+    def add_radius_arc(self, pno, start, through, end, color=(0, 0.4, 1), label=True, subject="Radius"):
+        """The arc through three points; records its radius."""
+        rad = geometry.circle_through(start, through, end)[1]
+        sc = self.scale_at(pno, [through])
+        v = rad * sc.unit_per_pt
+        with undo_step(self):
+            a = self.add_arc(pno, start, through, end, color, 1.5)
+            a.set_info(subject=subject)
+            a.update()
+            self.doc.xref_set_key(a.xref, MEASURE_KEY, f"(radius:{v:.10g}:{sc.unit})")
+            return self._finish_radius(pno, a, v, sc.unit, label), v
+
+    def _finish_radius(self, pno, a, v, unit, label):
+        m = Markup(a, pno, self._page(pno), self)
+        m._draw_radius()
+        if label:
+            self._label(pno, m._label_center("radius"), "R " + self.fmt("radius", v, unit), m.annot.colors["stroke"], a)
+        return a
 
     def region_polygon(self, pno, point, max_px=4000, threshold=200):
         """Dynamic-Fill-style: boundary (and obstacles) of the enclosed open area around `point`.
@@ -1296,12 +1536,16 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         return self.add_area(pno, [tuple(r.tl), tuple(r.tr), tuple(r.br), tuple(r.bl)], **kw)
 
     @_mutates
-    def add_ellipse_area(self, pno, rect, color=(0, 0.6, 0.2), label=True, subject="Area"):
+    def add_ellipse_area(self, pno, rect, color=(0, 0.6, 0.2), label=True, subject="Area", cutouts=()):
         r = fitz.Rect(rect).normalize()
         sc = self.scale_at(pno, [tuple(r.tl), tuple(r.br)])
-        v = math.pi * (r.width / 2) * (r.height / 2) * sc.unit_per_pt ** 2
+        v = math.pi * (r.width / 2) * (r.height / 2) * sc.unit_per_pt ** 2 - sum(sc.area(c) for c in cutouts)
+        if v < 0:
+            raise ValueError("cutouts exceed the area")
         a = self._page(pno).add_circle_annot(self._ru(pno, r))
         self._finish(a, color, 1.5, subject, fill=color, opacity=0.25, measure=f"area:{v:.10g}:{sc.unit}")
+        for c in cutouts:
+            self._cutout_annot(pno, c, a.xref)
         if label:
             self._label(pno, self._centroid([tuple(r.tl), tuple(r.br)]), f"{v:.2f} {sc.unit}²", color, a)
         return a, v
@@ -1361,6 +1605,15 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     def delete(self, markup: Markup):
         markup.check_unlocked()  # before the checkpoint, so a refusal leaves handles usable
+        if markup.is_cutout:
+            parent = markup.parent()
+            measured = parent and parent.measurement()
+            if measured:
+                old = parent.net_area()
+                with undo_step(self):
+                    markup._page.delete_annot(markup.annot)
+                    self._rescale_net(parent, measured, old)
+                return
         self._delete(markup)
 
     @_mutates

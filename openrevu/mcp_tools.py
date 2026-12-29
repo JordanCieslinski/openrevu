@@ -20,7 +20,7 @@ from . import __version__, markup_shapes, scale_setup, takeoff_model, visual_mat
 from ._util import undo_step
 from .core import STATUSES, UNITS, Document, Scale, _xget
 from .filesafety import PasswordRequired, same_file
-from .geometry import SnapIndex, intersection, project
+from .geometry import SnapIndex, check_cutouts, self_crossing, visual_area
 
 ID_KEY = "OR_McpId"            # marks markups made here, and gives them an id that survives undo and save
 AUTHOR = "Claude"
@@ -101,56 +101,11 @@ def outline(v, bounds, what="points") -> list:
     pts = points(v, bounds, 3, what=what)
     if len(pts) > 3 and math.dist(pts[0], pts[-1]) < 1e-6:
         pts.pop()
-    edges = list(zip(pts, pts[1:] + pts[:1]))
-    for i, ab in enumerate(edges):
-        for j in range(i + 2, len(edges) - (i == 0)):
-            if intersection(ab, edges[j]) is not None:
-                raise Refused(f"the edges of {what} cross each other; give the corners in order around the shape")
+    if self_crossing(pts):
+        raise Refused(f"the edges of {what} cross each other; give the corners in order around the shape")
     if visual_area(pts) < 1:
         raise Refused(f"{what} has no area")
     return pts
-
-
-def visual_area(pts) -> float:
-    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))) / 2
-
-
-def on_or_inside(p, poly, tolerance=.5) -> int:
-    """1 if p is inside the polygon, 0 if on its edge (within the tolerance), -1 if outside."""
-    x, y = p
-    inside = False
-    for a, b in zip(poly, poly[1:] + poly[:1]):
-        if math.dist(p, project(p, a, b)) <= tolerance:
-            return 0
-        if (a[1] > y) != (b[1] > y) and x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]):
-            inside = not inside
-    return 1 if inside else -1
-
-
-def crosses(a, b, tolerance=.5) -> bool:
-    """Do the outlines cross each other (touching and running along an edge do not count)?"""
-    def side(p, q, r):
-        d = ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) / (math.dist(p, q) or 1)
-        return 0 if abs(d) <= tolerance else (1 if d > 0 else -1)
-
-    edges = list(zip(b, b[1:] + b[:1]))
-    return any(side(p, q, r) * side(p, q, s) < 0 and side(r, s, p) * side(r, s, q) < 0
-               for p, q in zip(a, a[1:] + a[:1]) for r, s in edges)
-
-
-def check_cutouts(area, holes):
-    """A hole outside its area, or two overlapping holes, would silently give a wrong quantity."""
-    def samples(poly):   # corners, edge middles and the centre: the centre catches two identical holes
-        mids = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in zip(poly, poly[1:] + poly[:1])]
-        return poly + mids + [(sum(p[0] for p in poly) / len(poly), sum(p[1] for p in poly) / len(poly))]
-
-    for i, hole in enumerate(holes):
-        if any(on_or_inside(p, area) < 0 for p in samples(hole)[:-1]) or crosses(hole, area):
-            raise Refused("a cutout reaches outside its area")
-        for other in holes[:i]:
-            if (crosses(hole, other) or any(on_or_inside(p, other) > 0 for p in samples(hole))
-                    or any(on_or_inside(p, hole) > 0 for p in samples(other))):
-                raise Refused("two cutouts overlap; they would be subtracted twice")
 
 
 def rounded(values) -> list:
@@ -619,7 +574,10 @@ class Tools:
                     args = (pno, shape)
                 if kind == "area":
                     holes = [outline(c, bounds, "cutout") for c in listing(item.get("cutouts", []), "cutouts", 0, 100)]
-                    check_cutouts(shape, holes)
+                    try:
+                        check_cutouts(shape, holes)
+                    except ValueError as e:
+                        raise Refused(str(e)) from None
                     kw["cutouts"] = holes
                     if item.get("depth") is not None:
                         kw["depth"] = number(item["depth"], "depth", 1e-6, 1e6)
@@ -934,8 +892,8 @@ class Tools:
                 raise Refused(f"no assembly named {name!r}")
             self._write(cv, lambda: takeoff_model.set_assembly(doc, remove=name))
         else:
-            if kind not in ("length", "perimeter", "area", "volume", "diameter", "angle", "count"):
-                raise Refused("kind must be length, perimeter, area, volume, diameter, angle or count")
+            if kind not in ("length", "perimeter", "area", "volume", "diameter", "radius", "angle", "count"):
+                raise Refused("kind must be length, perimeter, area, volume, diameter, radius, angle or count")
             item = takeoff_model.Assembly(
                 name, string(subject, "subject", 200), kind, string(unit, "unit", 10),
                 number(material, "material", 0, 1e12), number(labor, "labor", 0, 1e12),

@@ -6,7 +6,7 @@ import math
 import pymupdf as fitz
 
 from ._util import undo_step
-from .core import Markup, PARENT_KEY, DEPTH_KEY, UNITS, _xget
+from .core import Markup, PARENT_KEY, DEPTH_KEY, RADIUS_LINE, UNITS, _xget
 
 
 _GEOMETRY = {
@@ -15,6 +15,7 @@ _GEOMETRY = {
     'perimeter': ('Polygon',),
     'area': ('Polygon', 'Circle'),
     'diameter': ('Circle',),
+    'radius': ('Circle', 'PolyLine'),
     'angle': ('PolyLine',),
     'volume': ('Polygon',),
 }
@@ -46,10 +47,12 @@ def _validate(d):
         raise ValueError('Invalid measurement geometry')
     if kind == 'angle' and len(pts) != 3:
         raise ValueError('An angle needs three vertices')
+    if kind == 'radius' and not (_numbers(d.get('edge'), 2) if shape == 'Circle' else len(pts) == 3):
+        raise ValueError('Invalid radius geometry')
     if kind == 'volume' and (not _numbers([d.get('depth')], 1) or d['depth'] <= 0 or d.get('unit') not in UNITS):
         raise ValueError('Invalid volume depth or unit')
     holes = d['cutouts']
-    if (not isinstance(holes, list) or (holes and (shape != 'Polygon' or kind not in ('area', 'volume')))
+    if (not isinstance(holes, list) or (holes and (shape not in ('Polygon', 'Circle') or kind not in ('area', 'volume')))
             or any(not isinstance(h, list) or len(h) < 3 or not all(_numbers(p, 2) for p in h) for h in holes)):
         raise ValueError('Invalid measurement cutouts')
     for color in (d['stroke'], d['fill'] or [0]):
@@ -84,12 +87,14 @@ def describe(markup):
         d.update(depth=float(_xget(markup.d.doc, markup.xref, DEPTH_KEY) or 0), unit=measure[2])
     if markup.kind == 'Circle':
         d['inset'] = markup._rd()
+        if measure[0] == 'radius':
+            d['edge'] = list(markup.radius_geometry()[1])
     for child in markup._children_markups():
         if child.subject == 'Label' and child.kind == 'FreeText':
             d['label'] = True
         elif child.subject == 'Cutout' and child.kind == 'Polygon':
             d['cutouts'].append(child.points())
-        else:
+        elif not (child.subject == RADIUS_LINE and measure[0] == 'radius'):
             raise ValueError('Unsupported measurement child')
     _validate(d)
     return d
@@ -113,6 +118,10 @@ def place_measurement(doc, pno, at, d):
         elif kind == 'diameter':
             y = (r.y0 + r.y1) / 2
             a, _ = doc.add_diameter(pno, (r.x0, y), (r.x1, y), **kw)
+        elif kind == 'radius' and d['kind'] == 'Circle':
+            a, _ = doc.add_radius(pno, (r.tl + r.br) / 2, shift([d['edge']])[0], **kw)
+        elif kind == 'radius':
+            a, _ = doc.add_radius_arc(pno, *shift(d['vertices']), **kw)
         elif kind == 'angle':
             a, _ = doc.add_angle(pno, *shift(d['vertices']), **kw)
         elif kind == 'length':
@@ -120,7 +129,7 @@ def place_measurement(doc, pno, at, d):
         elif kind == 'perimeter':
             a, _ = doc.add_perimeter(pno, shift(d['vertices']), **kw)
         elif d['kind'] == 'Circle':
-            a, _ = doc.add_ellipse_area(pno, r, **kw)
+            a, _ = doc.add_ellipse_area(pno, r, cutouts=[shift(h) for h in d['cutouts']], **kw)
         else:
             holes = [shift(h) for h in d['cutouts']]
             points = shift(d['vertices'])
@@ -139,6 +148,8 @@ def place_measurement(doc, pno, at, d):
             # Changing the width changes /RD. Restore the measured inner bounds.
             a.set_rect(doc._ru(pno, r))
             a.update()
+        if kind == 'radius':
+            Markup(a, pno, doc._page(pno), doc)._draw_radius()
         m = Markup(a, pno, doc._page(pno), doc)
         # Don't create columns, coerce between schemas or inject obsolete choices.
         for col in doc.columns:
