@@ -11,6 +11,7 @@ import pymupdf as fitz
 from PyQt5 import QtCore, QtWidgets as W
 
 from ._util import undo_step
+from .markup_shapes import is_locked, rebuild
 
 
 PATTERNS = {"Solid": (), "Dashed": (6, 3), "Dotted": (1, 3),
@@ -55,6 +56,8 @@ def apply_style(m, *, pattern=None, start=None, end=None, fontsize=None):
         fontsize = None
     if pattern is None and ends is None and fontsize is None:
         return False
+    if is_locked(m):
+        raise ValueError("this markup is locked; unlock it first")
     with undo_step(m.d):
         if pattern is not None:
             dashes = PATTERNS[pattern]
@@ -67,6 +70,7 @@ def apply_style(m, *, pattern=None, start=None, end=None, fontsize=None):
             a._update_appearance(opacity=a.opacity, blend_mode=a.blendmode, fill_color=a.colors['fill'])
             if a.border['dashes']:
                 a._setAP(a._getAP().replace(b"\nS\n", b"\nS\n[] 0 d\n", 1))
+            rebuild(a)
         else:
             a.update(fontsize=fontsize or 0)
     return True

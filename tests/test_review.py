@@ -3,6 +3,7 @@ import time
 
 import pytest
 from PyQt5 import QtWidgets as W
+from openrevu import markup_shapes as ms
 from openrevu.core import Document
 from openrevu.peer_ui import open_review
 from openrevu.review import Review
@@ -105,3 +106,32 @@ def test_two_windows_live_and_offline(win, app, tmp_path):
         for w in (win, guest):
             w.doc.modified = False
             w.close()
+
+
+def test_new_shapes_are_shared_as_plain_markups(win):
+    a, b = pair(win.doc.path)
+    d = a.doc
+    d.add_arc(0, (20, 20), (40, 10), (60, 20))
+    d.add_dimension(0, (20, 40), (90, 40), "7'-0\"")
+    d.add_cloud_polygon(0, [(20, 60), (90, 60), (60, 100)])
+    d.add_cloud_plus(0, [(20, 120), (60, 120), (60, 150)], "Check", (90, 120, 160, 150))
+    d.add_highlighter(0, [(20, 170), (60, 170)])
+    d.add_rect(0, (20, 180, 80, 200))
+    ms.set_hatch(next(m for m in d.markups() if m.kind == "Square"), "cross")
+    d.add_text(0, (20, 210, 120, 240), "Bold")
+    ms.format_text(next(m for m in d.markups() if m.comment == "Bold"), bold=True)
+    assert a.capture() and b.receive(a.state())
+    assert sorted(m.kind for m in b.doc.markups()) == sorted(m.kind for m in d.markups())
+    assert not b.capture() and not a.capture()                      # nothing bounces back
+    assert any(ms.hatch_of(m) for m in d.markups())                 # the sender keeps the full drawing
+
+
+def test_locked_markup_does_not_block_a_review(win):
+    a, b = pair(win.doc.path)
+    a.doc.add_rect(0, (10, 10, 50, 50))
+    a.capture()
+    b.receive(a.state())
+    ms.set_locked(b.doc.markups()[0])
+    a.doc.delete(a.doc.markups()[0])
+    a.capture()
+    assert b.receive(a.state()) and not b.doc.markups()

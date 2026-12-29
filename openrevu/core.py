@@ -15,7 +15,7 @@ from typing import BinaryIO
 import pymupdf as fitz  # PyMuPDF
 
 from ._util import mutates as _mutates, undo_step
-from . import pdfmeasure
+from . import markup_shapes, pdfmeasure
 from .filesafety import FileChangedError, PasswordRequired, fingerprint, staged_save
 from .pages import PageOps
 from .sheets import SheetOps
@@ -283,28 +283,47 @@ class Markup:
         return out
 
     # --- editing (each checkpoints for undo) ---
+    def check_unlocked(self):
+        if markup_shapes.is_locked(self):
+            raise ValueError("this markup is locked; unlock it first")
+
     def _edit(self):
+        self.check_unlocked()
         self.d.checkpoint()
 
     def set_colors(self, stroke=None, fill=None):
-        self._edit()
-        kw = {}
-        if stroke is not None:
-            kw["stroke"] = stroke
-        if fill is not None:
-            kw["fill"] = fill
-        self.annot.set_colors(**kw)
-        self.annot.update()
+        self.check_unlocked()  # outside the undo step: a refusal must not reload the document
+        with undo_step(self.d):
+            self._edit()
+            if self.kind == "FreeText":  # there /C is the background and the text colour lives in /DA
+                if fill is not None:
+                    markup_shapes._set_colour(self.d.doc, self.xref, "C", fill)
+                self.annot.update(text_color=stroke)
+            else:
+                kw = {}
+                if stroke is not None:
+                    kw["stroke"] = stroke
+                if fill is not None:
+                    kw["fill"] = fill
+                self.annot.set_colors(**kw)
+                self.annot.update()
+            markup_shapes.propagate(self, stroke=stroke)
 
     def set_width(self, w):
-        self._edit()
-        self.annot.set_border(width=w)
-        self.annot.update()
+        self.check_unlocked()  # outside the undo step: a refusal must not reload the document
+        with undo_step(self.d):
+            self._edit()
+            self.annot.set_border(width=w)
+            self.annot.update()
+            markup_shapes.propagate(self, width=w)
 
     def set_opacity(self, o):
-        self._edit()
-        self.annot.set_opacity(o)
-        self.annot.update()
+        self.check_unlocked()  # outside the undo step: a refusal must not reload the document
+        with undo_step(self.d):
+            self._edit()
+            self.annot.set_opacity(o)
+            self.annot.update()
+            markup_shapes.propagate(self, opacity=o)
 
     def set_subject(self, s):
         self._edit()
@@ -312,18 +331,35 @@ class Markup:
         self.annot.update()
 
     def set_comment(self, c):
-        self._edit()
-        self.annot.set_info(content=c)
-        self.annot.update()
+        self.check_unlocked()  # outside the undo step: a refusal must not reload the document
+        with undo_step(self.d):
+            self._edit()
+            self.annot.set_info(content=c)
+            self.annot.update()
+            markup_shapes.sync_text(self)
 
     def set_status(self, s):
         if s not in STATUSES:
             raise ValueError(f"unknown status {s!r}")
-        self._edit()
+        self.d.checkpoint()  # review status is not an edit of a locked markup
         if s:
             self.d.doc.xref_set_key(self.xref, STATUS_KEY, f"({s})")
         else:
             self.d.doc.xref_set_key(self.xref, STATUS_KEY, "null")
+
+    def reshape(self, points):
+        """Replace the vertices (visual coordinates) of a line, polyline or polygon markup."""
+        from .geometry import write_vertices
+        self.check_unlocked()
+        points = list(points)
+        kind = (markup_shapes.read(self.d.doc, self.xref) or {}).get("t")
+        if kind == "arc" and len(points) != 3:
+            raise ValueError("an arc has exactly three points: start, a point on the curve, and end")
+        if kind == "leader" and markup_shapes._cloud_part(self, "cloudplus"):
+            # a grouped leader is derived from its cloud and box: move the point where it meets the cloud
+            return markup_shapes.set_callout(markup_shapes._cloud_part(self, "cloudplus"), anchor=points[-1])
+        with undo_step(self.d):
+            write_vertices(self, points)
 
     def _children(self):
         # Older documents used bare numbers. New links are real PDF references
@@ -340,6 +376,7 @@ class Markup:
         return [tuple(self.d._tv(pn, p)) for p in v or []]
 
     def _check_transformable(self, resize=False):
+        self.check_unlocked()
         k = self.kind
         if k in TEXT_MARKUP_TYPES:
             if resize:
@@ -460,7 +497,7 @@ class Markup:
             doc.xref_set_key(self.xref, "QuadPoints", "[" + " ".join(f"{v:g}" for v in moved) + "]")
             a.update()
             return
-        if self.kind in VERTEX_TYPES:
+        if self.kind in VERTEX_TYPES and (markup_shapes.read(doc, self.xref) or {}).get("t") != "arc":
             # a.rect is the vertex bbox plus stroke padding: scale the vertices' own bbox, keep the padding
             pts = [p for st in a.vertices for p in st] if self.kind == "Ink" else a.vertices
             vb = fitz.Rect(min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
@@ -486,7 +523,7 @@ class Markup:
                 m = Markup(c, self.page_no, page, self.d)
                 if m.kind == "Polygon" and m.subject == "Cutout":
                     m._write_vertices(f)          # a cut-out follows its parent: same move and same scaling
-                elif (sx, sy) == (1.0, 1.0):
+                elif math.isclose(sx, 1, abs_tol=1e-6) and math.isclose(sy, 1, abs_tol=1e-6):
                     m._apply(fitz.Rect(c.rect.x0 + dxu, c.rect.y0 + dyu, c.rect.x1 + dxu, c.rect.y1 + dyu), children=False)
 
     def _write_vertices(self, f):
@@ -513,8 +550,10 @@ class Markup:
         """Serialisable description (for tool chest / copy-paste)."""
         a = self.annot
         c = a.colors
+        if self.kind == "FreeText":  # stroke is the text colour and fill the background, as add_from_dict reads them
+            c = {"stroke": list(markup_shapes._da(self.d.doc, self.xref)[1]), "fill": c.get("stroke") or None}
         pts = self.points()
-        return {
+        d = {
             "kind": self.kind, "subject": self.subject, "comment": self.comment,
             "stroke": c.get("stroke"), "fill": c.get("fill"), "width": a.border.get("width", 1),
             "opacity": a.opacity, "rect": list(self.rect),
@@ -523,9 +562,13 @@ class Markup:
             "arrow": bool(a.line_ends and a.line_ends[1] == fitz.PDF_ANNOT_LE_CLOSED_ARROW)
             if self.kind == "Line" else False,
         }
+        shape = markup_shapes.extras(self)
+        if shape:
+            d["shape"] = shape
+        return d
 
 
-class Document(SheetOps, PageOps):
+class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     def __init__(self, path: str | None = None, password: str | None = None):
         self.doc = self._open(path) if path else fitz.open()
@@ -1055,7 +1098,8 @@ class Document(SheetOps, PageOps):
 
     @_mutates
     def add_text(self, pno, rect, text, color=(1, 0, 0), fontsize=12, fill=(1, 1, 1)):
-        a = self._page(pno).add_freetext_annot(self._ru(pno, rect), text, fontsize=fontsize, text_color=color, fill_color=fill)
+        a = self._page(pno).add_freetext_annot(self._ru(pno, rect), text, fontsize=fontsize, text_color=color, fill_color=fill,
+                                               rotate=self._page(pno).rotation)
         a.set_info(title=self.author, subject="Text")
         a.update()
         return a
@@ -1063,7 +1107,8 @@ class Document(SheetOps, PageOps):
     @_mutates
     def add_callout(self, pno, rect, text, tip, color=(1, 0, 0), fontsize=11):
         """Text box with a leader line to `tip` (a callout)."""
-        a = self._page(pno).add_freetext_annot(self._ru(pno, rect), text, fontsize=fontsize, text_color=color, fill_color=(1, 1, 1))
+        a = self._page(pno).add_freetext_annot(self._ru(pno, rect), text, fontsize=fontsize, text_color=color, fill_color=(1, 1, 1),
+                                               rotate=self._page(pno).rotation)
         a.set_info(title=self.author, subject="Callout")
         a.update()
         r = fitz.Rect(rect)
@@ -1138,7 +1183,8 @@ class Document(SheetOps, PageOps):
         elif k == "Ink":
             a = page.add_ink_annot([sh(st) for st in d["vertices"]])
         elif k == "FreeText":
-            a = page.add_freetext_annot(r, d["comment"], fontsize=12, text_color=col or (1, 0, 0), fill_color=fill or (1, 1, 1))
+            a = page.add_freetext_annot(r, d["comment"], fontsize=12, text_color=col or (1, 0, 0), fill_color=fill or (1, 1, 1),
+                                        rotate=page.rotation)
         elif k == "Text":
             a = page.add_text_annot(r.tl, d["comment"])
         else:
@@ -1149,6 +1195,9 @@ class Document(SheetOps, PageOps):
             a.set_opacity(d.get("opacity", 1))
         a.set_info(title=self.author, subject=d.get("subject", ""), content=d.get("comment", ""))
         a.update()
+        if "shape" in d:
+            markup_shapes.restore(self, pno, a, d, offset)
+            markup_shapes.restore_cloud_plus(self, pno, a, d, offset)
         return a
 
     # --- measurements (takeoff) ---
@@ -1309,8 +1358,12 @@ class Document(SheetOps, PageOps):
                 return m
         return hits[-1] if hits else None
 
-    @_mutates
     def delete(self, markup: Markup):
+        markup.check_unlocked()  # before the checkpoint, so a refusal leaves handles usable
+        self._delete(markup)
+
+    @_mutates
+    def _delete(self, markup: Markup):
         for c in markup._children():
             markup._page.delete_annot(c)
         for a in markup._page.annots() or []:

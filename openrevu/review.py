@@ -66,6 +66,7 @@ def _check_shape(doc, d):
 
 def _describe(m):
     d = m.to_dict()
+    d.pop('shape', None)  # hatching, scallops and text formatting are not shared: the others get the plain markup
     if m.kind not in ('Ink', 'Line', 'PolyLine', 'Polygon'):
         d['vertices'] = None  # e.g. MuPDF can return unused FreeText callout points
     d.update(page=m.page_no, author=m.author, status=m.status, replies=[list(pair) for pair in m.replies()])
@@ -232,7 +233,7 @@ class Review:
         with undo_step(self.doc):
             for key, (_, _, data) in changes.items():
                 if key in marks:
-                    self.doc.delete(marks[key])
+                    self.doc._delete(marks[key])  # a lock is local and must not block the review
                     local.pop(key, None)
                 if data is not None:
                     local[key] = _insert(self.doc, key, data)
