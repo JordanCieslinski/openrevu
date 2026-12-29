@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 import weakref
 from math import dist, sqrt
 
@@ -37,6 +38,7 @@ BACKDROPS = {"light": "#e2e2e4", "dark": "#161617"}
 FULL_PAGE_PX = 8_000_000
 BACKDROP_PX = 2_000_000
 DETAIL_MARGIN = 0.25
+SLOW_DETAIL_MS, SHARPEN_MS = 40, 90     # a sharp picture that takes longer waits until scrolling pauses
 ZOOM_SETTLE_MS = 150
 ZOOM_MIN, ZOOM_MAX = 0.10 * 96 / 72, 8 * 96 / 72  # toolbar's 10–800% in pixels per point
 DRAG_TOOLS = {"Rectangle", "Ellipse", "Line", "Arrow", "Cloud", "Highlight", "Underline", "Strikeout",
@@ -144,6 +146,9 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         self._wheel_zoom = None
         self._settle_timer = QtCore.QTimer(self, singleShot=True, interval=ZOOM_SETTLE_MS)
         self._settle_timer.timeout.connect(self._settle_wheel_zoom)
+        self._scrolling, self._detail_ms = False, 0.0
+        self._sharpen = QtCore.QTimer(self, singleShot=True, interval=SHARPEN_MS)
+        self._sharpen.timeout.connect(self.render_visible)
         # forms: filled in place; `field_mode` is None, "edit", or ("add", kind)
         self.forms_enabled, self.highlight_fields = True, True
         self.field_mode = self.picked = self._fstart = None
@@ -158,7 +163,7 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         self.view_changed.connect(self.forms.reposition)
         self.view_changed.connect(self._place_editor)
         self.view_changed.connect(self._place_entry)
-        self.horizontalScrollBar().valueChanged.connect(self.render_visible)
+        self.horizontalScrollBar().valueChanged.connect(self._scrolled)
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
         for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
             bar.valueChanged.connect(self._moved_by_user)
@@ -239,6 +244,13 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         top, bot = vr.top() - pad, vr.bottom() + pad
         return [i for i, r in enumerate(self._rects) if r.bottom() >= top and r.top() <= bot]
 
+    def _scrolled(self, *_):
+        self._scrolling = True
+        try:
+            self.render_visible()
+        finally:
+            self._scrolling = False
+
     def render_visible(self):
         if self._zooming:
             return
@@ -270,6 +282,9 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         old = self._detail.get(i)
         if seen.isEmpty() or (old and old.sceneBoundingRect().contains(seen)):
             return
+        if self._scrolling and self._detail_ms > SLOW_DETAIL_MS:
+            return self._sharpen.start()            # meanwhile the coarse picture of the page shows
+        start = time.perf_counter()
         dx, dy = view.width() * DETAIL_MARGIN, view.height() * DETAIL_MARGIN
         area = view.adjusted(-dx, -dy, dx, dy).intersected(page)
         clip = fitz.Rect(*self._to_pdf(i, area.topLeft()), *self._to_pdf(i, area.bottomRight()))
@@ -277,6 +292,9 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
             self.scene().removeItem(old)
         self._held.pop((2, i), None)
         self._detail[i] = self._add_pixmap(i, self.zoom * dpr, 2, clip, seen)
+        took = (time.perf_counter() - start) * 1000
+        if took > 2:                                # not one that another view had made
+            self._detail_ms = took
 
     def _render_key(self, i, scale, layer):
         """What a picture depends on, apart from the part of the page it shows."""
@@ -412,7 +430,7 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
     def _on_scroll(self):
         if self._zooming:
             return
-        self.render_visible()
+        self._scrolled()
         c = self.mapToScene(self.viewport().rect().center())
         here = lambda r: r.top() - GAP / 2 <= c.y() <= r.bottom() + GAP / 2  # noqa: E731
         if self.page_layout != "single" and self._cur_page < len(self._rects) and here(self._rects[self._cur_page]):

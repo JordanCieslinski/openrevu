@@ -876,3 +876,18 @@ def test_a_closed_pane_does_not_draw_its_bars_over_a_view_that_moved(win):
     count = glass.refresh_count
     glass.refresh()
     assert glass.refresh_count == count
+
+
+def test_a_slow_sheet_scrolls_first_and_sharpens_after(win):
+    cv = win.cv
+    cv.set_zoom(8.0)
+    pump()
+    cv._detail_ms = 500                                 # as measured on a dense drawing
+    page = cv.current_page()
+    old = cv._detail[page]
+    bar = cv.verticalScrollBar()
+    bar.setValue(bar.value() + 3 * cv.viewport().height())
+    assert cv._detail.get(page) is old and cv._sharpen.isActive()
+    pump(300)
+    seen = cv.mapToScene(cv.viewport().rect()).boundingRect() & cv._rects[page]
+    assert cv._detail[page].sceneBoundingRect().contains(seen)
