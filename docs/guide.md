@@ -439,6 +439,30 @@ Header and footer, watermarks and Bates numbers are under **Document > Stamp pag
 - File size optimization
 - AES-256 encryption
 
+### Slip sheets
+
+**Document → Pages → Slip sheets…** replaces sheets in the open document from a newer file. Sheets are paired by sheet number, page label or page order, and every pair can be changed by hand in the table. Choose whether to keep markups, links, bookmarks and scales; whether old pages are removed, moved to the end or saved to a separate file; and whether to mark them as superseded. A shifted drawing can be lined up automatically (shifts only, not rotation or scale), and its markups move with it. Sheets with no match can be added. One Undo takes it all back. Locked markups are not moved.
+
+### Batch link
+
+**Document → Batch link sheet references…** finds sheet numbers in the text of one or several files and links them to the sheet they name. Tick off what you do not want before the links are added. You can limit the search to part of the page or give your own pattern (`#` a digit, `@` a letter, `?` any character, `*` up to any number of letters or digits). **Remove earlier links** takes away only the links an earlier batch link made. Links between files are relative, so keep the files together. With several files the results are written as copies unless you choose to change the originals.
+
+### Batch
+
+**File → Batch…** runs one job on many files: flatten, stamp, header/footer/page numbers, Bates numbers, grayscale, reduce file size, rotate, crop, OCR (needs Tesseract), markup summary, export, combine or split. Results are written beside each file with a suffix, or into a folder; an existing file is never written over. **Replace the original files** asks first. A damaged or locked file is reported and the others still run. Cancel stops after the file in progress, or after a few seconds.
+
+### Sets
+
+**File → Sets…** shows several PDFs as one list of sheets, grouped by category or file, with a filter and sorting. Sheets with the same number are stacked and the latest is on top: the newest revision date when all of them have one, otherwise the file added last. Add files or a whole project catalog. **View → Next sheet in set** and **Previous sheet in set** (Ctrl+PgDown, Ctrl+PgUp) move across files. **Print set** and **Export set as PDF** use the sheets shown. A set is a small `.orset` file with relative paths; a file that is missing stays in the set and is marked.
+
+### Keyboard shortcuts
+
+**Help → Keyboard shortcuts…** lists every command. Search, set, clear or reset keys; a key used twice must be resolved before OK. Import and Export move your keys to another computer. Keys used by the drawing itself (Esc, Enter, arrows, numbers 1 to 9 and a few others) cannot be assigned.
+
+### Profiles
+
+**View → Workspace** saves a profile: toolbars and panels, the colour, fill, width, opacity and Keep tool setting for new markups, your changed shortcuts and the hidden Tool Chest sets. Profiles can be renamed, exported and imported.
+
 ### Compare two versions
 
 **Document > Compare documents** marks what changed as cloud markups on the new version.

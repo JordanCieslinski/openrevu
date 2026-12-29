@@ -1,6 +1,8 @@
 """Dialogs for flattening, unflattening and stamping many pages. The window supplies _run and the current view."""
 from __future__ import annotations
 
+import os
+
 from PyQt5 import QtCore, QtWidgets as W
 
 from . import flattening, stamp_pages
@@ -60,6 +62,18 @@ class PageChoice(W.QWidget):
         if self.typed.isChecked():
             return parse_pages(self.text.text(), self.count)
         return [self.current]
+
+
+def save_name(parent, path, extension):
+    """`path` from a save dialog, with `extension`. The dialog asked about the name without it, so ask again."""
+    if path.lower().endswith(extension):
+        return path
+    path += extension
+    if os.path.exists(path) and W.QMessageBox.question(
+            parent, "Replace file", f"{os.path.basename(path)} exists. Replace it?",
+            W.QMessageBox.Yes | W.QMessageBox.No, W.QMessageBox.No) != W.QMessageBox.Yes:
+        return None
+    return path
 
 
 class _Dialog(W.QDialog):

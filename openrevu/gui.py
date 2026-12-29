@@ -40,6 +40,7 @@ from .projects import open_project
 from .peer_ui import open_review
 from .visual_search import start_search
 from . import count_ui, quantities, quantity_ui
+from . import batch_ui, batchlink_ui, sets_ui, shortcuts, shortcuts_ui
 from .toolchest import ToolChest
 from .chest_ui import ChestOps
 
@@ -334,6 +335,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self._build_menus()
         self._build_toolbars()
         self._build_statusbar()
+        self.shortcuts = shortcuts.install(self)
         self.mcp.state_changed.connect(self._claude_state)
         self.mcp.activity.connect(self._claude_activity)
         self.setAcceptDrops(True)
@@ -889,6 +891,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         f = mb.addMenu("&File")
         self._act(f, "Open…", self.open_dialog, "Ctrl+O", tool_icon("open"))
         self._act(f, "Projects && revisions…", lambda: open_project(self))
+        self._act(f, "Sets…", lambda: sets_ui.open_sets(self))
         self._act(f, 'Peer review…', lambda: open_review(self))
         self._act(f, "New from images…", self.new_from_images)
         self._act(f, "Save", self.save, "Ctrl+S", tool_icon("save"))
@@ -904,6 +907,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self._act(f, "Export markups list (CSV)…", lambda: self._export("csv"))
         self._act(f, "Export measurement summary (CSV)…", lambda: self._export("summary"))
         self._act(f, "Print…", self.print_doc, "Ctrl+P", tool_icon("print"))
+        self._act(f, "Batch…", lambda: batch_ui.open_batch(self))
         f.addSeparator()
         self.act_claude = self._act(f, "Allow Claude to connect", self._toggle_claude)
         self.act_claude.setCheckable(True)
@@ -951,6 +955,8 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self._act(v, "Fit page", lambda: self.cv and self.cv.fit_page(), "Ctrl+9", tool_icon("fit-page"))
         self._act(v, "Next page", lambda: self.cv and self.cv.step_page(1), "PgDown")
         self._act(v, "Previous page", lambda: self.cv and self.cv.step_page(-1), "PgUp")
+        self._act(v, "Next sheet in set", lambda: sets_ui.step(self, 1), "Ctrl+PgDown")
+        self._act(v, "Previous sheet in set", lambda: sets_ui.step(self, -1), "Ctrl+PgUp")
         self.views = views.Views(self, v)
         v.addSeparator()
         for i, name in enumerate(("Thumbnails", "Bookmarks", "Search", "Layers"), 1):
@@ -968,7 +974,8 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
                          ("Insert image as page…", self.insert_image), ("Delete pages…", self.delete_pages),
                          ("Rotate pages…", self.rotate_pages), ("Move page…", self.move_page),
                          ("Extract pages…", self.extract_pages), ("Split document…", self.split_doc),
-                         ("Crop page…", self.crop_page), ("Set page labels…", self.page_labels)):
+                         ("Crop page…", self.crop_page), ("Set page labels…", self.page_labels),
+                         ("Slip sheets…", self.slip_sheet_dialog)):
             self._act(pages, text, fn)
         stamping = d.addMenu("Stamp pages")          # text and pictures written onto the pages themselves
         for text, fn in (("Header / footer…", self.header_footer), ("Watermark (text)…", self.watermark),
@@ -981,6 +988,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
                          ("Apply redactions", self.apply_redactions),
                          ("Redact text matches…", self.redact_text), ("OCR (needs tesseract)…", self.ocr),
                          ("Auto-bookmark sheets", self.auto_bookmarks), ("Auto-link sheet references", self.auto_links),
+                         ("Batch link sheet references…", lambda: batchlink_ui.open_batch_link(self)),
                          ("Properties…", self.metadata), ("Compare documents…", lambda: compare_ui.compare_documents(self)),
                          ("Compare to a difference PDF…", self.compare),
                          ("Overlay pages…", lambda: overlay_ui.overlay_pages(self)),
@@ -1020,6 +1028,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self._act(s, MANAGE_STAMPS, self.manage_stamps)
 
         h = mb.addMenu("&Help")
+        self._act(h, "Keyboard shortcuts…", lambda: shortcuts_ui.open_shortcuts(self))
         self._act(h, "About", lambda: W.QMessageBox.about(
             self, "OpenRevu", f"OpenRevu {__version__}\nFree PDF markup, measurement, and review tool.\nAGPL-3.0-or-later."),
             role=W.QAction.AboutRole)

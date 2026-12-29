@@ -4,7 +4,7 @@ from __future__ import annotations
 import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
-from . import forms, page_clip, page_tools_ui
+from . import forms, page_clip, page_tools_ui, slip_ui
 from .core import Scale
 from .compare_worker import run_compare
 from .form_ui import edit_properties
@@ -426,21 +426,7 @@ class DocumentOps:
                 self.statusBar().showMessage(f"Sheet index inserted ({n} page(s)).")
 
     def slip_sheet_dialog(self):
-        if not self._need_doc():
-            return
-        p, _ = W.QFileDialog.getOpenFileName(self, "New version of the sheets", "", "PDF (*.pdf)")
-        if not p:
-            return
-        mode, ok = W.QInputDialog.getItem(self, "Slip sheet", "Pair the pages:", ["By sheet number", "By page position"], 0, False)
-        if not ok:
-            return
-        rev, ok = W.QInputDialog.getText(self, "Slip sheet", "Revision name to record (optional):")
-        if not ok:
-            return
-        rep = self._run(self.doc.slip_sheet, p, "number" if mode.startswith("By sheet") else "page", True, rev.strip() or None, structural=True)
-        if rep not in (None, True):
-            self.refresh_thumbs(); self.refresh_toc(); self.refresh_sheets()
-            W.QMessageBox.information(self, "Slip sheet", rep.summary())
+        slip_ui.open_slip(self)
 
     def layers_dialog(self):
         if not self._need_doc():

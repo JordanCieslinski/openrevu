@@ -81,13 +81,19 @@ def test_slip_sheet_from_the_panel(win, tmp_path, monkeypatch):
     w.doc.add_rect(0, fitz.Rect(100, 200, 200, 260)); w._after_change()
     new = make_set(tmp_path / "new.pdf", [("A-101", "Ground floor plan", "REVISED text"), ("A-104", "Annex", "added")])
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (new, "")))
-    monkeypatch.setattr(QtWidgets.QInputDialog, "getItem", staticmethod(lambda *a, **k: ("By sheet number", True)))
-    monkeypatch.setattr(QtWidgets.QInputDialog, "getText", staticmethod(lambda *a, **k: ("C", True)))
     infos = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a[2])))
+
+    def fill_in(dialog):
+        dialog.browse()
+        assert dialog.pairs() == [(0, 0), (None, 1)]
+        dialog.revision.setText("C")
+        return QtWidgets.QDialog.Accepted
+
+    monkeypatch.setattr(QtWidgets.QDialog, "exec_", fill_in)
     w.slip_sheet_dialog()
     assert "REVISED text" in w.doc.page_text(0) and len(w.doc.markups()) == 1 and w.doc.current_revision(0) == "C"
-    assert w.doc.page_count == 4 and infos and "1 sheet(s) replaced, 1 added" in infos[0]
+    assert w.doc.page_count == 4 and infos and "Replaced: 1" in infos[0] and "Added: 1" in infos[0]
     assert len(w.cv._rects) == 4 and cells(w, 1) == ["A-101", "A-102", "S-201", "A-104"]
     w.undo()
     assert w.doc.page_count == 3 and "REVISED" not in w.doc.page_text(0)

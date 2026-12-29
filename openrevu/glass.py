@@ -743,6 +743,7 @@ def stylesheet(t, name: str) -> str:
     QPushButton:focus {{ border-color: {t.ring}; }}
     QPushButton:disabled {{ color: {t.muted}; }}
     QPushButton#startButton[primary="true"], QPushButton:default {{ background: {t.accent}; color: white; }}
+    QPushButton:default:disabled {{ background: {t.raised}; color: {t.muted}; }}
     QPushButton#startButton[primary="true"]:hover {{ background: {t.ring}; }}
     QPushButton#tabClose {{ background: transparent; border: 0; border-radius: 4px; padding: 0; }}
     QPushButton#tabClose:hover {{ background: {pressed}; }}
