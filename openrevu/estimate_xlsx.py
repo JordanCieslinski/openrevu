@@ -6,7 +6,8 @@ import re
 from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .takeoff_model import HEADERS, SUMMARY_HEADERS, Assembly, _parse, cost_summary, unit_text
+from . import quantities
+from .takeoff_model import HEADERS, SUMMARY_HEADERS, Assembly, _parse, cost_summary
 
 
 _MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -112,10 +113,11 @@ def _workbook(path, sheets):
                       '<Default Extension="xml" ContentType="application/xml"/>' + overrides + '</Types>')
 
 
-def _rates(rates):
+def _rates(rates, names=False):
     yield _header(['Assembly', 'Subject', 'Kind', 'Unit', 'Material / unit', 'Waste', 'Labor / unit', 'Incl. waste / unit'])
     for i, a in enumerate(rates, 2):
-        yield [a.name, a.subject, a.kind, unit_text(a.kind, a.unit), _Cell(a.material, _RATE),
+        unit = quantities.unit_text(a.kind, a.unit, names)
+        yield [a.name, a.subject, a.kind, unit, _Cell(a.material, _RATE),
                _Cell(a.waste_pct / 100, _PERCENT), _Cell(a.labor, _RATE),
                _Cell(float(a.adjusted_material), _NORMAL, f'E{i}*(1+F{i})')]
 
@@ -146,14 +148,19 @@ def _custom_formula(expr, refs):
 
 def _details(priced, columns, ranges, ids):
     yield _header(HEADERS + [c['name'] for c in columns] + ['Space ID', 'Subject ID'])
-    for i, (target, row) in enumerate(priced, 2):
+    for i, (links, row) in enumerate(priced, 2):
         cells = row[:7]
         cells[5] = _Cell(row[5], _INPUT)
-        first, last = ranges[target]
         if not cells[6]:
             cells[6] = '(No assembly)'
         for col, cost in zip('HG', row[7:9]):
-            formula = f'ROUND(F{i}*SUM(Rates!${col}${first}:${col}${last}),2)'
+            sums = []
+            for target, factor in links:
+                first, last = ranges[target]
+                total = f'SUM(Rates!${col}${first}:${col}${last})'
+                sums.append(total if factor == 1 else f'{factor!r}*{total}')
+            inner = sums[0] if len(sums) == 1 else '(' + '+'.join(sums) + ')'
+            formula = f'ROUND(F{i}*{inner},2)'
             cells.append(_Cell(cost, _COST, formula))
         cells.append(_Cell(row[9], _COST, f'ROUND(H{i}+I{i},2)'))
         refs = {c['name']: f'{_col(j)}{i}' for j, c in enumerate(columns, 11)
@@ -186,15 +193,16 @@ def _summary(data, summaries, id_columns):
             yield [label or '(Unassigned)', n, missing, *costs]
 
 
-def write_estimate(path, rates, columns, priced):
+def write_estimate(path, rates, columns, priced, names=False):
     # Keep matching rates contiguous so stacked assemblies need only one bounded range.
     groups = {}
     for rate in rates:
         groups.setdefault(rate.target, []).append(rate)
     # Even a drawing with no pricing yet should be ready to estimate in Excel.
-    for target, _ in priced:
-        if target not in groups:
-            groups[target] = [Assembly('(No assembly)', *target, 0, 0)]
+    for links, _ in priced:
+        for target, _factor in links:
+            if target not in groups:
+                groups[target] = [Assembly('(No assembly)', *target, 0, 0)]
     rates, ranges = [], {}
     for target, group in groups.items():
         start = len(rates) + 2
@@ -211,5 +219,5 @@ def write_estimate(path, rates, columns, priced):
         ('Summary', [32, 12, 17, 18, 18, 18], _summary(data, summaries, id_columns)),
         ('Takeoff', [9, 22, 24, 15, 10, 16, 30, 16, 16, 16] + [18] * len(columns) + [0, 0],
          _details(priced, columns, ranges, ids)),
-        ('Rates', [28, 24, 15, 10, 18, 13, 17, 21], _rates(rates)),
+        ('Rates', [28, 24, 15, 10, 18, 13, 17, 21], _rates(rates, names)),
     ])

@@ -572,10 +572,9 @@ class Markup:
             return
         for c in labels:
             self._page.delete_annot(c)
-        text = self.d.fmt(kind, val, unit)
-        text = {"diameter": "Ø ", "radius": "R "}.get(kind, "") + text
+        from .quantities import label_text
         color = tuple(self.annot.colors.get("stroke") or (0, 0.4, 1))   # the label has the colour of its markup
-        self.d._label(self.page_no, self._label_center(kind), text, color, self)
+        self.d._label(self.page_no, self._label_center(kind), label_text(self), color, self)
 
     def _relabel(self, kind):
         """Redraw the label from the stored value. The value itself is never changed."""
@@ -984,6 +983,9 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         kw.append(f"{TAG}-scales={json.dumps(self._settings_blob(pages))}")
         md["keywords"] = ";".join(kw)
         target.set_metadata(md)
+        if target is not self.doc:
+            from .quantities import copy_document_units
+            copy_document_units(self.doc, target)
         # Undo checkpoints also write settings. Don't reload every page on each pen stroke.
         state = repr((len(target), self.default_scale, self.default_scale_explicit, self.page_scales, self.viewports))
         if target is self.doc and self._vp_state == state:
@@ -1017,7 +1019,8 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     def fmt(self, kind: str, val: float, unit: str) -> str:
         """Format a measurement with this document's unit style."""
-        return format_value(kind, val, unit, self.unit_style, self.fraction)
+        from .quantities import fmt
+        return fmt(self, kind, val, unit)
 
     @_mutates
     def set_unit_style(self, style: str = "decimal", fraction: int = 16) -> int:
@@ -1354,12 +1357,18 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     # --- measurements (takeoff) ---
     def _label(self, pno, center, text, color, parent):
-        w = 6.2 * len(text) + 8
-        r = fitz.Rect(center[0] - w / 2, center[1] - 8, center[0] + w / 2, center[1] + 8)
+        lines = text.split("\n")
+        w, h = 6.2 * max(map(len, lines)) + 8, 8 + 6 * (len(lines) - 1)
+        r = fitz.Rect(center[0] - w / 2, center[1] - h, center[0] + w / 2, center[1] + h)
         a = self._page(pno).add_freetext_annot(self._ru(pno, r), text, fontsize=10, text_color=color, fill_color=(1, 1, 1))
         a.set_info(title=self.author, subject="Label")
         a.update()
         self.doc.xref_set_key(a.xref, PARENT_KEY, f"{parent.xref} 0 R")
+
+    def _label_for(self, pno, center, annot, color):
+        """Label a new measurement with its value as the document shows it."""
+        from .quantities import label_text
+        self._label(pno, center, label_text(Markup(annot, pno, self._page(pno), self)), color, annot)
 
     @staticmethod
     def _centroid(pts):
@@ -1377,7 +1386,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         pdfmeasure.mark_measurement(self.doc, a.xref, a.type[1], 'length', sc.unit, sc.unit_per_pt)
         if label:
             mid = pts[len(pts) // 2] if len(pts) > 2 else self._centroid(pts)
-            self._label(pno, mid, self.fmt("length", v, sc.unit), color, a)
+            self._label_for(pno, mid, a, color)
         return a, v
 
     @_mutates
@@ -1388,7 +1397,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         a = self._page(pno).add_polygon_annot(self._tus(pno, pts))
         self._finish(a, color, 1.5, subject, measure=f"perimeter:{v:.10g}:{sc.unit}")
         if label:
-            self._label(pno, self._centroid(pts), self.fmt("perimeter", v, sc.unit), color, a)
+            self._label_for(pno, self._centroid(pts), a, color)
         return a, v
 
     @_mutates
@@ -1399,11 +1408,11 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         v = sc.area(pts) - sum(sc.area(c) for c in cutouts)
         if v < 0:
             raise ValueError("cutouts exceed the area")
-        kind, unit, txt = "area", sc.unit, f"{v:.2f} {sc.unit}²"
+        kind, unit = "area", sc.unit
         if depth is not None:
             if not math.isfinite(depth) or depth <= 0:
                 raise ValueError("depth must be positive")
-            v, kind, txt = v * depth, "volume", f"{v * depth:.2f} {sc.unit}³"
+            v, kind = v * depth, "volume"
         a = self._page(pno).add_polygon_annot(self._tus(pno, pts))
         self._finish(a, color, 1.5, subject, fill=color, opacity=0.25, measure=f"{kind}:{v:.10g}:{unit}")
         if depth is not None:
@@ -1413,7 +1422,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         for c in cutouts:
             self._cutout_annot(pno, c, a.xref)
         if label:
-            self._label(pno, self._centroid(pts), txt, color, a)
+            self._label_for(pno, self._centroid(pts), a, color)
         return a, v
 
     def _cutout_annot(self, pno, pts, parent):
@@ -1503,7 +1512,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         m = Markup(a, pno, self._page(pno), self)
         m._draw_radius()
         if label:
-            self._label(pno, m._label_center("radius"), "R " + self.fmt("radius", v, unit), m.annot.colors["stroke"], a)
+            self._label_for(pno, m._label_center("radius"), a, m.annot.colors["stroke"])
         return a
 
     def region_polygon(self, pno, point, max_px=4000, threshold=200):
@@ -1547,7 +1556,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         for c in cutouts:
             self._cutout_annot(pno, c, a.xref)
         if label:
-            self._label(pno, self._centroid([tuple(r.tl), tuple(r.br)]), f"{v:.2f} {sc.unit}²", color, a)
+            self._label_for(pno, self._centroid([tuple(r.tl), tuple(r.br)]), a, color)
         return a, v
 
     @_mutates
@@ -1560,7 +1569,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         a = self._page(pno).add_circle_annot(self._ru(pno, fitz.Rect(c[0] - rad, c[1] - rad, c[0] + rad, c[1] + rad)))
         self._finish(a, color, 1.5, subject, measure=f"diameter:{v:.10g}:{sc.unit}")
         if label:
-            self._label(pno, c, "Ø " + self.fmt("diameter", v, sc.unit), color, a)
+            self._label_for(pno, c, a, color)
         return a, v
 
     @_mutates
@@ -1573,11 +1582,9 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         return a, deg
 
     @_mutates
-    def add_count(self, pno, point, color=(0.8, 0, 0.8), group="Count"):
-        r = fitz.Rect(point[0] - 5, point[1] - 5, point[0] + 5, point[1] + 5)
-        a = self._page(pno).add_circle_annot(self._ru(pno, r))
-        self._finish(a, color, 1.5, group, fill=color, measure="count:1:ea")
-        return a
+    def add_count(self, pno, point, color=(0.8, 0, 0.8), group="Count", symbol="circle", size=None):
+        from .counting import add_mark
+        return add_mark(self, pno, point, color, group, symbol, size)
 
     # --- querying / editing ---
     def markups(self, include_children=False, *, page_no=None):
@@ -1627,18 +1634,20 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     def takeoff(self, markups=None):
         """{(kind, unit): total} over all measurement markups."""
+        from .quantities import reported
         totals: dict = {}
         for m in self.markups() if markups is None else markups:
-            r = m.measurement()
+            r = reported(m)
             if r:
                 totals[(r[0], r[2])] = totals.get((r[0], r[2]), 0.0) + r[1]
         return totals
 
     def takeoff_by_subject(self, markups=None):
         """{(subject, kind, unit): (count_of_items, total)} — a measurement summary."""
+        from .quantities import reported
         out: dict = {}
         for m in self.markups() if markups is None else markups:
-            r = m.measurement()
+            r = reported(m)
             if r:
                 n, t = out.get((m.subject, r[0], r[2]), (0, 0.0))
                 out[(m.subject, r[0], r[2])] = (n + 1, t + r[1])
@@ -1646,17 +1655,21 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     def export_csv(self, path):
         from .takeoff_model import unit_text, values
+        from .quantities import column_text, extra_columns, reported
         with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
+            items = markup_shapes.without_parts(self.markups())
+            extra, found = extra_columns(items, self)
             w.writerow(["page", "type", "subject", "author", "status", "comment", "replies", "measure", "value", "unit"]
-                       + [c["name"] for c in self.columns])
-            for m in markup_shapes.without_parts(self.markups()):
-                r = m.measurement()
+                       + [c["name"] for c in self.columns] + extra)
+            for m in items:
+                r = reported(m)
+                more = found.get((m.page_no, m.xref), {})
                 cv = values(m)
                 w.writerow([m.page_no + 1, m.kind, m.subject, m.author, m.status, m.comment,
                             " | ".join(f"{a}: {t}" for a, t in m.replies()),
-                            r[0] if r else "", f"{r[1]:.4f}" if r else "", unit_text(r[0], r[2]) if r else ""]
-                           + [cv.get(c["name"], "") for c in self.columns])
+                            r[0] if r else "", f"{r[1]:.4f}" if r else "", unit_text(r[0], r[2], self) if r else ""]
+                           + [cv.get(c["name"], "") for c in self.columns] + [column_text(more.get(h)) for h in extra])
 
     def export_summary_csv(self, path):
         from .takeoff_model import unit_text
@@ -1664,7 +1677,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
             w = csv.writer(f)
             w.writerow(["subject", "measure", "items", "total", "unit"])
             for (s, k, u), (n, t) in sorted(self.takeoff_by_subject().items()):
-                w.writerow([s, k, n, f"{t:.4f}", unit_text(k, u)])
+                w.writerow([s, k, n, f"{t:.4f}", unit_text(k, u, self)])
 
     def render(self, pno, zoom=1.0, clip=None) -> fitz.Pixmap:
         return self._page(pno).get_pixmap(matrix=fitz.Matrix(zoom, zoom), annots=True, clip=clip)

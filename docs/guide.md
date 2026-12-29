@@ -141,7 +141,7 @@ The main toolbar stays focused on drawing. These tools appear in menus or when y
 | Group or align | **Ctrl+G** groups on the page; **Ctrl+Shift+G** ungroups. Right-click a selection for alignment and distribution. Properties refer to the primary markup. |
 | Reshape | Select a line or polygon and drag a vertex. Alt-click a segment to insert a vertex or a handle to remove one where supported. |
 | Split view | **Ctrl+2** splits side by side, **Ctrl+H** top and bottom (**Ctrl+Shift+H** on a Mac); **F6** opens or closes the split. See [Split view](#split-view). |
-| Count repeated symbols | **Measure → Find and count symbols**. Box one symbol, choose pages and sensitivity, review candidates and apply the checked counts in one undo step. Use symbols of the same size and orientation. |
+| Count repeated symbols | **Measure → Find and count symbols**. Box one symbol, choose pages and sensitivity, review candidates and apply the checked counts in one undo step. Use symbols of the same size. Turned (90° steps) and mirrored symbols are found when ticked, and the search can be limited to a region you drag. |
 | Estimate quantities | **Measure → Takeoff & estimates**, also available from the Measurements panel. |
 | Organize projects | **File → Projects & revisions** opens or creates a local `.orproj` catalog. |
 
@@ -253,6 +253,15 @@ Lengths can be `12'`, `12'-6"`, `6 1/2"`, `12ft 6in`, `3.5m`, `350cm`, `800mm` o
 ![Markups, bookmarks, and the page list](bookmarks-and-page2.png)
 
 ![Measurement summary](measurement-summary.png)
+
+#### Quantities, units and properties
+
+- **Measure > Units and precision** sets the units for length, area and volume, the number of decimals and SF/SY/CF/CY names for the document. A measurement can have its own units. Changing units never changes what was measured, and totals do not add different units together.
+- Select a measurement to set depth or height, slope (`6:12`, `25%` or `30°`), rise, drop, openings, one or two wall sides, the quantity that is totalled, and what its label shows. The same settings are under **Measurement** in the right-click menu.
+- A sloped area or length is the plan quantity times the square root of 1 + slope². Rise and drop are added to a length. Perimeter is not sloped.
+- Wall area is (length or perimeter x height, less openings) x sides. Volume is plan area x depth. Openings larger than the wall are refused.
+- **Polylength** measures an open run. **Wall area** measures a run and multiplies it by the height in the toolbar.
+- With the **Count** tool, pick a symbol, size and colour in the toolbar. Click a mark to remove it. Right-click a count and choose **Resume count** to add to it.
 
 ## Features
 
@@ -479,7 +488,7 @@ OpenRevu has these limits:
 
 - Comparison works on rendered pixels and words. It does not understand the drawing. It is slow on very large sheets.
 - The **Fill** tool needs a closed boundary. A curved wall becomes many short straight segments.
-- A count marker has a fixed size. You cannot resize it.
+- Set the size of a count mark before placing it. A placed mark cannot be resized.
 - Redaction marks cannot be copied or saved as tools. A stamp that is saved as a tool keeps its picture, so a dynamic stamp does not update its date.
 - Undo and redo retain up to 64 MiB of snapshot bytes per document in memory. Additional snapshots use private temporary files; large PDFs can still use significant disk space and transient memory. Protected documents retain encryption. Closing a tab releases the history.
 - Signature checks use only the certificates that you supply. OpenRevu does not use the system trust store.

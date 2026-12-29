@@ -187,6 +187,8 @@ class SnapIndex:
 def vertices(m):
     if m.kind not in ('Line', 'PolyLine', 'Polygon') or m.is_cutout:
         return []                                # a cut-out is only deleted and drawn again
+    if m.kind == 'Polygon' and (m.measurement() or ('',))[0] == 'count':
+        return []                                # the outline of a count symbol is not a shape to edit
     return m.points()
 
 

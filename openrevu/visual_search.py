@@ -7,7 +7,7 @@ import pymupdf as fitz
 from PyQt5 import QtCore as C, QtGui as G, QtWidgets as W
 
 from .gui_ops import parse_pages
-from .visual_match import add_counts, uncounted, worker
+from .visual_match import add_counts, box_size, uncounted, worker
 
 _TITLE = 'Visual symbol search'
 
@@ -25,14 +25,16 @@ def start_search(window):
 
 
 class _Picker(C.QObject):
-    def __init__(self, window):
+    def __init__(self, window, done=None, hint=None):
         super().__init__(window)
         self.window, self.cv = window, window.cv
+        self.done = done or (lambda page, rect: _search(window, page, rect))
         window.set_tool('Rectangle')
         self.cv.installEventFilter(self)
         self.cv.viewport().installEventFilter(self)
         window.active_canvas_changed.connect(self.cancel)
-        window.statusBar().showMessage('Drag a tight box around one symbol, including a little background · Esc to cancel')
+        window.statusBar().showMessage(
+            hint or 'Drag a tight box around one symbol, including a little background · Esc to cancel')
         self.cv.setFocus()
 
     def cancel(self):
@@ -60,7 +62,7 @@ class _Picker(C.QObject):
                 rect = fitz.Rect(start, end).normalize() & cv.doc.doc[page].rect
                 if min(rect.width, rect.height) < 4:
                     raise ValueError('Draw a larger box around the symbol.')
-                _search(self.window, page, rect)
+                self.done(page, rect)
             except (ValueError, RuntimeError, OSError, IndexError) as exc:
                 W.QMessageBox.warning(self.window, _TITLE, str(exc))
             return True
@@ -86,47 +88,67 @@ def _preview(page, box, size, context=False):
     return result
 
 
-def _search(window, page, rect):
+def _search(window, page, rect, region=None, options=None):
+    """The search dialog and review. `region` is (page, rect) when the search is limited to a box just dragged."""
     doc = window.doc
+    options = options or {}
     dialog = W.QDialog(window, windowTitle=_TITLE)
     form = W.QFormLayout(dialog)
     sample = W.QLabel(alignment=C.Qt.AlignCenter)
     sample.setPixmap(_preview(doc.doc[page], rect, 120))
     form.addRow(sample)
-    form.addRow(W.QLabel('Find symbols of the same size and orientation. Markups are ignored.'))
+    form.addRow(W.QLabel('Find symbols of the same size. Markups are ignored.'))
     scope = W.QComboBox()
-    scope.addItems([f'Current page ({page + 1})', 'All pages', 'Page range'])
+    scope.addItems([f'Current page ({page + 1})', 'All pages', 'Page range', 'A region I drag'])
     pages = W.QLineEdit(placeholderText='e.g. 1-3,5', enabled=False)
     scope.currentIndexChanged.connect(lambda index: pages.setEnabled(index == 2))
     form.addRow('Search', scope)
     form.addRow('Pages', pages)
     sensitivity = W.QSpinBox(maximum=100, value=50, suffix='%')
     form.addRow('Sensitivity (higher finds more)', sensitivity)
-    group = W.QLineEdit(window.cv.count_group or 'Count')
+    turns = W.QCheckBox('Also turned (90°, 180°, 270°)', checked=options.get('turns', False))
+    mirror = W.QCheckBox('Also mirrored', checked=options.get('mirror', False))
+    form.addRow(turns)
+    form.addRow(mirror)
+    group = W.QLineEdit(options.get('group') or window.cv.count_group or 'Count')
     form.addRow('Count group', group)
+    if region:
+        scope.setCurrentIndex(3)
+        sensitivity.setValue(options['sensitivity'])
     buttons = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
     buttons.button(W.QDialogButtonBox.Ok).setText('Search')
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     form.addRow(buttons)
     try:
-        while dialog.exec_():
+        while region or dialog.exec_():
+            index = scope.currentIndex()
+            if index == 3 and not region:
+                chosen = dict(turns=turns.isChecked(), mirror=mirror.isChecked(), group=group.text(),
+                              sensitivity=sensitivity.value())
+                window._symbol_picker = _Picker(window, lambda p, r: _search(window, page, rect, (p, r), chosen),
+                                                'Drag the region to search · Esc to cancel')
+                return
             try:
-                selected = ([page] if scope.currentIndex() == 0 else range(doc.page_count)
-                            if scope.currentIndex() == 1 else parse_pages(pages.text(), doc.page_count))
+                selected = ([region[0]] if index == 3 else [page] if index == 0 else range(doc.page_count)
+                            if index == 1 else parse_pages(pages.text(), doc.page_count))
             except ValueError as exc:
                 W.QMessageBox.warning(window, _TITLE, str(exc))
                 continue
-            matches = _run_search(window, source=page, rect=tuple(rect), pages=selected, sensitivity=sensitivity.value())
+            matches = _run_search(window, source=page, rect=tuple(rect), pages=selected, sensitivity=sensitivity.value(),
+                                  turns=turns.isChecked(), mirror=mirror.isChecked(),
+                                  region=tuple(region[1]) if index == 3 else None)
             if matches is None or window.doc is not doc:
                 return
             matches = uncounted(doc, matches, rect)
             if not matches:
                 W.QMessageBox.information(window, _TITLE, 'No uncounted matches. Try increasing sensitivity.')
+                region = None
                 continue
             review = _Review(window, matches, rect)
             if review.exec_() and window.doc is doc:
-                n = window._run(add_counts, doc, review.checked(), rect, group.text())
+                from .count_ui import mark_style
+                n = window._run(add_counts, doc, review.checked(), rect, group.text(), **mark_style(window.cv))
                 if n is not None:
                     window.statusBar().showMessage(f'Added {n} count markers.')
             review.deleteLater()
@@ -149,7 +171,9 @@ class _Review(W.QDialog):
         self.items = W.QListWidget()
         self.items.setMinimumWidth(280)
         for m in matches:
-            item = W.QListWidgetItem(f'Page {m.page + 1}    {m.score:.0%}    ({m.x:.0f}, {m.y:.0f}) pt', self.items)
+            turned = (f'    turned {m.angle}°' if m.angle else '') + ('    mirrored' if m.mirrored else '')
+            item = W.QListWidgetItem(f'Page {m.page + 1}    {m.score:.0%}    ({m.x:.0f}, {m.y:.0f}) pt{turned}',
+                                     self.items)
             item.setCheckState(C.Qt.Checked)
         layout.addWidget(self.items, 1, 0)
         self.preview = W.QLabel(alignment=C.Qt.AlignCenter)
@@ -169,7 +193,8 @@ class _Review(W.QDialog):
 
     def _show(self, index):
         m = self.matches[index]
-        dx, dy = self.rect.width / 2, self.rect.height / 2
+        width, height = box_size(m, self.rect)
+        dx, dy = width / 2, height / 2
         box = fitz.Rect(m.x - dx, m.y - dy, m.x + dx, m.y + dy)
         try:
             self.preview.setPixmap(_preview(self.doc.doc[m.page], box, 320, context=True))
