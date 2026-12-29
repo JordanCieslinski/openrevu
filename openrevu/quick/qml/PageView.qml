@@ -112,16 +112,18 @@ Item {
             visible: root.over.preview.length > 1
             path: root.over.preview
         }
-        Repeater {
-            model: root.over.highlights
-            delegate: Rectangle {
-                required property var modelData
-                z: 9
-                x: modelData[0]
-                y: modelData[1]
-                width: modelData[2]
-                height: modelData[3]
-                color: Theme.textSelection
+        // One shape for every selected line: an item each made a full page of text crawl.
+        Shape {
+            z: 9
+            visible: root.over.highlights.length > 0
+            ShapePath {
+                strokeColor: "transparent"
+                fillColor: Theme.textSelection
+                fillRule: ShapePath.WindingFill
+                PathMultiline {
+                    paths: root.over.highlights.map(r => [Qt.point(r[0], r[1]), Qt.point(r[0] + r[2], r[1]),
+                        Qt.point(r[0] + r[2], r[1] + r[3]), Qt.point(r[0], r[1] + r[3]), Qt.point(r[0], r[1])])
+                }
             }
         }
         Rectangle {
