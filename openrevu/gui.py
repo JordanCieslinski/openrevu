@@ -29,6 +29,7 @@ from .projects import open_project
 from .peer_ui import open_review
 from .visual_search import start_search
 from .toolchest import ToolChest, snapshot
+from .chest_ui import ChestOps
 
 # tool groups shown as drop-down buttons (each remembers the last tool you used)
 TOOL_GROUPS = {
@@ -289,7 +290,7 @@ class ThumbList(PageList):
         super().resizeEvent(ev)
 
 
-class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
+class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
     active_canvas_changed = QtCore.pyqtSignal()     # Main.cv is another canvas, or none
 
     def __init__(self, path=None, prefs=None):
@@ -682,19 +683,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         self.p_reply.returnPressed.connect(self._add_reply)
         self._add_panel(self.right_tabs, pw, "Properties", "properties")
 
-        self.chest_tree = W.QTreeWidget(headerHidden=True, iconSize=QtCore.QSize(20, 20))
-        self.chest_tree.itemClicked.connect(self._chest_clicked)
-        cw = W.QWidget()
-        cl = W.QVBoxLayout(cw)
-        cl.addWidget(self.chest_tree)
-        row = W.QHBoxLayout()
-        for text, icon, tip, fn in (("Add selected", "add", "Save the selected markup as a tool", self.chest_add),
-                                    ("Remove", "delete", "Remove the selected tool from My Tools", self.chest_remove)):
-            b = W.QPushButton(tool_icon(icon, 18), text)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, f=fn: f())
-            row.addWidget(b)
-        cl.addLayout(row)
+        cw = self._build_chest()
         self._add_panel(self.right_tabs, cw, "Tool Chest", "toolchest")
         self._refresh_chest()
 
@@ -956,6 +945,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         self._act(f, "Optimize / compress copy…", self.optimize)
         self._act(f, "Export as PDF/A…", self.export_pdfa)
         f.addSeparator()
+        self._act(f, "Import tool set…", self.import_tools)
         self._act(f, "Import Bluebeam tool set (.btx)…", self.import_btx)
         self._act(f, "Export page as PNG…", self.export_png)
         self._act(f, "Export Markup Summary (PDF)…", self.export_summary_pdf)
@@ -1486,6 +1476,9 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         cv.color, cv.fill, cv.width, cv.opacity = self.color, self.fill_color, self.w_width.value(), self.w_opacity.value()
         cv.stamp_text, cv.count_group, cv.depth = self._stamp_text, self.w_group.text(), self.w_depth.value()
         cv.set_tool(next((n for n, a in self.tool_actions.items() if a.isChecked()), "Select"))
+        cv.look = self.cv.look if self.cv else None      # a new tab is drawn on with the same look
+        cv.made.connect(lambda pno, xrefs, c=cv: self._tool_made(c, pno, xrefs))
+        cv.number.connect(self.chest_key)
         self._activate.watch(cv)
         return cv
 
@@ -2378,7 +2371,7 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
             a.triggered.connect(lambda _=False, st=s: self._prop(lambda m: m.set_status(st)))
         menu.addAction(tool_icon("reply"), "Reply…").triggered.connect(self._reply_dialog)
         menu.addSeparator()
-        menu.addAction(tool_icon("toolchest"), "Add to Tool Chest…").triggered.connect(self.chest_add)
+        self.add_chest_menu(menu)
         return menu
 
     def _canvas_menu(self, markup, gpos, pno, pt):
@@ -2478,122 +2471,6 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
             toc = [e for e in self.doc.toc() if not (e[1] == it.text(0) and e[2] == it.data(0, QtCore.Qt.UserRole))]
             if self._run(self.doc.set_toc, toc):
                 self.refresh_toc()
-
-    def _refresh_chest(self):
-        self.chest_tree.clear()
-        sets = dict(TOOL_GROUPS)
-        for title, names in sets.items():
-            top = W.QTreeWidgetItem([title])
-            top.setFlags(QtCore.Qt.ItemIsEnabled)
-            f = top.font(0)
-            f.setBold(True)
-            top.setFont(0, f)
-            self.chest_tree.addTopLevelItem(top)
-            for n in names:
-                it = W.QTreeWidgetItem([LABELS.get(n, n)])
-                it.setIcon(0, tool_icon(n))
-                it.setData(0, QtCore.Qt.UserRole, ("tool", n))
-                top.addChild(it)
-            top.setExpanded(title in ("Shapes", "Measure"))
-        stamps = W.QTreeWidgetItem(["Stamps"])
-        stamps.setFlags(QtCore.Qt.ItemIsEnabled)
-        sf = stamps.font(0); sf.setBold(True); stamps.setFont(0, sf)
-        self.chest_tree.addTopLevelItem(stamps)
-        for s in STAMPS:
-            it = W.QTreeWidgetItem([s])
-            it.setIcon(0, tool_icon("Stamp"))
-            it.setData(0, QtCore.Qt.UserRole, ("stamp", s))
-            stamps.addChild(it)
-        for name in self.stamp_library.names():
-            it = W.QTreeWidgetItem([name])
-            try:     # as a pixmap, so the row is as wide as the stamp and tool icons keep their size
-                it.setData(0, QtCore.Qt.DecorationRole,
-                           stamp_ui._pixmap(self.stamp_library.preview(name, 144), 72, 30))
-            except stamp_ui.ERRORS as e:
-                it.setToolTip(0, str(e))
-            it.setData(0, QtCore.Qt.UserRole, ("custom", name))
-            stamps.addChild(it)
-        mine = W.QTreeWidgetItem(["My Tools"])
-        mine.setFlags(QtCore.Qt.ItemIsEnabled)
-        mf = mine.font(0); mf.setBold(True); mine.setFont(0, mf)
-        self.chest_tree.addTopLevelItem(mine)
-        for name in sorted(self.chest.items):
-            it = W.QTreeWidgetItem([name])
-            it.setData(0, QtCore.Qt.UserRole, ("saved", name))
-            mine.addChild(it)
-        mine.setExpanded(True)
-        self.chest_my = mine
-
-    def _chest_clicked(self, item, _col=0):
-        data = item.data(0, QtCore.Qt.UserRole)
-        if not data:
-            item.setExpanded(not item.isExpanded())
-            return
-        kind, value = data
-        if kind == "tool":
-            self.set_tool(value)
-        elif kind == "stamp":
-            self.w_stamp.setCurrentIndex(self.w_stamp.findText(value))        # the built-in one comes first
-            self._stamp_changed()
-            self.set_tool("Stamp")
-        elif kind == "custom":
-            self.arm_custom_stamp(value)
-        elif kind == "saved":
-            self._arm_chest(value)
-
-    def chest_add(self):
-        m = self._selected()
-        if m is None:
-            return self.statusBar().showMessage("Select a markup first.")
-        if not self.chest.can_add(m):
-            return self.statusBar().showMessage(f"A {m.subject or m.kind} markup cannot be saved as a tool.")
-        n, ok = W.QInputDialog.getText(self, "Tool Chest", "Name:", text=m.subject)
-        if ok and n:
-            try:
-                self.chest.add(n, m)
-            except (ValueError, OSError) as exc:
-                return W.QMessageBox.warning(self, 'Tool Chest', str(exc))
-            self._refresh_chest()
-            self.show_panel("Tool Chest")
-
-    def import_btx(self):
-        p, _ = W.QFileDialog.getOpenFileName(self, "Bluebeam tool set", "", "Bluebeam tool sets (*.btx);;All files (*)")
-        if not p:
-            return
-        try:
-            res = self.chest.import_btx(p)
-        except (ValueError, OSError) as e:
-            return W.QMessageBox.warning(self, "Import tool set", str(e))
-        self._refresh_chest()
-        self.show_panel("Tool Chest")
-        box = W.QMessageBox(self)
-        box.setWindowTitle("Import tool set")
-        box.setIcon(W.QMessageBox.Information if res.imported else W.QMessageBox.Warning)
-        box.setText(res.summary())
-        if res.skipped:
-            box.setInformativeText("Some tools could not be imported. Press Show Details to see why.")
-            box.setDetailedText("\n".join(f"{n}: {why}" for n, why in res.skipped))
-        box.exec_()
-
-    def chest_remove(self):
-        it = self.chest_tree.currentItem()
-        data = it.data(0, QtCore.Qt.UserRole) if it else None
-        if data and data[0] == "saved":
-            self.chest.remove(data[1])
-            self._refresh_chest()
-        else:
-            self.statusBar().showMessage("Select one of your own tools under My Tools.")
-
-    def _arm_chest(self, name):
-        if not self.cv:
-            return
-
-        def place(pno, pt):
-            self.cv.tool_chest_item = None
-            self._run(self.chest.place, self.doc, name, pno, pt)
-
-        self.cv.tool_chest_item = place
-        self.statusBar().showMessage(f"Click on the page to place '{name}'.")
 
     def do_search(self):
         if not self._need_doc() or not self.search_edit.text():

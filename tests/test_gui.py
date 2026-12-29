@@ -587,8 +587,9 @@ def test_import_btx_from_the_menu(win, tmp_path, monkeypatch):
     monkeypatch.setattr(QtWidgets.QMessageBox, "exec_", lambda self: shown.update(text=self.text(), details=self.detailedText()) or 0)
     w.import_btx()
     assert shown["text"] == "1 tool(s) imported, 1 skipped." and "Stamp type cannot be a tool" in shown["details"]
-    mine = w.chest_my
-    assert [mine.child(i).text(0) for i in range(mine.childCount())] == ["Rect"]
+    name = next(n for n in (w.chest.set_name(s) for s in w.chest.order) if n not in ("My Tools", "Recent Tools"))
+    top = w.chest_tree.findItems(name, QtCore.Qt.MatchExactly)[0]      # a set of its own, not My Tools
+    assert [top.child(i).text(0) for i in range(top.childCount())] == ["Rect"] and w.chest.items == {}
     bad = tmp_path / "bad.btx"; bad.write_text("not xml")
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(bad), "")))
     warned = []

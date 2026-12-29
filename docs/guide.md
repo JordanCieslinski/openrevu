@@ -333,7 +333,16 @@ Transport uses ephemeral X25519, pairing-code authentication and ChaCha20-Poly13
 
 ### Tool Chest
 
-Right-click a markup and select **Add to Tool Chest**. Shapes, text boxes, highlights, stamps and measurements can be saved, with their hatching and text format. Place it later from **My Tools**. Measurement presets use the destination scale, retain compatible custom fields and preserve physical volume depth. Presets are stored in a local JSON file.
+The **Tool Chest** panel holds your own tool sets above the built-in tools. Click a set to fold it.
+
+- **Add a tool:** right-click a markup, choose **Add to Tool Chest…** and pick a set, or a new one. With several markups selected they become one grouped tool. **My Tools** holds the tools saved by earlier versions.
+- **Sets:** the **Sets** button, or a right-click on a set, creates, renames, deletes, moves and hides sets, shows a set as a grid, and imports or exports it. Drag tools within and between sets (hold **Ctrl** to copy). Right-click a tool to rename, move, copy or remove it.
+- **Two modes:** a tool either places an exact copy (the copy mark) or draws a new markup with its look: color, fill, width, opacity, line style, hatch, font, subject, custom fields, depth and kind of measurement (the pen mark). Click the mark or double-click the tool to switch. Grouped tools and stamps can only be copied.
+- **Recent Tools** fills itself with the last 12 looks you used. Turn it off in the **Sets** menu.
+- **Keys 1–9** pick the first nine tools of the set marked **1–9** (**Pick with keys 1–9** in the set's menu) when the page has the focus.
+- **Drawing scale:** give a set a scale and its placed copies are resized to the scale of the page. Measurements are computed again from the new shape.
+- **Search** looks through every set by name and subject. Point at a tool to see both.
+- **Set files** (`.ortools`) hold one set. An imported file is checked, and the tools that cannot be read are listed with the reason.
 
 ### Sheets
 
@@ -404,7 +413,7 @@ still loses its selectable text, the report says so. Use level 2b in that case.
 
 ### Tool Chest from Bluebeam
 
-**File > Import Bluebeam tool set (.btx)** adds the tools of a Bluebeam tool set to **My Tools**.
+**File > Import Bluebeam tool set (.btx)** adds the tools of a Bluebeam tool set as a set of its own.
 OpenRevu reads shapes, lines, arrows, clouds, pens, text boxes, callouts, and notes.
 It lists the tools that it cannot read (for example stamps), with the reason.
 

@@ -159,7 +159,8 @@ class MeasureShapes:
             if not confirm_boundary(self, self.doc, pno, bounds):
                 return self.invalidate([pno])
             add = self.doc.add_radius_arc if three else self.doc.add_radius
-            xref = add(pno, *pts)[0].xref
+            with self._making(pno):
+                xref = add(pno, *pts)[0].xref
         except ERRORS as e:
             self.status.emit(str(e))
             return self.invalidate([pno])
