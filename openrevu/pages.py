@@ -563,7 +563,8 @@ class PageOps:
     @mutates
     def flatten(self, annots=True, widgets=True):
         self.doc.bake(annots=annots, widgets=widgets)
-        self._invalidate_pages()
+        # Markup objects still held (a selection) make MuPDF draw translucent content twice. Reload to drop them.
+        self._reopen(self._snapshot())
 
     @mutates
     def grayscale(self, pages=None, include_markups=True):
