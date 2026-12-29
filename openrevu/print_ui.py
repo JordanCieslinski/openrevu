@@ -112,6 +112,10 @@ class PrintDialog(W.QDialog):
             return box
 
         settings = W.QVBoxLayout()
+        if getattr(doc, "hidden", None):
+            note = W.QLabel("Markups are hidden on screen only. Hidden markups are still printed.")
+            note.setWordWrap(True)
+            settings.addWidget(note)
         settings.addWidget(group("Printer", [("Name", self.printer_box), ("Copies", row(self.copies, self.collate)),
                                              ("Colour", self.colour), ("Two-sided", self.duplex),
                                              ("Paper", self.paper), ("Orientation", self.orientation)]))

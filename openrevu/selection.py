@@ -54,7 +54,11 @@ class SelectionOps:
         self._set_selection([found[k] for k in keys if k in found])
 
     def _page_markups(self, pno):
-        return self.doc.markups(page_no=pno)
+        items = self.doc.markups(page_no=pno)
+        if self.doc.hidden:             # what is hidden cannot be picked
+            unseen = self.doc.hidden.xrefs(pno)
+            items = [m for m in items if m.xref not in unseen]
+        return items
 
     def select(self, m, *, toggle=False, preserve=False):
         if m is None:
@@ -110,7 +114,15 @@ class SelectionOps:
         return True
 
     def delete_selection(self):
-        return self._edit_selection(self.doc.delete, deleting=True)
+        """Delete what is selected. With several markups, the locked ones stay and are reported."""
+        from .markup_edit import skipped_text, split_locked
+        free, skipped = split_locked(self.selection)
+        if not (free and skipped):
+            return self._edit_selection(self.doc.delete, deleting=True)
+        self._set_selection(free)
+        done = self._edit_selection(self.doc.delete, deleting=True)
+        self.status.emit(skipped_text(skipped))
+        return done
 
     def group_selection(self):
         if len(self.selection) < 2:

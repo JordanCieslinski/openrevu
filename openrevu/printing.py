@@ -137,7 +137,7 @@ def parse_range(text: str, count: int) -> list[int]:
 def render(doc, pno: int, zoom: float, clip: fitz.Rect, content: str = "markups") -> fitz.Pixmap:
     """RGB pixels of `clip` (page points) at `zoom`, with the chosen content."""
     if content == "markups":
-        return doc.render(pno, zoom, clip=clip)
+        return doc.render(pno, zoom, clip=clip, everything=True)     # hidden markups print
     if content not in CONTENT:
         raise ValueError(f"unknown print content {content!r}")
     page = doc._page(pno)

@@ -681,7 +681,8 @@ class ShapeOps:
         a.set_colors(stroke=color, fill=fill)
         a.set_border(width=width)
         a.set_opacity(opacity)
-        a.set_info(title=self.author, subject=subject, content=content)
+        stamp = fitz.get_pdf_now()
+        a.set_info(title=self.author, subject=subject, content=content, creationDate=stamp, modDate=stamp)
         if ends:
             a.set_line_ends(*ends)
         _write(self.doc, a.xref, {"rot": self._page(pno).rotation, **spec})
@@ -717,7 +718,7 @@ class ShapeOps:
     def add_cloud_plus(self, pno, pts, text, rect, color=(1, 0, 0), width=1.5, fontsize=11, arc=14):
         """A cloud with a text box at `rect` and a leader between them, grouped. Returns the cloud."""
         cloud = self.add_cloud_polygon(pno, pts, color, width, arc=arc)
-        cloud.set_info(subject="Cloud+", content=str(text))
+        cloud.set_info(subject="Cloud+", content=str(text), creationDate=fitz.get_pdf_now(), modDate=fitz.get_pdf_now())
         page, rot = self._page(pno), self._page(pno).rotation
         box = page.add_freetext_annot(self._ru(pno, rect), str(text), fontsize=fontsize, text_color=color,
                                       fill_color=(1, 1, 1))
@@ -957,8 +958,9 @@ def erase(doc, pno, path, radius):
     if not 0 < radius <= 1000:
         raise ValueError("choose an eraser radius of up to 1000 pt")
     changes = []
+    unseen = doc.hidden.xrefs(pno) if doc.hidden else ()
     for m in doc.markups(page_no=pno):
-        if m.kind != "Ink" or is_locked(m):
+        if m.kind != "Ink" or is_locked(m) or m.xref in unseen:
             continue
         r = radius + max(m.annot.border.get("width", 1), 0) / 2
         strokes, touched = [], False
@@ -1244,6 +1246,12 @@ def copy_markup(m):
 
 def paste_markup(doc, pno, data, offset=(0, 0)):
     """Recreate a copy_markup description on page `pno`, shifted by `offset`. Returns the new Markup."""
+    xref = paste_xref(doc, pno, data, offset)
+    return next(m for m in doc.markups(page_no=pno) if m.xref == xref)
+
+
+def paste_xref(doc, pno, data, offset=(0, 0)):
+    """paste_markup without reading the page back: returns the new annotation's xref."""
     dx, dy = offset
     with undo_step(doc):
         page = doc._page(pno)
@@ -1264,7 +1272,8 @@ def paste_markup(doc, pno, data, offset=(0, 0)):
             if data.get("stroke"):
                 a.set_colors(stroke=data["stroke"])
             a.set_opacity(data.get("opacity", -1))
-            a.set_info(title=doc.author, subject=data["subject"], content=data["comment"])
+            a.set_info(title=doc.author, subject=data["subject"], content=data["comment"], creationDate=fitz.get_pdf_now(),
+                       modDate=fitz.get_pdf_now())
             a.update()
         elif kind == "Stamp":
             with fitz.open("pdf", base64.b64decode(data["art"])) as art:
@@ -1282,7 +1291,8 @@ def paste_markup(doc, pno, data, offset=(0, 0)):
             a.set_rect(ru)
             ap = int(doc.doc.xref_get_key(a.xref, "AP/N")[1].split()[0])
             doc.doc.xref_set_key(ap, "Resources/XObject/I", f"{n} 0 R")
-            a.set_info(title=doc.author, subject=data["subject"], content=data["comment"])
+            a.set_info(title=doc.author, subject=data["subject"], content=data["comment"], creationDate=fitz.get_pdf_now(),
+                       modDate=fitz.get_pdf_now())
             if 0 <= data.get("opacity", -1) < 1:
                 a.set_opacity(data["opacity"])
             a.update()
@@ -1298,7 +1308,7 @@ def paste_markup(doc, pno, data, offset=(0, 0)):
             if kind == "FreeText" and "shape" not in data:
                 _text_extras(a, data)
         xref = a.xref
-    return next(m for m in doc.markups(page_no=pno) if m.xref == xref)
+    return xref
 
 
 def duplicate(m, offset=(10, 10)):

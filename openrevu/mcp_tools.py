@@ -19,6 +19,7 @@ from PyQt5 import QtCore, QtWidgets as W
 from . import __version__, markup_shapes, scale_setup, takeoff_model, visual_match
 from ._util import undo_step
 from .core import STATUSES, UNITS, Document, Scale, _xget
+from .markup_meta import status_names
 from .filesafety import PasswordRequired, same_file
 from .geometry import SnapIndex, intersection, project
 
@@ -857,8 +858,8 @@ class Tools:
             string(subject, "subject", 200, required=False)
         if comment is not None:
             string(comment, "comment", required=False)
-        if status is not None and status not in STATUSES:
-            raise Refused(f"status must be one of {STATUSES}")
+        if status is not None and status not in STATUSES + status_names(doc):
+            raise Refused(f"status must be one of {status_names(doc)}")
         col = colour(color, None)
 
         def change():

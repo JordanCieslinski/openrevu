@@ -32,7 +32,7 @@ def test_define_columns_and_set_values_with_validation(pdf):
 def test_column_definition_errors(pdf):
     d = Document(pdf)
     d.add_column("Cost", "number")
-    for args in (("",), ("  ",), ("Cost",), ("Subject",), ("X", "date"), ("Y", "choice"), ("Z", "choice", [" ", ""])):
+    for args in (("",), ("  ",), ("Cost",), ("Subject",), ("X", "colour"), ("Y", "choice"), ("Z", "choice", [" ", ""])):
         with pytest.raises(ValueError):
             d.add_column(*args)
     assert [c["name"] for c in d.columns] == ["Cost"] and len(d._undo) == 1      # failures left no undo steps
