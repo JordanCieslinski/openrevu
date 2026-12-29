@@ -41,6 +41,9 @@ def _through_qt(path) -> bytes:
     kind = Path(path).suffix[1:].upper()
     reader = QImageReader(str(path))
     reader.setAutoTransform(True)
+    size = reader.size()
+    if size.width() * size.height() * 4 > QImageReader.allocationLimit() << 20 > 0:
+        raise ValueError(f"the {kind} picture is too large to read. Save it as JPEG or PNG first")
     image = reader.read()
     if image.isNull():
         raise ValueError(f"this computer cannot read {kind} pictures. Save it as JPEG or PNG first")
@@ -66,7 +69,9 @@ def to_pdf(path) -> bytes:
         with fitz.open("pdf", picture.convert_to_pdf(0, pages - 1)) as source, fitz.open() as out:
             for pno in range(source.page_count):
                 rect = source[pno].rect
-                pixels = max(max(image[2], image[3]) for image in source[pno].get_images())
+                pixels = max((max(image[2], image[3]) for image in source[pno].get_images()), default=0)
+                if not pixels:                                  # a PDF or the like under a picture's name
+                    raise ValueError("the file is not a picture")
                 long_side = max(rect.width, rect.height)
                 dpi = pixels * 72 / long_side
                 width, height = page_size(rect.width / long_side * pixels, rect.height / long_side * pixels, dpi)

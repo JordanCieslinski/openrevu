@@ -10,6 +10,8 @@ Item {
     property real rightSpace: Theme.gap         // the caption buttons of Windows
     property real centre: height / 2
     signal openRequested()
+    signal moveRequested()                      // the window is being dragged by the bare strip
+    onMoveRequested: strip.Window.window.startSystemMove()
 
     readonly property real room: width - leftSpace - rightSpace - Theme.tabHeight - 2 * Theme.gap
     readonly property real tabWidth: Math.floor(Math.max(Theme.tabMinWidth, Math.min(Theme.tabMaxWidth,
@@ -23,9 +25,17 @@ Item {
 
     // Where there is no tab, the strip still moves and maximizes the window.
     MouseArea {
+        id: bare
         anchors.fill: parent
         // started by the drag, not the press: a system move would swallow the double click
-        DragHandler { target: null; onActiveChanged: if (active) strip.Window.window.startSystemMove() }
+        // the handler also sees presses that land on a tab or a button above it
+        DragHandler {
+            target: null
+            onActiveChanged: {
+                const at = centroid.scenePressPosition
+                if (active && strip.childAt(at.x, at.y) === bare) strip.moveRequested()
+            }
+        }
         onDoubleClicked: {
             const w = strip.Window.window
             w.visibility === Window.Maximized ? w.showNormal() : w.showMaximized()
