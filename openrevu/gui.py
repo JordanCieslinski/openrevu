@@ -640,6 +640,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         shw = W.QWidget()
         shl = W.QVBoxLayout(shw)
         self.sheets_table = SheetsTable(0, 5)
+        self.sheets_table.setMinimumWidth(250)              # narrower, the columns cannot fit
         self.sheets_table.setHorizontalHeaderLabels(["Page", "Sheet", "Title", "Discipline", "Rev"])
         self.sheets_table.verticalHeader().hide()
         self._plain_table(self.sheets_table, stretch=2)

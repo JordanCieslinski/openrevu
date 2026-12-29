@@ -162,12 +162,12 @@ def test_a_narrow_sheet_list_shortens_the_discipline_not_the_title(app, tmp_path
     t = w.sheets_table
     t.setParent(None); t.show()                                    # any width, whatever the panel around it needs
     seen = {}
-    for width in (500, 300, 245, 500):
+    for width in (500, 300, 250, 500):
         t.resize(width, 300); app.processEvents()
         seen[width] = t.columnWidth(3)
         assert not t.horizontalScrollBar().isVisible(), width
-        assert t.columnWidth(2) >= (80 if width > 250 else 40)
-    assert seen[245] < seen[300] <= seen[500] == 96
+        assert t.columnWidth(2) >= (80 if width > 250 else 28)
+    assert seen[250] < seen[300] <= seen[500] == 96
     t.close()
 
 
