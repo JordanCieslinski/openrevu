@@ -97,6 +97,7 @@ class Backend(QObject):
         self._queue: list = []          # files waiting to be opened
         self._opening = False
         self._saving_as = None          # the tab the Save As dialog is for
+        self._copying = None            # and the tab the Save a Copy dialog is for
         self.tabs = Rows(["key", "name", "modified", "path"], self)
         self.stateChanged.connect(self._refresh_tabs)
         self.results = Rows(["key", "section", "title", "detail", "page"], self)
@@ -223,6 +224,11 @@ class Backend(QObject):
             self.toolChanged.emit()
         self.stateChanged.emit()
 
+    def _finish_typing(self):
+        """Put what is being typed into the document, before it is saved or asked whether it changed."""
+        self.aboutToSwitch.emit()
+        self.commitText(self._text.get("text", ""))
+
     def _leave(self):
         if not self._current:
             return
@@ -259,6 +265,8 @@ class Backend(QObject):
     def closeTab(self, index):
         if 0 <= index < len(self._tabs) and not self._blocked():
             tab = self._tabs[index]
+            if tab is self._current:
+                self._finish_typing()
             self._guard(tab, lambda: self._remove(tab))
 
     # --- files ---
@@ -283,6 +291,7 @@ class Backend(QObject):
             return
         tab, then, discard = held
         if answer == "save":
+            self._activate(tab)
             if not tab.document.path:
                 self._pending = held
                 self._ask_save_as(tab)
@@ -297,6 +306,7 @@ class Backend(QObject):
         """True if the window may close now."""
         if self._pending or self._replace:
             return False
+        self._finish_typing()
         return self._close_all(set())
 
     def _close_all(self, discarded):
@@ -424,7 +434,9 @@ class Backend(QObject):
     @Slot()
     def cancelSaveAs(self):
         """The Save As dialog was closed: whatever was waiting for the save is off."""
-        self._saving_as = self._pending = None
+        if self._pending and self._pending[0] is self._saving_as:      # not a question about another tab
+            self._pending = None
+        self._saving_as = None
         self._drain()
 
     def _cannot_write(self, path):
@@ -441,11 +453,13 @@ class Backend(QObject):
         if problem:
             self.message.emit(problem)
             return
+        self._finish_typing()
+        tab = self._current
         order = self._selection_order()
         try:
             self.document.save(path, force=force)
         except FileChangedError as error:
-            self._replace = (error, lambda e: self._save(path, force=e, then=then))
+            self._replace = (error, lambda e: self._on(tab, lambda: self._save(path, force=e, then=then)))
             self.replaceQuestion.emit(str(error))
             return
         except Exception as error:
@@ -458,6 +472,12 @@ class Backend(QObject):
         self.stateChanged.emit()
         if then:
             then()
+
+    def _on(self, tab, action):
+        """Run `action` with `tab` shown, unless it has been closed."""
+        if tab in self._tabs:
+            self._activate(tab)
+            action()
 
     def _selection_order(self):
         out = []
@@ -477,8 +497,11 @@ class Backend(QObject):
     @Slot("QVariant", bool)
     def saveCopy(self, value, flatten, force=False):
         path = local_path(value)
-        if not self.document or not path:
+        tab, self._copying = self._copying or self._current, None
+        if tab not in self._tabs or not path:
             return
+        self._activate(tab)
+        self._finish_typing()
         if same_file(path, self.document.path):
             self.message.emit("Choose another name: a copy cannot replace the open file.")
             return
@@ -489,7 +512,7 @@ class Backend(QObject):
         try:
             editor.save_copy(self.document, path, flatten=flatten, force=force)
         except FileChangedError as error:
-            self._replace = (error, lambda e: self.saveCopy(path, flatten, force=e))
+            self._replace = (error, lambda e: self._on(tab, lambda: self.saveCopy(path, flatten, force=e)))
             self.replaceQuestion.emit(str(error))
         except Exception as error:
             self.message.emit(f"Could not save the copy: {error}")
@@ -526,6 +549,9 @@ class Backend(QObject):
             self.save()
         elif command == "saveAs":
             self._ask_save_as(self._current)
+        elif command in ("saveCopy", "flattenCopy"):
+            self._copying = self._current              # the dialog is for this tab, whatever is shown later
+            self.uiRequest.emit(command)
         elif command == "closeTab":
             self.closeTab(self.tabIndex)
         elif command in ("nextTab", "previousTab"):
