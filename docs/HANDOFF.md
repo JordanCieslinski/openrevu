@@ -63,7 +63,7 @@ Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint
 ## Environment on this PC
 - Classic: `~/.venvs/openrevu` (Python 3.12, PyQt5 5.15, PyMuPDF 1.26.5). New: `~/.venvs/openrevu-quick` (PySide6-Essentials 6.12.1, no PyQt5).
 - Classic tests: `QT_QPA_PLATFORM=offscreen OPENREVU_NO_SETTINGS=1 python -m pytest tests --ignore=tests/quick`. Split into four parts, two at a time (4-core PC). Last result: Windows 1,778 passed, 24 skipped; Mac 1,776; Linux 1,786; none failed.
-- New tests: `python -m pytest tests/quick` with the second environment: 246 passed.
+- New tests: `python -m pytest tests/quick` with the second environment: 247 passed.
 - `../notes/checks/` holds one-off check scripts (paths inside point to an old temporary folder) and `heavy.pdf`; `../notes/screenshots/` shows the new screen.
 - MuPDF caches decoded pictures: compare pixels from a freshly reopened copy. Offscreen text widths need `QT_QPA_FONTDIR=C:/Windows/Fonts`.
 - Undo goes through `_util.undo_step`/`mutates`; annotation xrefs change on save.

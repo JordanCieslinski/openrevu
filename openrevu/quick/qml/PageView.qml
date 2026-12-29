@@ -284,8 +284,8 @@ Item {
             leftPadding: root.edit.pad * fine
             rightPadding: root.edit.pad * fine
             bottomPadding: root.edit.pad * fine
-            // the page's text sits a touch higher than the screen font's
-            topPadding: (root.edit.pad - 0.05 * root.edit.size) * fine
+            // the page's first line sits higher than the screen font's at this line spacing
+            topPadding: (root.edit.pad - 0.125 * root.edit.size) * fine
             color: root.edit.color || Theme.paperInk
             selectionColor: Theme.accent
             selectedTextColor: Theme.accentInk
@@ -298,7 +298,11 @@ Item {
                 border.width: 1.5 / typed.scale
             }
             onTextChanged: backend.setDraftText(text)
-            Component.onCompleted: { forceActiveFocus(); cursorPosition = length }
+            Component.onCompleted: {
+                backend.setLineHeight(textDocument, 1.2 * root.edit.size * fine)
+                forceActiveFocus()
+                cursorPosition = length
+            }
             Keys.onEscapePressed: backend.cancelText()
             Keys.onPressed: (e) => {
                 if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {

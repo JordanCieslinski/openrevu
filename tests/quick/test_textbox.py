@@ -247,6 +247,41 @@ def test_set_as_default_is_per_type_and_keeps_across_sessions(opened, tmp_path, 
     assert opened.textEdit["size"] == 11
 
 
+def test_a_callouts_defaults_apply_to_box_and_leader(opened, tmp_path):
+    hand = Hand(opened)
+
+    def draw(tip, a, z, words):
+        opened.setTool("callout")
+        hand.click(tip)
+        hand.drag(a, z)
+        opened.commitText(words)
+
+    draw((100, 300), (150, 100), (250, 140), "first")
+    opened.setTool("select")
+    hand.click((160, 108))
+    opened.setSelectionProperty("color", [0.0, 0.0, 1.0])
+    opened.setSelectionProperty("opacity", 0.5)
+    opened.setSelectionProperty("fontsize", 16)
+    opened.setAsDefault()
+    steps = len(opened.document._undo)
+    draw((300, 330), (270, 180), (350, 220), "second one")
+    assert len(opened.document._undo) == steps + 1
+
+    def check(doc):
+        new = next(m for m in doc.markups() if m.kind == "FreeText" and m.comment == "second one")
+        leader = [m for m in doc.markups() if m.kind == "Line"][-1]
+        assert size(new) == 16 and fits(new)
+        assert markup_shapes._da(doc.doc, new.xref)[1] == (0, 0, 1)
+        assert list(leader.annot.colors["stroke"]) == [0, 0, 1]
+        assert new.annot.opacity == pytest.approx(.5) and leader.annot.opacity == pytest.approx(.5)
+        assert textbox.is_leader(leader, new)
+
+    check(opened.document)
+    path = str(tmp_path / "callout.pdf")
+    opened.saveAs(path)
+    check(Document(path))
+
+
 def test_defaults_of_a_line_an_arrow_and_text_marks(opened):
     hand = Hand(opened)
     opened.setTool("arrow")
@@ -308,6 +343,15 @@ def test_the_editor_and_the_font_size_field(window):
     for letter in "hello":
         from PySide6.QtTest import QTest
         QTest.keyClick(w.root, letter)
+    w.key(Qt.Key_Return, Qt.ShiftModifier)
+    QTest.keyClick(w.root, "x")
+    # lines are spaced as the page will space them: 1.2 x the size
+    quick = editor_.property("textDocument")
+    blocks = quick.textDocument()
+    assert blocks.firstBlock().blockFormat().lineHeight() == pytest.approx(1.2 * 12 * 8)
+    assert editor_.property("contentHeight") == pytest.approx(2 * 1.2 * 12 * 8, abs=2)
+    w.key(Qt.Key_Backspace)
+    w.key(Qt.Key_Backspace)
     w.key(Qt.Key_Return)
     b.setTool("select")
     w.hand.click((110, 108))

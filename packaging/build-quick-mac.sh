@@ -32,7 +32,7 @@ echo "4/4  Putting it in your Applications folder"
 target="$HOME/Applications/OpenRevu Quick.app"
 mkdir -p "$HOME/Applications"
 # Replacing a running app would lose unsaved work, so wait for the person to quit it. It is never ended for them.
-while pgrep -x "OpenRevu Quick" >/dev/null; do
+while pgrep -f "$target/Contents/MacOS/" >/dev/null; do
   echo "OpenRevu Quick is open. Save your work, quit it (Cmd+Q), then press Return here."
   read -r _ || { echo "Quit OpenRevu Quick, then run this script again."; exit 1; }
 done

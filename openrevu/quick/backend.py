@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pymupdf as fitz
 from PySide6.QtCore import Property, QObject, QUrl, Qt, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QTextBlockFormat, QTextCursor
 
 from openrevu import markup_shapes, turn
 from openrevu.core import Document, Scale, parse_length
@@ -589,6 +589,16 @@ class Backend(QObject):
     def _defaults(self, kind):
         value = self.settings.get("default/" + kind)
         return value if isinstance(value, dict) else {}
+
+    @Slot(QObject, float)
+    def setLineHeight(self, document, height):
+        """Space the lines of the text editor as they will be on the page; TextArea has no property for it."""
+        text = document.textDocument()
+        cursor = QTextCursor(text)
+        cursor.select(QTextCursor.SelectionType.Document)
+        spacing = QTextBlockFormat()
+        spacing.setLineHeight(height, QTextBlockFormat.LineHeightTypes.FixedHeight.value)
+        cursor.mergeBlockFormat(spacing)
 
     @Slot()
     def setAsDefault(self):
@@ -1283,6 +1293,7 @@ class Backend(QObject):
                 outlines, handles = [], []
         if self._draft and self.document:
             pno, points = self._draft
+            blank = preview
             tool = self._tool
             shown = list(points)
             pointer = self._pointer[2] if self._pointer else None
@@ -1299,6 +1310,8 @@ class Backend(QObject):
             else:
                 path, closed = editor.outline(tool, shown)
                 preview = self._world_path(pno, path, closed)
+            if self._text["active"]:                    # the editor shows the box, which may grow past the drag
+                preview = blank
             label = editor.running_value(self.document, pno, tool, shown)
             if label and self._pointer:
                 label_x, label_y = self._pointer[0] + 14, self._pointer[1] + 16
