@@ -27,6 +27,7 @@ class RenderService(QObject):
     idle = Signal()                            # a slot came free without a picture
     found = Signal(int, list)
     searched = Signal(int)
+    text = Signal(int, list)                   # page, its lines of text
     _message = Signal(int, object)
 
     def __init__(self, parent=None):
@@ -39,6 +40,7 @@ class RenderService(QObject):
         self._source = None              # (key, how to get its bytes, password) of the current document
         self._held: OrderedDict = OrderedDict()      # keys open in the render process, oldest first
         self._jobs: dict = {}            # key -> (pno, scale, clip), in the order to be sent
+        self._texts: set = set()         # pages whose text has been asked for
         self._flying: dict = {}          # ident -> (key, slot, generation of the document)
         self._ident = 0
         self._restarts = 0
@@ -101,6 +103,7 @@ class RenderService(QObject):
         self._gen += 1
         self._source = (key, data, password)
         self._jobs.clear()
+        self._texts.clear()
         self._send_open()
 
     def _send_open(self):
@@ -140,6 +143,12 @@ class RenderService(QObject):
     def cancel(self):
         self._jobs.clear()
 
+    def want_text(self, pno: int):
+        """Ask for the text of a page; it arrives through `text`."""
+        if pno not in self._texts:
+            self._texts.add(pno)
+            self._out.put(("text", self._gen, pno))
+
     def search(self, ident: int, query: str):
         self._out.put(("search", ident, self._gen, query))
 
@@ -177,6 +186,11 @@ class RenderService(QObject):
             else:
                 self._pump()
                 self.failed.emit(key, msg[2], False)
+        elif kind == "text":
+            gen, pno, lines = msg[1:]
+            if gen == self._gen:
+                self._texts.discard(pno)
+                self.text.emit(pno, lines)
         elif kind == "found":
             self.found.emit(msg[1], msg[2])
         elif kind == "searched":
@@ -192,6 +206,8 @@ class RenderService(QObject):
         self._held.clear()
         if self._source:
             self._send_open()
+            for pno in self._texts:
+                self._out.put(("text", self._gen, pno))
         for key in lost:
             self.failed.emit(key, "the render process stopped", True)
 

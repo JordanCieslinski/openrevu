@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import math
 import os
+import time
+from collections import OrderedDict
 from pathlib import Path
 
 import pymupdf as fitz
@@ -17,10 +19,13 @@ from openrevu.scale_setup import PRESETS
 from . import editor, images
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .models import Rows
+from .textselect import PageText
 from .view import PageView
 
 SLOP = 4          # screen pixels before a press becomes a drag
 GRAB = 8          # screen pixels around a handle or point
+TEXT_PAGES = 30   # pages whose text is kept for selecting
+NO_TEXT = "No selectable text on this page"
 
 
 def local_path(value) -> str:
@@ -37,6 +42,7 @@ class Tab:
         self.id, self.document, self.password = ident, document, password
         self.source = source            # the picture it was made from, until it has been saved as a PDF
         self.selection: list = []
+        self.text = None                # what is selected of the page text
 
     @property
     def name(self) -> str:
@@ -80,6 +86,11 @@ class Backend(QObject):
         self.view = PageView(self)
         self.view.pageChanged.connect(self.stateChanged)
         self.view.service.found.connect(self._found)
+        self.view.service.text.connect(self._text_arrived)
+        self._page_texts: OrderedDict = OrderedDict()      # (tab, page) -> PageText
+        self._tsel = None               # {"page", "from", "to", "mode"}: the selected page text
+        self._clicks: list = []         # the last two presses of the Pan tool
+        self._double = None             # (time, x, y) of a double-click on text
         self._tabs: list = []
         self._current = None
         self._next_tab = 0
@@ -91,7 +102,7 @@ class Backend(QObject):
         self.results = Rows(["key", "section", "title", "detail", "page"], self)
         self.marks = Rows(["key", "page", "xref", "name", "kind", "value", "color", "status"], self)
         self.totals = Rows(["key", "name", "value"], self)
-        self._tool = "select"
+        self._tool = "pan"
         self._selection: list = []
         self._info: dict = {}
         self._draft = None              # (page, [points]) of what is being drawn
@@ -201,11 +212,14 @@ class Backend(QObject):
         self._search_query, self._hits = "", {}
         self.results.reset([])
         self.view.set_document(self.document, tab.password if tab else None, tab.id if tab else 0)
+        self._tsel = tab.text if tab and self._tool == "textSelect" else None
+        if self._tsel:
+            self._want_text(self._tsel["page"])
         self._selection = [s for s in tab.selection if editor.find(self.document, *s)] if tab else []
         self._update_selection()
         self._refresh_marks()
         if not tab:
-            self._tool = "select"
+            self._tool = "pan"
             self.toolChanged.emit()
         self.stateChanged.emit()
 
@@ -216,6 +230,8 @@ class Backend(QObject):
         self._cancel_drag()
         self._calibration = self._pointer = None
         self._current.selection, self._selection = self._selection, []
+        self._current.text, self._tsel = self._tsel, None
+        self._clicks, self._double = [], None
         self._outlines, self._handles, self._handle_kind = [], [], ""
 
     def _remove(self, tab):
@@ -225,6 +241,8 @@ class Backend(QObject):
             self._activate(others[min(index, len(others) - 1)] if others else None)
         self._tabs.remove(tab)
         self.view.forget(tab.id)
+        for key in [k for k in self._page_texts if k[0] == tab.id]:
+            del self._page_texts[key]
         tab.close()
         self.stateChanged.emit()
 
@@ -497,6 +515,10 @@ class Backend(QObject):
             self.deleteSelection()
         elif command == "duplicate":
             self.duplicate()
+        elif command == "copy":
+            self.copy()
+        elif command == "selectAll" and self._tool == "textSelect":
+            self._select_all_text()
         elif command == "selectAll":
             self._selection = [(view.currentPage, m.xref) for m in editor.markups(self.document, view.currentPage)]
             self._update_selection()
@@ -528,16 +550,18 @@ class Backend(QObject):
 
     @Slot(str)
     def setTool(self, tool):
-        if tool not in editor.TOOLS or (not self.document and tool != "select"):
+        if tool not in editor.TOOLS or (not self.document and tool != "pan"):
             return
         self.commitText(self._text.get("text", ""))
-        self._draft = None
+        self._cancel_drag()
         self._tool = tool
-        if tool != "select" and self._selection:
+        self._tsel = None
+        if tool not in ("pan", "select"):
             self._selection = []
-            self._update_selection()
+        if tool == "textSelect" and self.view.pages:
+            self._want_text(self.view.currentPage)
         self.toolChanged.emit()
-        self._build_overlay()
+        self._update_selection()                        # which handles show depends on the tool
 
     @Slot()
     def escape(self):
@@ -548,11 +572,14 @@ class Backend(QObject):
         elif self._draft:
             self._draft = None
             self._build_overlay()
-        elif self._tool != "select":
-            self.setTool("select")
+        elif self._tsel:
+            self._tsel = None
+            self._build_overlay()
         elif self._selection:
             self._selection = []
             self._update_selection()
+        elif self._tool != "pan":
+            self.setTool("pan")
 
     # --- the pointer, in viewport coordinates ---
     def _tol(self):
@@ -573,7 +600,12 @@ class Backend(QObject):
         if self._text.get("active"):
             self.commitText(self._text.get("text", ""))
         shift = bool(modifiers & Qt.ShiftModifier.value)
-        if self._tool == "select":
+        if self._tool == "pan":
+            self._clicks = [*self._clicks[-1:], (x, y, self.view.to_world(x, y), list(self._selection))]
+            self._drag = {"kind": "pan", "screen": (x, y), "last": (x, y), "moved": False, "shift": shift}
+        elif self._tool == "textSelect":
+            self._press_text(x, y, shift)
+        elif self._tool == "select":
             self._press_select(x, y, shift)
         else:
             self._press_tool(x, y)
@@ -619,6 +651,119 @@ class Backend(QObject):
             self._update_selection()
         self._drag = {"kind": "move", "page": pno, "from": point, "screen": (x, y), "moved": False,
                       "delta": (0.0, 0.0)}
+
+    def _click(self, x, y, shift):
+        """A click of the Pan tool that did not drag: it picks the markup under it."""
+        where = self._point(x, y)
+        xref = where and editor.hit(self.document, where[0], where[1], self._tol())
+        if xref is None:
+            if not shift:
+                self._selection = []
+        else:
+            group = editor.with_group(self.document, where[0], xref)
+            if not shift:
+                self._selection = group
+            elif (where[0], xref) in self._selection:
+                self._selection = [s for s in self._selection if s not in group]
+            else:
+                self._selection += [s for s in group if s not in self._selection]
+        self._update_selection()
+
+    # --- page text ---
+    def _page_text(self, pno):
+        """The text of a page, or None while it has not arrived."""
+        return self._page_texts.get((self._current.id, pno)) if self._current else None
+
+    def _want_text(self, pno):
+        if self._current and self._page_text(pno) is None:
+            self.view.service.want_text(pno)
+
+    def _text_arrived(self, pno, lines):
+        if not self._current:
+            return
+        self._page_texts[self._current.id, pno] = text = PageText(lines)
+        while len(self._page_texts) > TEXT_PAGES:
+            self._page_texts.popitem(last=False)
+        if self._tsel and self._tsel["page"] == pno and not text:
+            self._tsel = None
+            self.message.emit(NO_TEXT)
+        self._build_overlay()
+
+    def _press_text(self, x, y, shift):
+        where = self._point(x, y)
+        if where is None:
+            self._tsel = None
+            return
+        pno, point = where
+        self._want_text(pno)
+        text = self._page_text(pno)
+        if text is not None and not text:
+            self._tsel = None
+            self.message.emit(NO_TEXT)
+            return
+        third, self._double = self._double, None
+        if (third and time.monotonic() - third[0] < QGuiApplication.styleHints().mouseDoubleClickInterval() / 1000
+                and math.hypot(third[1] - x, third[2] - y) <= GRAB):
+            self._tsel = {"page": pno, "from": point, "to": point, "mode": "line"}
+            return
+        if shift and self._tsel and self._tsel["page"] == pno and self._tsel["mode"] == "char":
+            self._tsel["to"] = point
+        else:
+            self._tsel = {"page": pno, "from": point, "to": point, "mode": "char"}
+        self._drag = {"kind": "text", "page": pno, "screen": (x, y), "moved": False}
+
+    def _text_range(self):
+        """(page text, start, end) of the selection, or None."""
+        sel = self._tsel
+        text = sel and self._page_text(sel["page"])
+        if not text:
+            return None
+        if sel["mode"] == "all":
+            start, end = 0, text.count
+        elif sel["mode"] == "word":
+            start, end = text.word(sel["from"])
+        elif sel["mode"] == "line":
+            start, end = text.line(sel["from"])
+        else:
+            start, end = sorted((text.position(sel["from"]), text.position(sel["to"])))
+        return (text, start, end) if end > start else None
+
+    def _select_all_text(self):
+        pno = self.view.currentPage
+        text = self._page_text(pno)
+        if text is not None and not text:
+            self.message.emit(NO_TEXT)
+            return
+        self._tsel = {"page": pno, "from": (0.0, 0.0), "to": (0.0, 0.0), "mode": "all"}
+        self._want_text(pno)
+        self._build_overlay()
+
+    @Property(str, notify=overlayChanged)
+    def selectedText(self):
+        found = self._text_range()
+        return found[0].text(*found[1:]) if found else ""
+
+    @Slot()
+    def copy(self):
+        text = self.selectedText
+        if text:
+            QGuiApplication.clipboard().setText(text)
+
+    @Slot(str)
+    def markText(self, kind):
+        """Highlight, underline or strike out the selected text."""
+        found = self._text_range()
+        if not found or kind not in editor.TEXT_COLOURS:
+            return
+        pno = self._tsel["page"]
+        try:
+            _, areas = editor.mark_text(self.document, kind, pno, found[0].quads(*found[1:]))
+        except Exception as error:
+            self.message.emit(str(error))
+            return
+        self._tsel = None
+        self._after_edit(areas)
+        self._build_overlay()
 
     def _press_tool(self, x, y):
         tool = self._tool
@@ -667,6 +812,18 @@ class Backend(QObject):
             drag["moved"] = True
             if drag["kind"] == "move":
                 self._lift(drag["page"])
+        if drag and drag["kind"] == "pan":
+            self.view.scroll_by(drag["last"][0] - x, drag["last"][1] - y)
+            drag["last"] = (x, y)
+            return
+        if self._tool == "textSelect":
+            hover = self._point(x, y, drag["page"] if drag else None)
+            if hover:
+                self._want_text(hover[0])
+            if drag:
+                self._tsel["to"] = hover[1]
+                self._build_overlay()
+            return
         pno = drag["page"] if drag and "page" in drag else self._draft[0] if self._draft else None
         where = self._point(x, y, pno)
         if where is None:
@@ -703,7 +860,13 @@ class Backend(QObject):
         drag, self._drag = self._drag, None
         if not drag:
             return
-        if drag["kind"] == "draw":
+        if drag["kind"] == "pan":
+            if not drag["moved"]:
+                self._click(x, y, drag["shift"])
+        elif drag["kind"] == "text":
+            if not drag["moved"] and self._tsel and self._tsel["from"] == self._tsel["to"]:
+                self._tsel = None                        # a plain click selects nothing
+        elif drag["kind"] == "draw":
             if not self._draft:
                 return
             pno, points = self._draft
@@ -768,8 +931,21 @@ class Backend(QObject):
         self._build_overlay()
 
     @Slot(float, float)
-    def doubleClick(self, x, y):
+    @Slot(float, float, int)
+    def doubleClick(self, x, y, modifiers=0):
         if not self.document:
+            return
+        if self._tool == "pan":
+            self._zoom_in(x, y, bool(modifiers & Qt.ShiftModifier.value))
+            return
+        if self._tool == "textSelect":
+            self._drag = None
+            where = self._point(x, y)
+            if where:
+                self._tsel = {"page": where[0], "from": where[1], "to": where[1], "mode": "word"}
+                self._double = (time.monotonic(), x, y)
+                self._want_text(where[0])
+                self._build_overlay()
             return
         if self._tool in editor.CLICK_TOOLS:
             self._finish()
@@ -787,6 +963,27 @@ class Backend(QObject):
             r = m.rect
             box = (r.x0, r.y0, r.x1, r.y1) if m.kind == "FreeText" else (r.x0, r.y0, r.x0 + 180, r.y0 + 48)
             self._edit_text(pno, box, m.comment, xref=m.xref)
+
+    def _zoom_in(self, x, y, out):
+        """A double-click of the Pan tool: twice as close at the pointer, or with Shift half."""
+        self._drag = None
+        first = next((c for c in self._clicks if math.hypot(c[0] - x, c[1] - y) <= GRAB), None)
+        world = None
+        if first:                                   # the first click may have selected and moved the page
+            world = first[2]
+            if self._selection != first[3]:
+                self._selection = first[3]
+                self._update_selection()
+        self._clicks = []
+        self.view.set_reserve(0)
+        self.view.set_headroom(0)
+        self.view.glide_zoom(0.5 if out else 2.0, x, y, world, smooth=not self._reduced_motion())
+
+    @Slot(float, float)
+    def middleDoubleClick(self, x, y):
+        where = self.document and self.view.page_at(*self.view.to_world(x, y), nearest=True)
+        if where:
+            self.view.fit_page(pno=where[0])
 
     @Slot()
     def finish(self):
@@ -968,7 +1165,7 @@ class Backend(QObject):
                     r = m.rect
                     points, closed = [tuple(r.tl), tuple(r.tr), tuple(r.br), tuple(r.bl)], True
                 self._outlines.append((m.page_no, points, closed))
-            if len(items) == 1:
+            if len(items) == 1 and self._tool == "select":
                 m = items[0]
                 self._handle_kind = editor.can_resize(m)
                 if self._handle_kind == "points":
@@ -1028,8 +1225,18 @@ class Backend(QObject):
             label = editor.running_value(self.document, pno, tool, shown)
             if label and self._pointer:
                 label_x, label_y = self._pointer[0] + 14, self._pointer[1] + 16
+        highlights, bar = [], []
+        found = self._text_range()
+        if found:
+            pno = self._tsel["page"]
+            for r in found[0].rects(*found[1:]):
+                highlights.append([*self.view.page_to_world(pno, r[:2]), r[2] - r[0], r[3] - r[1]])
+        if highlights and not (drag and drag["kind"] == "text"):
+            bar = [min(h[0] for h in highlights), min(h[1] for h in highlights),
+                   max(h[0] + h[2] for h in highlights), max(h[1] + h[3] for h in highlights)]
         self._overlay = {"outlines": outlines, "handles": handles, "preview": preview, "label": label,
-                         "labelX": label_x, "labelY": label_y, "marquee": marquee, "dx": offset[0], "dy": offset[1]}
+                         "labelX": label_x, "labelY": label_y, "marquee": marquee, "dx": offset[0], "dy": offset[1],
+                         "highlights": highlights, "textBar": bar}
         self.overlayChanged.emit()
 
     @Property("QVariantList", notify=selectionChanged)

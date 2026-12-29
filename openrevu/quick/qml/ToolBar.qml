@@ -9,7 +9,9 @@ Panel {
     height: Theme.barHeight
 
     readonly property var groups: [
+        { "label": "Pan", "icon": "pan", "tools": [["pan", "Pan", "Shift+V"]] },
         { "label": "Select", "icon": "select", "tools": [["select", "Select", "V"]] },
+        { "label": "Select Text", "icon": "textSelect", "tools": [["textSelect", "Select Text", "Shift+T"]] },
         { "label": "Pen", "icon": "pen", "tools": [["pen", "Pen", "P"]] },
         { "label": "Shapes", "icon": "rect", "tools": [["rectangle", "Rectangle", "R", "rect"], ["ellipse", "Ellipse", "E"],
             ["line", "Line", "L"], ["arrow", "Arrow", "A"], ["cloud", "Cloud", "C"], ["polygon", "Polygon", "G"]] },
@@ -36,6 +38,16 @@ Panel {
                 hint: single ? modelData.tools[0][2] : ""
                 on: current !== undefined
                 enabled: backend.hasDocument
+                // a hairline between the tools that point and those that draw
+                Rectangle {
+                    visible: group.modelData.label === "Pen"
+                    x: -width - 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: visible ? 1 : 0
+                    height: 20
+                    color: Theme.line
+                }
+
                 onClicked: {
                     if (single)
                         backend.setTool(modelData.tools[0][0])

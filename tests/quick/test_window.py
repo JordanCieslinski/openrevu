@@ -93,7 +93,7 @@ def test_title_is_shown_and_controls_have_names(window, tmp_path):
             yield from buttons(child)
 
     names = [b.property("label") or b.property("text") for b in buttons(root.contentItem())]
-    assert {"Select", "Pen", "Shapes", "Text", "Measure", "More", "Search", "Markups list", "Share"} <= set(names)
+    assert {"Pan", "Select", "Select Text", "Pen", "Shapes", "Text", "Measure", "More", "Search", "Markups list", "Share"} <= set(names)
     assert not complaints(printed, warnings)
 
 

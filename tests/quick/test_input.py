@@ -15,7 +15,7 @@ def test_draw_pan_zoom_and_keys(window):
     rect = w.hand.markups()[0].rect
     assert all(abs(a - e) <= 4 for a, e in zip(rect, (100, 120, 220, 200))), rect
     w.key(Qt.Key_Escape)
-    assert b.tool == "select"
+    assert b.tool == "pan"
 
     at = QPointF(600, 450)
     before, zoom = view.to_world(at.x(), at.y()), view.zoom

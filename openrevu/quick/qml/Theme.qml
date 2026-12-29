@@ -29,6 +29,7 @@ QtObject {
     readonly property color paperSoft: "#66666b"
     readonly property color paperEdge: "#24000000"
     readonly property color marquee: "#1a0a6cff"
+    readonly property color textSelection: "#520a6cff"
 
     readonly property var trafficLights: ["#ff5f57", "#febc2e", "#28c840"]
 

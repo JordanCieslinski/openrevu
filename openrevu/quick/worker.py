@@ -65,6 +65,17 @@ class Renderer:
         return pix
 
 
+def text_lines(page):
+    """The text of a page for selecting: [(direction, [(character, box)])] in reading order, visual coordinates."""
+    from openrevu.textsearch import _page_text
+    out = []
+    for block in _page_text(page)["blocks"]:
+        for line in block.get("lines", ()):
+            chars = [(c["c"], tuple(c["bbox"])) for span in line["spans"] for c in span["chars"]]
+            out.append((tuple(line["dir"]), chars))
+    return out
+
+
 class Search:
     """A text search, done one page per turn of the loop so that pictures are never kept waiting."""
 
@@ -128,6 +139,14 @@ def run(requests, replies, shm_name, slot_size):
                     start, size = slot * slot_size, pix.width * pix.height * 3
                     shm.buf[start:start + size] = pix.samples_mv
                     replies.send(("done", ident, pix.width, pix.height, pix.x, pix.y))
+                elif kind == "text":
+                    gen, pno = msg[1:]
+                    if gen == renderer.gen:
+                        try:
+                            lines = text_lines(renderer.doc[pno])
+                        except Exception:                 # a damaged page has no text to select
+                            lines = []
+                        replies.send(("text", gen, pno, lines))
                 elif kind == "search":
                     ident, gen, query = msg[1:]
                     search = Search(renderer, ident, query) if gen == renderer.gen and query else None

@@ -4,6 +4,11 @@ import QtQuick.Controls.Basic
 // The native menu bar, loaded on macOS only.
 MenuBar {
     id: bar
+    property bool typing: false              // a text field has the keys: it keeps the single letters and Copy
+    function keptForText(command) {
+        return command.shortcut !== "" && (!/^(Ctrl|Meta)/.test(command.shortcut)
+                                           || ["copy", "selectAll", "undo", "redo"].indexOf(command.id) >= 0)
+    }
     Instantiator {
         model: ["File", "Edit", "View", "Tools"]
         delegate: Menu {
@@ -16,7 +21,8 @@ MenuBar {
                     required property var modelData
                     text: modelData.title
                     shortcut: modelData.shortcut
-                    enabled: backend.hasDocument || !modelData.needsDocument
+                    enabled: (backend.hasDocument || !modelData.needsDocument)
+                             && !(bar.typing && bar.keptForText(modelData))
                     onTriggered: backend.run(modelData.id)
                 }
                 onObjectAdded: (index, object) => menu.insertAction(index, object)

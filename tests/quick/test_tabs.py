@@ -124,7 +124,7 @@ def test_closing_a_tab_asks_about_that_tab_only(two):
     b.answerUnsaved("discard")
     assert names(b) == ["two"] and not Document(paths[0]).markups()
     b.run("closeTab")
-    assert not b.hasDocument and names(b) == [] and b.title == "" and b.tabIndex == -1 and b.tool == "select"
+    assert not b.hasDocument and names(b) == [] and b.title == "" and b.tabIndex == -1 and b.tool == "pan"
     assert not b.view.pages
 
 

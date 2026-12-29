@@ -44,6 +44,7 @@ ApplicationWindow {
 
     Component { id: macMenu; MacMenu { } }
     Component.onCompleted: if (mac) menuBar = macMenu.createObject(window)
+    Binding { target: window.menuBar; property: "typing"; value: window.typing; when: window.mac && window.menuBar !== null }
 
     onClosing: (close) => {
         if (window.closing)
@@ -132,6 +133,9 @@ ApplicationWindow {
         anchors.fill: parent
         focus: true
         visible: backend.hasDocument
+        topSpace: window.barTop + Theme.barHeight
+        leftSpace: window.sidebarVisible ? Theme.sidebarEdge + Theme.sidebarWidth : 0
+        rightSpace: window.listShown ? Theme.listWidth + Theme.edge : 0
         Keys.onPressed: (e) => {
             const view = backend.pageView
             if (e.key === Qt.Key_Space && !e.isAutoRepeat) spaceHeld = true

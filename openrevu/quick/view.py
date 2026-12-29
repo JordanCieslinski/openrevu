@@ -20,6 +20,7 @@ from .models import Rows
 from .render import RenderService
 
 GAP = 16.0                     # points between pages
+ZOOM_TIME = 0.16               # seconds a double-click zoom takes
 TILE = 512                     # device pixels
 BLOCK = 4                      # tiles per side asked for in one request
 COARSE = 1400                  # long side of the first, coarse picture of a page
@@ -90,6 +91,9 @@ class PageView(QObject):
         self._glide = [0.0, 0.0]                   # wheel distance still to travel
         self._glider = QTimer(self, interval=8)
         self._glider.timeout.connect(self._glide_step)
+        self._zooming = None                       # (start, factor, screen point, world point, began)
+        self._zoomer = QTimer(self, interval=8)
+        self._zoomer.timeout.connect(self._zoom_step)
         self._floating = {"source": "", "px": 0.0, "py": 0.0, "pw": 0.0, "ph": 0.0, "opacity": 1.0}
         self._tick = QTimer(self)
         self._tick.setInterval(0)
@@ -178,7 +182,7 @@ class PageView(QObject):
 
     def clear(self):
         self.service.cancel()
-        for timer in (self._glider, self._tick, self._later, self._settle):
+        for timer in (self._glider, self._zoomer, self._tick, self._later, self._settle):
             timer.stop()
         self._glide = [0.0, 0.0]
         self.document = self.layer = None
@@ -199,6 +203,7 @@ class PageView(QObject):
         self._later.stop()
         self._settle.stop()
         self._glider.stop()
+        self._zoomer.stop()
         self.service.shutdown()
 
     # --- transform ---
@@ -342,6 +347,7 @@ class PageView(QObject):
 
     @Slot(float, float)
     def scroll_by(self, dx, dy):
+        self._zoomer.stop()
         self._sx += dx
         self._sy += dy
         self._apply()
@@ -349,6 +355,7 @@ class PageView(QObject):
     @Slot(float, float, float)
     def zoom_at(self, factor, px, py):
         """Zoom about the viewport point (px, py)."""
+        self._zoomer.stop()
         zoom = min(ZOOM_MAX, max(ZOOM_MIN, self._zoom * factor))
         if zoom == self._zoom:
             return
@@ -358,6 +365,29 @@ class PageView(QObject):
         self._apply()
         self._settle.start()
 
+    def glide_zoom(self, factor, px, py, world=None, smooth=True):
+        """zoom_at, over a few frames: what was at (px, py), or the point `world`, ends up there."""
+        self._zoomer.stop()
+        factor = min(ZOOM_MAX, max(ZOOM_MIN, self._zoom * factor)) / self._zoom
+        if factor == 1:
+            return
+        self._zooming = (self._zoom, factor, (px, py), world or self.to_world(px, py), time.perf_counter())
+        self._fit = None
+        if smooth:
+            self._zoomer.start()
+        else:
+            self._zoom_step(1.0)
+
+    def _zoom_step(self, done=None):
+        start, factor, (px, py), (wx, wy), began = self._zooming
+        t = done if done is not None else min(1.0, (time.perf_counter() - began) / ZOOM_TIME)
+        if t >= 1:
+            self._zoomer.stop()
+        self._zoom = start * factor ** (1 - (1 - t) ** 3)
+        self._sx, self._sy = wx * self._zoom - px, wy * self._zoom - py
+        self._apply()
+        self._settle.start()                       # sharp pictures once it has come to rest
+
     def set_zoom(self, zoom):
         c = self.area.center()
         self.zoom_at(zoom / self._zoom, c.x(), c.y())
@@ -366,10 +396,13 @@ class PageView(QObject):
     def fit_width(self, keep=False):
         self._fit_to("width", keep)
 
-    def fit_page(self, keep=False):
+    def fit_page(self, keep=False, pno=None):
+        if pno is not None:
+            self._page = pno
         self._fit_to("page", keep)
 
     def _fit_to(self, how, keep):
+        self._zoomer.stop()
         self._fit = how
         if not self.pages:
             return
@@ -396,6 +429,7 @@ class PageView(QObject):
         """Scroll to a page, or centre `rect` (visual coordinates of that page)."""
         if not 0 <= pno < len(self.pages):
             return
+        self._zoomer.stop()
         x, y, w, h = self.pages[pno]
         area = self.area
         if rect is None:
@@ -618,7 +652,7 @@ class PageView(QObject):
     @property
     def busy(self) -> bool:
         """True while pictures for the current view are still being made."""
-        return bool(self._compose or self._settle.isActive() or self._later.isActive()
+        return bool(self._compose or self._zoomer.isActive() or self._settle.isActive() or self._later.isActive()
                     or any(k not in self._shown and k not in self._broken for k in self._wanted()))
 
     # --- thumbnails ---

@@ -11,7 +11,7 @@ import pymupdf as fitz
 
 from openrevu import markup_meta, markup_shapes, turn
 from openrevu._util import undo_step
-from openrevu.core import PARENT_KEY, STATUSES, TEXT_MARKUP_TYPES, Markup, _xget, cloud_points
+from openrevu.core import PARENT_KEY, STATUSES, TEXT_MARKUP_TYPES, Markup, _now, _xget, cloud_points
 from openrevu.geometry import ellipse_points
 from openrevu.scale_setup import describe, is_calibrated
 from openrevu.selection import group_id
@@ -19,7 +19,8 @@ from openrevu.selection import group_id
 DRAG_TOOLS = {"pen", "rectangle", "ellipse", "line", "arrow", "cloud", "highlight", "text"}
 CLICK_TOOLS = {"polygon", "area", "perimeter"}            # a point per click
 TWO_POINT = {"line", "arrow", "length", "calibrate"}
-TOOLS = {"select", "note", "callout", "count"} | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT
+POINTING = {"pan", "select", "textSelect"}                # tools that draw nothing
+TOOLS = {"note", "callout", "count"} | POINTING | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT
 HANDLES = ((0, 0), (.5, 0), (1, 0), (1, .5), (1, 1), (.5, 1), (0, 1), (0, .5))
 NUDGE = 14.0                                              # how far a duplicate lands from its original
 
@@ -192,6 +193,24 @@ def create(doc, tool, pno, pts, text=""):
         xref = a.xref
     new = [m for m in doc.markups(page_no=pno, include_children=True) if m.xref not in before]
     return xref, {pno: [tuple(m.rect) for m in new]}
+
+
+TEXT_COLOURS = {"highlight": (1, 1, 0), "underline": (0, 0.6, 0), "strikeout": (1, 0, 0)}
+
+
+def mark_text(doc, kind, pno, quads):
+    """A highlight, underline or strikeout over lines of text, one markup and one undo step. `quads` are in
+    visual coordinates, corners as the text reads (upper left, upper right, lower left, lower right)."""
+    colour = TEXT_COLOURS[kind]
+    with undo_step(doc, label=f"add_{kind}"):
+        page = doc._page(pno)
+        turned = [fitz.Quad(*(fitz.Point(p) * page.derotation_matrix for p in quad)) for quad in quads]
+        a = getattr(page, f"add_{kind}_annot")(quads=turned)
+        a.set_colors(stroke=colour)
+        a.set_info(title=doc.author, **_now(), subject=kind.title())
+        a.update()
+        rect = tuple(a.rect * page.rotation_matrix)
+    return a.xref, {pno: [rect]}
 
 
 def can_resize(m) -> str:

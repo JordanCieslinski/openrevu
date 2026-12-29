@@ -92,7 +92,7 @@ def test_enter_finishes_and_escape_abandons(opened):
     opened.escape()
     assert opened.tool == "area" and not opened.overlay["preview"]
     opened.escape()
-    assert opened.tool == "select" and len(hand.markups()) == 1
+    assert opened.tool == "pan" and len(hand.markups()) == 1
 
 
 @pages

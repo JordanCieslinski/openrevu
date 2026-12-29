@@ -11,6 +11,10 @@ Item {
     readonly property var over: backend.overlay
     readonly property var edit: backend.textEdit
     property bool spaceHeld: false
+    // room taken by what floats over the drawing
+    property real topSpace: 0
+    property real leftSpace: 0
+    property real rightSpace: 0
     clip: true
     activeFocusOnTab: true
     Accessible.role: Accessible.Canvas
@@ -108,6 +112,18 @@ Item {
             visible: root.over.preview.length > 1
             path: root.over.preview
         }
+        Repeater {
+            model: root.over.highlights
+            delegate: Rectangle {
+                required property var modelData
+                z: 9
+                x: modelData[0]
+                y: modelData[1]
+                width: modelData[2]
+                height: modelData[3]
+                color: Theme.textSelection
+            }
+        }
         Rectangle {
             z: 11
             visible: root.over.marquee.length === 4
@@ -144,7 +160,9 @@ Item {
         property bool panning: false
         property real lastX: 0
         property real lastY: 0
-        cursorShape: panning ? Qt.ClosedHandCursor : root.spaceHeld ? Qt.OpenHandCursor
+        cursorShape: panning || (backend.tool === "pan" && pressed) ? Qt.ClosedHandCursor
+                     : root.spaceHeld || backend.tool === "pan" ? Qt.OpenHandCursor
+                     : backend.tool === "textSelect" ? Qt.IBeamCursor
                      : backend.tool === "select" ? Qt.ArrowCursor : Qt.CrossCursor
         onPressed: (e) => {
             root.forceActiveFocus()
@@ -171,7 +189,12 @@ Item {
             else
                 backend.release(e.x, e.y)
         }
-        onDoubleClicked: (e) => { if (e.button === Qt.LeftButton && !root.spaceHeld) backend.doubleClick(e.x, e.y) }
+        onDoubleClicked: (e) => {
+            if (e.button === Qt.MiddleButton)
+                backend.middleDoubleClick(e.x, e.y)
+            else if (!root.spaceHeld)
+                backend.doubleClick(e.x, e.y, e.modifiers)
+        }
     }
     WheelHandler {
         target: null
@@ -190,6 +213,33 @@ Item {
     PinchHandler {
         target: null
         onScaleChanged: (delta) => root.view.zoom_at(delta, centroid.position.x, centroid.position.y)
+    }
+
+    // What can be done with selected text, over the selection (under it when there is no room above).
+    Panel {
+        id: textBar
+        objectName: "textBar"
+        readonly property var at: root.over.textBar
+        readonly property bool shown: at.length === 4
+        readonly property real above: shown ? at[1] * root.view.zoom - root.view.sy - height - Theme.gap : 0
+        readonly property real below: shown ? at[3] * root.view.zoom - root.view.sy + Theme.gap : 0
+        visible: shown
+        width: textActions.width + 2 * 5
+        height: Theme.barHeight
+        x: shown ? Math.round(Math.max(root.leftSpace + Theme.gap, Math.min(root.width - root.rightSpace - width - Theme.gap,
+                   (at[0] + at[2]) / 2 * root.view.zoom - root.view.sx - width / 2))) : 0
+        y: Math.round(Math.max(Theme.gap, Math.min(root.height - height - Theme.gap, above >= root.topSpace ? above : below)))
+        fill: Theme.panelSolid
+        Row {
+            id: textActions
+            x: 5
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+            TextButton { flat: true; text: "Copy"; hint: Qt.platform.os === "osx" ? "Cmd+C" : "Ctrl+C"; onClicked: backend.copy() }
+            TextButton { flat: true; text: "Highlight"; onClicked: backend.markText("highlight") }
+            TextButton { flat: true; text: "Underline"; onClicked: backend.markText("underline") }
+            TextButton { flat: true; text: "Strikeout"; onClicked: backend.markText("strikeout") }
+        }
     }
 
     // The running measurement beside the pointer.
