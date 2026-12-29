@@ -636,7 +636,10 @@ def sync_text(m):
 
 
 def propagate(m, stroke=None, width=None, opacity=None):
-    """Styling a Cloud+ cloud styles its leader and box too."""
+    """Styling a Cloud+ cloud styles its leader and box too, and a radius measurement its radius line."""
+    r = m.measurement()
+    if r and r[0] == "radius":
+        m._draw_radius()
     spec = read(m.d.doc, m.xref)
     if not spec or spec["t"] != "cloudplus":
         return
@@ -1354,6 +1357,10 @@ def send_to_back(doc, markups):
 
 
 def is_locked(m):
+    if m.d.doc.xref_get_key(m.xref, "OR_Parent")[0] != "null" and m.is_cutout:
+        parent = m.parent()                      # a cut-out is part of its measurement
+        if parent and is_locked(parent):
+            return True
     return bool(m.annot.flags > 0 and m.annot.flags & LOCK_FLAGS)
 
 

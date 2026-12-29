@@ -38,17 +38,22 @@ TOOL_GROUPS = {
     "Stamp & Sign": ["Stamp", "Signature", "Redact"],
     "Insert": ["Image", "Snapshot", "CopyText", "Link"],
     "Measure": ["Calibrate", "Length", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
-                "Diameter", "Angle", "Count", "Viewport"],
+                "Diameter", "Radius", "Radius3", "Angle", "Count", "CutPolygon", "CutRect", "CutEllipse",
+                "SketchRect", "SketchEllipse", "SketchLine", "SketchPolygon", "Viewport"],
 }
 LABELS = {"CopyText": "Copy text", "RectArea": "Rectangle area", "EllipseArea": "Ellipse area", "Fill": "Fill (room area)",
           "Calibrate": "Calibrate scale", "Length": "Length", "Viewport": "Viewport scale",
           "PolyCloud": "Cloud polygon", "CloudPlus": "Cloud+", "Highlighter": "Freehand highlighter",
-          "Painter": "Format painter"}
+          "Painter": "Format painter", "Radius": "Radius (centre, edge)", "Radius3": "Radius (three points)",
+          "CutPolygon": "Cutout polygon", "CutRect": "Cutout rectangle", "CutEllipse": "Cutout ellipse",
+          "SketchRect": "Sketch rectangle to scale", "SketchEllipse": "Sketch ellipse to scale",
+          "SketchLine": "Sketch line to scale", "SketchPolygon": "Sketch polygon to scale"}
 SHORTCUTS = {"Select": "V", "Pan": "H", "Rectangle": "R", "Ellipse": "E", "Line": "L", "Arrow": "A",
              "Polyline": "Y", "Cloud": "C", "Pen": "P", "Text": "T", "Callout": "O", "Note": "N",
              "Highlight": "I", "Stamp": "S", "Length": "M", "Count": "K", "Fill": "F",
              "Polygon": "Shift+P", "Arc": "Shift+C", "Dimension": "Shift+L", "CloudPlus": "Shift+K",
-             "Highlighter": "Shift+I", "Eraser": "Shift+E", "Painter": "Shift+F"}
+             "Highlighter": "Shift+I", "Eraser": "Shift+E", "Painter": "Shift+F",
+             "Radius": "Shift+R", "CutPolygon": "Shift+X", "SketchRect": "Shift+S"}
 PERSISTENT_TOOLS = {"Count", "Eraser", "Painter"}  # these stay active after each placement
 MANAGE_STAMPS = "Manage stamps…"
 STAMPS = ["APPROVED", "REVIEWED", "REJECTED", "DRAFT", "FOR CONSTRUCTION", "VOID", "AS BUILT", "CONFIDENTIAL"]
@@ -80,6 +85,15 @@ TOOL_HINTS = {
     "CopyText": "Drag over text. OpenRevu copies it to the clipboard.",
     "Redact": "Drag an area. Then use Document > Apply redactions to remove the content.",
     "Count": "Click each item to count. Set the group name in the toolbar.",
+    "Radius": "Click the centre, then a point on the circle.",
+    "Radius3": "Click three points along a curve, in order.",
+    "CutPolygon": "Inside an area or volume, click each corner of the hole. Double-click or press Enter.",
+    "CutRect": "Drag a rectangular hole inside an area or volume.",
+    "CutEllipse": "Drag a round or oval hole inside an area or volume.",
+    "SketchRect": "Click where the top left corner goes, then type width x height.",
+    "SketchEllipse": "Click where the top left of its box goes, then type width x height.",
+    "SketchLine": "Click the start, then type each side as length < angle (0 right, 90 up).",
+    "SketchPolygon": "Click the first corner, then type each side as length < angle (0 right, 90 up).",
 }
 STYLE = """
 QToolBar { border: 0; }
@@ -1024,6 +1038,11 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         self._act(m, 'Scale presets…', self.scale_preset)
         self._act(m, "Set scale by ratio…", self.scale_ratio)
         self._act(m, "Add viewport scale (drag a region)", lambda: self.set_tool("Viewport"))
+        for title, names in (("Radius", ("Radius", "Radius3")), ("Cut out of an area", ("CutPolygon", "CutRect", "CutEllipse")),
+                             ("Sketch to scale", ("SketchRect", "SketchEllipse", "SketchLine", "SketchPolygon"))):
+            sub = m.addMenu(title)
+            for n in names:
+                self._act(sub, LABELS[n], lambda n=n: self.set_tool(n), icon=tool_icon(n))
         self.act_arch = self._act(m, "Show feet and inches (12' 6 1/2\")", self.toggle_arch_units)
         self.act_arch.setCheckable(True)
         self._act(m, "Manage scales…", self.show_scales)
@@ -2307,6 +2326,15 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
         """Menu for a markup (or for empty page space when markup is None)."""
         menu = W.QMenu(self)
         round_menu(menu)
+        if markup is not None and self.cv and pt is not None and not markup.is_cutout:
+            cutout = self.cv.cutout_under(markup, pt)
+            if cutout is not None:
+                menu.addAction(tool_icon("delete"), "Delete cutout").triggered.connect(
+                    lambda: (self.cv.select(cutout), self.cv.delete_selection()))
+                menu.addSeparator()
+        if markup is not None and markup.is_cutout:
+            menu.addAction(tool_icon("delete"), "Delete cutout").triggered.connect(self.delete_selected)
+            return menu
         if markup is None:
             a = menu.addAction("Paste here")
             a.setEnabled(self.clipboard is not None)

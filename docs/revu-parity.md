@@ -72,7 +72,7 @@ Compare are still to be checked.
 | Length, perimeter, area, volume, diameter, angle, count | Yes | |
 | Room fill | Yes | Needs a closed outline. Revu's Dynamic Fill also has temporary boundaries |
 | Count matching symbols | Yes | |
-| Radius (center and three-point), cutout tools, sketch to scale | Next | Cutouts exist in files and in fill, not as tools |
+| Radius (center and three-point), cutout tools, sketch to scale | Done | Cutouts can be deleted, not moved on their own |
 | Rates, legends, spaces, Excel export | Yes | The workbook is independent, with no live link |
 | Takeoff by Claude in the open app | Yes | File > Allow Claude to connect; off at every start. Not a Revu feature |
 

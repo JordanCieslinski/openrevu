@@ -218,6 +218,25 @@ To measure a room, pick **Fill** and click inside the room. OpenRevu finds the w
 It removes columns and other solid objects from the area.
 The walls must form a closed shape. If there is a gap, OpenRevu shows an error.
 
+#### Radius
+
+Pick **Radius (centre, edge)** (Shift+R), click the centre, then a point on the circle. For a curve whose centre you do not know, pick **Radius (three points)** and click three points along it, in order. Both are in **Measure > Radius**.
+
+#### Cutouts
+
+To take an opening out of an area or a volume, pick a tool from **Measure > Cut out of an area**: **Cutout polygon** (Shift+X; double-click or Enter to finish), **Cutout rectangle** or **Cutout ellipse**. The cutout goes into the selected area, or else into the topmost area under its first point. It must be inside the area and must not overlap another cutout.
+
+To remove a cutout, select the area, click the cutout and press **Delete** (or right-click it and choose **Delete cutout**). The quantity is restored.
+
+#### Sketch to scale
+
+Pick a tool from **Measure > Sketch to scale** and click where the shape starts. If the page has no scale, OpenRevu asks for one.
+
+- Rectangle (Shift+S) and ellipse: type width x height, for example `12'6" x 8'` or `3.5m x 800mm`, and press Enter. The click is the top left corner.
+- Line and polygon: type each side as `length < angle`, for example `10' < 90`, and press Enter. Angles are in degrees, anticlockwise from the right: 0 is right, 90 is up. Press Enter on an empty line to draw.
+
+Lengths can be `12'`, `12'-6"`, `6 1/2"`, `12ft 6in`, `3.5m`, `350cm`, `800mm` or `2yd`. A number with no unit is in the unit of the scale. Select **Record as a measurement** to get an area or a length instead of a plain shape. Esc cancels.
+
 ![Markups, bookmarks, and the page list](bookmarks-and-page2.png)
 
 ![Measurement summary](measurement-summary.png)
@@ -292,7 +311,8 @@ Transport uses ephemeral X25519, pairing-code authentication and ChaCha20-Poly13
 - Area with cut-outs, rectangle area, and ellipse area
 - Room area with the **Fill** tool
 - Volume (area multiplied by depth)
-- Diameter and angle
+- Diameter, radius (centre and edge, or three points on an arc) and angle
+- Cutouts in existing areas and volumes; draw shapes to typed dimensions (sketch to scale)
 - Counts, grouped by name
 - Resize a measurement. OpenRevu measures it again. Cut-outs scale with their area.
 - Lengths in feet and inches, for example `12' 6 1/2"` (**Measure > Show feet and inches**)
