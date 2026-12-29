@@ -218,7 +218,7 @@ Panel {
             Item { width: 1; height: 16 }
             Line_ {
                 name: "Name"
-                visible: insp.info.count === 1
+                visible: insp.info.one === true
                 Value {
                     label: "Name"
                     value: insp.info.subject || ""
@@ -228,6 +228,74 @@ Panel {
             Line_ {
                 name: "Color"
                 Swatch { label: "Color"; value: insp.rgb(insp.info.color || []) }
+            }
+            Line_ {
+                name: "Font size"
+                visible: insp.info.fontSize > 0
+                Item {
+                    anchors.fill: parent
+                    anchors.rightMargin: 24
+                    Value {
+                        objectName: "fontSize"
+                        label: "Font size"
+                        value: insp.shown && insp.info.fontSize > 0 ? String(Math.round(insp.info.fontSize * 100) / 100) + " pt" : ""
+                        onCommitted: (t) => {
+                            const v = parseFloat(t)
+                            if (v >= 4 && v <= 288) backend.setSelectionProperty("fontsize", v)
+                            else text = value
+                        }
+                    }
+                }
+                AbstractButton {
+                    id: sizes
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 20
+                    height: 24
+                    focusPolicy: Qt.TabFocus
+                    hoverEnabled: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Common font sizes"
+                    Keys.onReturnPressed: clicked()
+                    onClicked: sizeMenu.visible ? sizeMenu.close() : sizeMenu.open()
+                    background: Rectangle {
+                        radius: Theme.buttonRadius
+                        color: sizes.hovered ? Theme.hover : "transparent"
+                        FocusRing { control: sizes }
+                    }
+                    contentItem: Text {
+                        text: "\u2304"
+                        color: Theme.soft
+                        font.pixelSize: Theme.titleText
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    Tip { visible: sizes.hovered && !sizeMenu.visible; text: "Common sizes" }
+                    Popup {
+                        id: sizeMenu
+                        objectName: "fontSizeMenu"
+                        x: sizes.width - width
+                        y: sizes.height + Theme.half
+                        padding: Theme.half
+                        focus: true
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        background: Panel { fill: Theme.panelSolid }
+                        contentItem: Grid {
+                            columns: 3
+                            spacing: 2
+                            Repeater {
+                                model: insp.info.sizes || []
+                                delegate: MenuRow {
+                                    required property int modelData
+                                    width: 52
+                                    text: String(modelData)
+                                    checked_: insp.info.fontSize === modelData
+                                    onClicked: { sizeMenu.close(); backend.setSelectionProperty("fontsize", modelData) }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Line_ {
                 name: "Line width"
@@ -266,7 +334,7 @@ Panel {
             }
             Line_ {
                 name: "Comment"
-                visible: insp.more && insp.info.count === 1
+                visible: insp.more && insp.info.one === true
                 Value {
                     label: "Comment"
                     value: insp.info.comment || ""
@@ -275,7 +343,7 @@ Panel {
             }
             Line_ {
                 name: "Author"
-                visible: insp.more && insp.info.count === 1
+                visible: insp.more && insp.info.one === true
                 Value {
                     label: "Author"
                     value: insp.info.author || ""
@@ -296,6 +364,15 @@ Panel {
                     link: true
                     text: insp.more ? "Fewer options" : "More options"
                     onClicked: insp.more = !insp.more
+                }
+                TextButton {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: insp.info.canDefault === true
+                    link: true
+                    text: "Set as Default"
+                    hint: "New markups of this type will look like this one"
+                    onClicked: backend.setAsDefault()
                 }
             }
         }

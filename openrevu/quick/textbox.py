@@ -1,0 +1,127 @@
+"""Text boxes and callouts: how big their text is, and fitting the box to it. No Qt.
+
+A box that has been made or changed here is drawn by the engine's own text layout (markup_shapes), so the sizes
+worked out here are the ones it wraps and clips by. A callout is a text box grouped with its leader line.
+"""
+from __future__ import annotations
+
+import math
+
+from openrevu import markup_rich, markup_shapes
+from openrevu.selection import group_id
+
+SIZES = (8, 9, 10, 11, 12, 14, 16, 18, 24, 36, 48, 72)
+SMALLEST, LARGEST = 4, 288
+LINE = 1.2                    # line height, in font sizes, as markup_shapes draws it
+CORNERS = (0, 2, 4, 6)        # of editor.HANDLES
+
+
+def is_box(m) -> bool:
+    return m.kind == "FreeText" and m.subject != "Label" and not markup_rich.foreign(m.d.doc, m.xref)
+
+
+def centre(m):
+    r = m.rect
+    return (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+
+
+def is_leader(line, box) -> bool:
+    """Whether `line` is the leader of `box`: grouped with it and starting at its middle."""
+    group = group_id(box)
+    return bool(line.kind == "Line" and group and group_id(line) == group
+                and math.dist(line.points()[0], centre(box)) < 2)
+
+
+def one_box(items):
+    """(box, leader or None) when the markups are a single text box or callout, else None."""
+    boxes = [m for m in items if is_box(m)]
+    if len(boxes) != 1:
+        return None
+    others = [m for m in items if m.xref != boxes[0].xref]
+    if not others:
+        return boxes[0], None
+    if len(others) == 1 and is_leader(others[0], boxes[0]):
+        return boxes[0], others[0]
+    return None
+
+
+def style(m):
+    """(font size, padding, font) of a text box."""
+    doc, x = m.d.doc, m.xref
+    border = markup_shapes._colour(doc, x, "MK/BC")
+    width = max(m.annot.border.get("width") or 0, 0) if border else 0
+    return markup_shapes._da(doc, x)[0], 2 + width, (markup_shapes.read(doc, x) or {}).get("font")
+
+
+def sideways(m) -> bool:
+    """Whether the text of the box runs up or down the page as it is shown."""
+    spec = markup_shapes.read(m.d.doc, m.xref)
+    turned = m.d.doc.xref_get_key(m.xref, "Rotate")[1]
+    rot = spec["rot"] if spec else int(turned) % 360 if turned.isdigit() else 0
+    return (rot - m.d.doc[m.page_no].rotation) % 180 != 0
+
+
+def needed(text, font, size, pad, width):
+    """(width, height) of the smallest box at least `width` wide that shows all the text, words unbroken."""
+    widest = max((markup_shapes._measure(word, font, size) for word in text.split()), default=size)
+    width = max(width, math.ceil(widest + 2 * pad + 0.5))
+    lines = len(markup_shapes._wrap(text, font, size, max(width - 2 * pad, 1)))
+    return width, 2 * pad + lines * LINE * size
+
+
+def placed(rect, width, height, hx, hy):
+    """A rectangle of the given size; the edges opposite the handle (hx, hy) of `rect` stay."""
+    x0 = rect[2] - width if hx == 0 else rect[0]
+    y0 = rect[3] - height if hy == 0 else rect[1]
+    return x0, y0, x0 + width, y0 + height
+
+
+def drag(rect, handle, hx, hy, dx, dy, size, pad, font, text, turned=False):
+    """(rectangle, font size) for dragging a handle of a text box by (dx, dy), in visual coordinates.
+
+    A corner scales the box and its text together. A side changes the width or height and the text wraps again;
+    the box is never smaller than its text."""
+    w, h = rect[2] - rect[0], rect[3] - rect[1]
+    out_x, out_y = (1 if hx == 1 else -1 if hx == 0 else 0), (1 if hy == 1 else -1 if hy == 0 else 0)
+    if handle in CORNERS:
+        factor = 1 + (dx * out_x * w + dy * out_y * h) / max(w * w + h * h, 1)
+        new = min(LARGEST, max(SMALLEST, round(size * factor)))
+        factor = new / size
+        size = new
+        width, height = max(w - 2 * pad, 1) * factor + 2 * pad, max(h - 2 * pad, 1) * factor + 2 * pad
+    else:
+        width, height = max(w + dx * out_x, 2 * pad + size), max(h + dy * out_y, 2 * pad + size)
+    across, down = (height, width) if turned else (width, height)
+    across, least = needed(text, font, size, pad, across)
+    down = max(down, least)
+    width, height = (down, across) if turned else (across, down)
+    return placed(rect, width, height, hx, hy), size
+
+
+def adopt(m):
+    """Let the engine's text layout draw this box from now on."""
+    doc, x = m.d.doc, m.xref
+    if markup_shapes.read(doc, x) is None:
+        turned = doc.xref_get_key(x, "Rotate")[1]
+        markup_shapes._write(doc, x, {"t": "box", "rot": int(turned) % 360 if turned.isdigit() else 0})
+        m.annot.update()
+
+
+def fit(m, want=None, handle=(1, 1)):
+    """Give the box the rectangle `want` (else its own), made larger where the text needs it."""
+    rect = tuple(want or m.rect)
+    size, pad, font = style(m)
+    turned = sideways(m)
+    w, h = rect[2] - rect[0], rect[3] - rect[1]
+    across, down = (h, w) if turned else (w, h)
+    across, least = needed(m.comment, font, size, pad, across)
+    down = max(down, least)
+    rect = placed(rect, *((down, across) if turned else (across, down)), *handle)
+    if any(abs(a - b) > 0.01 for a, b in zip(rect, m.rect)):
+        m.resize(rect)
+
+
+def attach(box, leader):
+    """Run the leader from the middle of its box again."""
+    if math.dist(leader.points()[0], centre(box)) > 0.01:
+        leader.reshape([centre(box), leader.points()[-1]])

@@ -16,6 +16,8 @@ from openrevu.geometry import ellipse_points
 from openrevu.scale_setup import describe, is_calibrated
 from openrevu.selection import group_id
 
+from . import textbox
+
 DRAG_TOOLS = {"pen", "rectangle", "ellipse", "line", "arrow", "cloud", "highlight", "text"}
 CLICK_TOOLS = {"polygon", "area", "perimeter"}            # a point per click
 TWO_POINT = {"line", "arrow", "length", "calibrate"}
@@ -151,8 +153,9 @@ def enough(tool, pts) -> bool:
     return r.width > 3 and r.height > 3
 
 
-def create(doc, tool, pno, pts, text=""):
-    """Add the markup a tool draws, as one undo step. Returns (xref of the markup, areas to redraw)."""
+def create(doc, tool, pno, pts, text="", defaults=None):
+    """Add the markup a tool draws, as one undo step. `defaults` are the properties the person chose for new
+    markups of this type. Returns (xref of the markup, areas to redraw)."""
     pts = [(float(p[0]), float(p[1])) for p in pts]
     rect = fitz.Rect(pts[0], pts[-1]).normalize()
     before = {m.xref for m in doc.markups(page_no=pno, include_children=True)}
@@ -191,6 +194,15 @@ def create(doc, tool, pno, pts, text=""):
         else:
             raise ValueError(f"unknown tool {tool}")
         xref = a.xref
+        leader = next((m for m in doc.markups(page_no=pno)
+                       if m.xref not in before and m.kind == "Line"), None) if tool == "callout" else None
+        if tool in ("text", "callout"):
+            textbox.adopt(find(doc, pno, xref))
+        _apply_defaults(doc, pno, xref, leader and leader.xref, defaults or {})
+        if tool in ("text", "callout"):
+            textbox.fit(find(doc, pno, xref))              # grown if what was typed does not fit
+            if leader:
+                textbox.attach(find(doc, pno, xref), find(doc, pno, leader.xref))
     new = [m for m in doc.markups(page_no=pno, include_children=True) if m.xref not in before]
     return xref, {pno: [tuple(m.rect) for m in new]}
 
@@ -198,7 +210,7 @@ def create(doc, tool, pno, pts, text=""):
 TEXT_COLOURS = {"highlight": (1, 1, 0), "underline": (0, 0.6, 0), "strikeout": (1, 0, 0)}
 
 
-def mark_text(doc, kind, pno, quads):
+def mark_text(doc, kind, pno, quads, defaults=None):
     """A highlight, underline or strikeout over lines of text, one markup and one undo step. `quads` are in
     visual coordinates, corners as the text reads (upper left, upper right, lower left, lower right)."""
     colour = TEXT_COLOURS[kind]
@@ -210,7 +222,57 @@ def mark_text(doc, kind, pno, quads):
         a.set_info(title=doc.author, **_now(), subject=kind.title())
         a.update()
         rect = tuple(a.rect * page.rotation_matrix)
-    return a.xref, {pno: [rect]}
+        xref = a.xref
+        _apply_defaults(doc, pno, xref, None, defaults or {})
+    return xref, {pno: [rect]}
+
+
+PROPERTIES = ("color", "fill", "width", "opacity", "fontsize")
+
+
+def _apply_defaults(doc, pno, xref, leader, defaults):
+    for name in PROPERTIES:
+        value = defaults.get(name)
+        if value is None or (name == "fill" and not value and not textbox.is_box(find(doc, pno, xref))):
+            continue
+        for target in (xref, leader):
+            m = target and find(doc, pno, target)
+            if m and _applies(m, name) and not _same(_current(m, name), value):
+                _set(m, name, value)
+
+
+def type_of(m) -> str:
+    """What kind of markup this is, by the tool that draws it. The name on it can be changed; this cannot."""
+    measured = m.measurement()
+    if measured:
+        return measured[0]
+    kind = m.kind
+    if kind == "FreeText":
+        grouped = [other for other in markups(m.d, m.page_no) if other.kind == "Line"]
+        return "callout" if any(textbox.is_leader(line, m) for line in grouped) else "text"
+    if kind == "Line":
+        return "arrow" if any(m.annot.line_ends or ()) else "line"
+    return {"Square": "rectangle", "Circle": "ellipse", "PolyLine": "cloud", "Polygon": "polygon", "Ink": "pen",
+            "Text": "note", "Highlight": "highlight", "Underline": "underline", "StrikeOut": "strikeout"}.get(kind, "")
+
+
+def defaults_of(m):
+    """The properties of a markup that new ones of its type would take."""
+    out = {name: _current(m, name) for name in PROPERTIES if _applies(m, name)}
+    if not 0 <= out.get("opacity", 1) <= 1:
+        out["opacity"] = 1.0
+    return out
+
+
+def _applies(m, name) -> bool:
+    kind = m.kind
+    if name == "fontsize":
+        return textbox.is_box(m)
+    if name == "fill":
+        return kind in ("Square", "Circle", "Polygon", "FreeText")
+    if name == "width":
+        return kind not in TEXT_MARKUP_TYPES and kind not in ("FreeText", "Text", "Stamp")
+    return True
 
 
 def can_resize(m) -> str:
@@ -257,6 +319,19 @@ def resize(doc, pno, xref, rect):
     with undo_step(doc, label="resize"):
         find(doc, pno, xref).resize(rect)
     return merge(before, areas([find(doc, pno, xref)]))
+
+
+def resize_text(doc, pno, xref, rect, size, leader=0, handle=(1, 1)):
+    """Give a text box a new rectangle and font size, as one undo step; the leader of a callout follows."""
+    before = areas(selected(doc, [(pno, x) for x in (xref, leader) if x]))
+    with undo_step(doc, label="resize"):
+        textbox.adopt(find(doc, pno, xref))
+        if abs(textbox.style(find(doc, pno, xref))[0] - size) > 1e-4:
+            markup_shapes.format_text(find(doc, pno, xref), size=size)
+        textbox.fit(find(doc, pno, xref), rect, handle)
+        if leader:
+            textbox.attach(find(doc, pno, xref), find(doc, pno, leader))
+    return merge(before, areas(selected(doc, [(pno, x) for x in (xref, leader) if x])))
 
 
 def reshape(doc, pno, xref, points):
@@ -317,40 +392,78 @@ def _colour_of(m):
     return list(m.annot.colors.get("stroke") or m.annot.colors.get("fill") or ())
 
 
+def _fill_of(m):
+    if m.kind == "FreeText":                # PyMuPDF reports a text box's ground as its stroke colour
+        return list(markup_shapes._colour(m.d.doc, m.xref, "C") or ())
+    return list(m.annot.colors.get("fill") or ())
+
+
 def set_property(doc, selection, name, value):
     """Change one property of everything selected, as one undo step. Returns areas to redraw, or None if the
-    value was already there."""
+    value was already there. A change to the text or its size makes a box larger when it needs to be."""
     items = selected(doc, selection)
+    callout = textbox.one_box(items)
+    if callout and name in ("subject", "comment", "author"):
+        items = [callout[0]]                                # the leader has no words of its own
+    if name == "fontsize":
+        items = [m for m in items if textbox.is_box(m)]
     if not items or all(_same(_current(m, name), value) for m in items):
         return None
-    before = areas(items)
+    wanted = [(m.page_no, m.xref) for m in items]
+    refit = []                                              # (page, box, leader)
+    if name in ("comment", "fontsize"):
+        for m in items:
+            if textbox.is_box(m):
+                leader = next((x for p, x in with_group(doc, m.page_no, m.xref)
+                               if x != m.xref and textbox.is_leader(find(doc, p, x), m)), 0)
+                refit.append((m.page_no, m.xref, leader))
+    changed = wanted + [(p, leader) for p, _, leader in refit if leader]
+    before = areas(selected(doc, changed))
     with undo_step(doc, label=f"set_{name}"):
-        for m in selected(doc, selection):
-            measured = m.measurement()
-            if name == "subject":
-                m.set_subject(value)
-            elif name == "comment":
-                m.set_comment(value)
-            elif name == "status":
-                m.set_status(value)
-            elif name == "author":
-                m._edit()
-                m.annot.set_info(title=value)
-                m.annot.update()
-            elif name == "color":
-                filled = measured and m.annot.colors.get("fill")
-                m.set_colors(stroke=tuple(value), fill=tuple(value) if filled else None)
-                if measured:
-                    m._relabel(measured[0])
-            elif name == "fill":
-                m.set_colors(fill=tuple(value))
-            elif name == "width":
-                m.set_width(float(value))
-            elif name == "opacity":
-                m.set_opacity(float(value))
-            else:
-                raise ValueError(f"unknown property {name}")
-    return merge(before, areas(selected(doc, selection)))
+        for pno, xref, _ in refit:
+            textbox.adopt(find(doc, pno, xref))
+        for m in selected(doc, wanted):
+            _set(m, name, value)
+        for pno, xref, leader in refit:
+            textbox.fit(find(doc, pno, xref))
+            if leader:
+                textbox.attach(find(doc, pno, xref), find(doc, pno, leader))
+    return merge(before, areas(selected(doc, changed)))
+
+
+def _set(m, name, value):
+    measured = m.measurement()
+    if name == "subject":
+        m.set_subject(value)
+    elif name == "comment":
+        m.set_comment(value)
+    elif name == "status":
+        m.set_status(value)
+    elif name == "author":
+        m._edit()
+        m.annot.set_info(title=value)
+        m.annot.update()
+    elif name == "color" and textbox.is_box(m):
+        textbox.adopt(m)
+        markup_shapes.format_text(m, color=tuple(value))
+    elif name == "color":
+        filled = measured and m.annot.colors.get("fill")
+        m.set_colors(stroke=tuple(value), fill=tuple(value) if filled else None)
+        if measured:
+            m._relabel(measured[0])
+    elif name == "fill" and textbox.is_box(m):
+        textbox.adopt(m)
+        markup_shapes.format_text(m, fill=tuple(value))
+    elif name == "fill":
+        m.set_colors(fill=tuple(value))
+    elif name == "width":
+        m.set_width(float(value))
+    elif name == "opacity":
+        m.set_opacity(float(value))
+    elif name == "fontsize":
+        markup_shapes.format_text(m, size=float(value))
+    else:
+        raise ValueError(f"unknown property {name}")
 
 
 def _same(a, b) -> bool:
@@ -368,11 +481,13 @@ def _current(m, name):
     if name == "color":
         return _colour_of(m)
     if name == "fill":
-        return list(m.annot.colors.get("fill") or ())
+        return _fill_of(m)
     if name == "width":
         return m.annot.border.get("width", 1)
     if name == "opacity":
         return m.annot.opacity
+    if name == "fontsize":
+        return textbox.style(m)[0] if textbox.is_box(m) else None
     return None
 
 
@@ -400,9 +515,10 @@ def info(doc, selection):
     items = selected(doc, selection)
     if not items:
         return {}
-    m = items[-1]
+    callout = textbox.one_box(items)
+    m = callout[0] if callout else items[-1]
     kind, measured = m.kind, m.measurement()
-    one = len(items) == 1
+    one = len(items) == 1 or callout is not None
     detail = ""
     if one and measured and measured[0] == "area":
         pts = m.outline()
@@ -413,12 +529,16 @@ def info(doc, selection):
     width = m.annot.border.get("width", -1)
     return {
         "count": len(items),
+        "one": one,                            # a callout is one thing to the reader, two markups in the file
         "kind": title(m) if one else f"{len(items)} markups",
+        "fontSize": next((textbox.style(x)[0] for x in [m, *reversed(items)] if textbox.is_box(x)), 0),
+        "sizes": list(textbox.SIZES),
+        "canDefault": one and bool(type_of(m)),
         "value": value_text(m) if one else "",
         "detail": detail,
         "subject": subject if one else "",
         "color": _colour_of(m),
-        "fill": list(m.annot.colors.get("fill") or ()),
+        "fill": _fill_of(m),
         "hasFill": kind in ("Square", "Circle", "Polygon", "FreeText"),
         "hasWidth": kind not in TEXT_MARKUP_TYPES and kind not in ("FreeText", "Text", "Stamp"),
         "width": width if width is not None and width >= 0 else 1.0,

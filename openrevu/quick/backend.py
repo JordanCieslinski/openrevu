@@ -11,14 +11,15 @@ import pymupdf as fitz
 from PySide6.QtCore import Property, QObject, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
-from openrevu import turn
+from openrevu import markup_shapes, turn
 from openrevu.core import Document, Scale, parse_length
 from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
 
-from . import editor, images
+from . import editor, images, textbox
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .models import Rows
+from .settings import Settings
 from .textselect import PageText
 from .view import PageView
 
@@ -113,7 +114,9 @@ class Backend(QObject):
         self._handle_kind = ""
         self._overlay: dict = {}
         self._text: dict = {"active": False}
-        self._appearance = "system"
+        self.settings = Settings()
+        saved = self.settings.get("appearance")
+        self._appearance = saved if saved in ("system", "light", "dark") else "system"
         self._pending = None            # (tab, then, discard) while the unsaved-changes question is open
         self._replace = None            # (error, callable taking `force`)
         self._password_path = ""
@@ -182,6 +185,7 @@ class Backend(QObject):
     def _set_appearance(self, value):
         if value in ("system", "light", "dark") and value != self._appearance:
             self._appearance = value
+            self.settings.set("appearance", value)
             self.appearanceChanged.emit()
 
     appearance = Property(str, lambda self: self._appearance, _set_appearance, notify=appearanceChanged)
@@ -581,6 +585,23 @@ class Backend(QObject):
         elif self._tool != "pan":
             self.setTool("pan")
 
+    # --- what new markups look like ---
+    def _defaults(self, kind):
+        value = self.settings.get("default/" + kind)
+        return value if isinstance(value, dict) else {}
+
+    @Slot()
+    def setAsDefault(self):
+        """New markups of the selected one's type take its colour, line, opacity and font size."""
+        items = editor.selected(self.document, self._selection) if self.document else []
+        box = textbox.one_box(items)
+        m = box[0] if box else items[0] if len(items) == 1 else None
+        kind = m and editor.type_of(m)
+        if not kind:
+            return
+        self.settings.set("default/" + kind, editor.defaults_of(m))
+        self.message.emit(f"New {'text box' if kind == 'text' else kind} markups will look like this one.")
+
     # --- the pointer, in viewport coordinates ---
     def _tol(self):
         return 6 / max(self.view.zoom, 0.01)
@@ -612,10 +633,13 @@ class Backend(QObject):
         self._build_overlay()
 
     def _press_select(self, x, y, shift):
-        if len(self._selection) == 1 and not shift:
+        if self._handles and not shift:
             for i, (hx, hy) in enumerate(self._handles):
                 sx, sy = self.view.to_screen(hx, hy)
                 if abs(sx - x) <= GRAB and abs(sy - y) <= GRAB:
+                    if self._handle_kind == "textbox":
+                        self._press_box_handle(x, y, i)
+                        return
                     pno, xref = self._selection[0]
                     m = editor.find(self.document, pno, xref)
                     self._drag = {"kind": self._handle_kind, "page": pno, "xref": xref, "handle": i,
@@ -757,13 +781,28 @@ class Backend(QObject):
             return
         pno = self._tsel["page"]
         try:
-            _, areas = editor.mark_text(self.document, kind, pno, found[0].quads(*found[1:]))
+            _, areas = editor.mark_text(self.document, kind, pno, found[0].quads(*found[1:]), self._defaults(kind))
         except Exception as error:
             self.message.emit(str(error))
             return
         self._tsel = None
         self._after_edit(areas)
         self._build_overlay()
+
+    def _press_box_handle(self, x, y, handle):
+        box, leader = textbox.one_box(editor.selected(self.document, self._selection))
+        size, pad, font = textbox.style(box)
+        pno = box.page_no
+        self._drag = {"kind": "textbox", "page": pno, "xref": box.xref, "leader": leader.xref if leader else 0,
+                      "handle": handle, "from": self._point(x, y, pno)[1], "rect": tuple(box.rect), "size": size,
+                      "pad": pad, "font": font, "text": box.comment, "turned": textbox.sideways(box),
+                      "screen": (x, y), "moved": False}
+
+    def _box_drag(self, drag):
+        """(rectangle, font size) the text box would take if the drag ended here."""
+        dx, dy = drag["to"][0] - drag["from"][0], drag["to"][1] - drag["from"][1]
+        return textbox.drag(drag["rect"], drag["handle"], *editor.HANDLES[drag["handle"]], dx, dy, drag["size"],
+                            drag["pad"], drag["font"], drag["text"], drag["turned"])
 
     def _press_tool(self, x, y):
         tool = self._tool
@@ -812,6 +851,8 @@ class Backend(QObject):
             drag["moved"] = True
             if drag["kind"] == "move":
                 self._lift(drag["page"])
+            elif drag["kind"] == "textbox" and drag["handle"] in textbox.CORNERS:
+                self.view.set_floating(drag["page"], {drag["xref"]})       # stretched as the corner is pulled
         if drag and drag["kind"] == "pan":
             self.view.scroll_by(drag["last"][0] - x, drag["last"][1] - y)
             drag["last"] = (x, y)
@@ -841,7 +882,7 @@ class Backend(QObject):
                 self._draft = (pno, [points[0], point])
         elif drag and drag["kind"] == "move":
             drag["delta"] = (point[0] - drag["from"][0], point[1] - drag["from"][1])
-        elif drag and drag["kind"] in ("box", "points", "marquee"):
+        elif drag and drag["kind"] in ("box", "points", "marquee", "textbox"):
             drag["to"] = point
         elif not self._draft:
             return
@@ -900,6 +941,12 @@ class Backend(QObject):
         try:
             if drag["kind"] == "move":
                 areas = editor.move(self.document, self._selection, *drag["delta"])
+            elif drag["kind"] == "textbox":
+                if "to" not in drag:
+                    return
+                rect, size = self._box_drag(drag)
+                areas = editor.resize_text(self.document, drag["page"], drag["xref"], rect, size, drag["leader"],
+                                           editor.HANDLES[drag["handle"]])
             else:
                 if "to" not in drag:
                     return
@@ -925,7 +972,7 @@ class Backend(QObject):
 
     def _cancel_drag(self):
         drag, self._drag = self._drag, None
-        if drag and drag["kind"] == "move":
+        if drag and drag["kind"] in ("move", "textbox"):
             self.view.clear_floating(redraw={drag["page"]: [(0, 0, *self.view.pages[drag["page"]][2:])]})
         self._draft = None
         self._build_overlay()
@@ -959,7 +1006,7 @@ class Backend(QObject):
         xref = editor.hit(self.document, pno, point, self._tol())
         m = xref and editor.find(self.document, pno, xref)
         if m and m.kind in ("FreeText", "Text") and not m.measurement():
-            self._drag = None
+            self._cancel_drag()
             r = m.rect
             box = (r.x0, r.y0, r.x1, r.y1) if m.kind == "FreeText" else (r.x0, r.y0, r.x0 + 180, r.y0 + 48)
             self._edit_text(pno, box, m.comment, xref=m.xref)
@@ -1006,7 +1053,7 @@ class Backend(QObject):
 
     def _create(self, tool, pno, points, text=""):
         try:
-            _, areas = editor.create(self.document, tool, pno, points, text)
+            _, areas = editor.create(self.document, tool, pno, points, text, self._defaults(tool))
         except Exception as error:
             self.message.emit(str(error))
             return
@@ -1016,8 +1063,27 @@ class Backend(QObject):
     def _edit_text(self, pno, box, text, *, create="", tip=None, xref=0):
         x, y = self.view.page_to_world(pno, box[:2])
         self._text = {"active": True, "text": text, "px": x, "py": y, "pw": box[2] - box[0], "ph": box[3] - box[1],
-                      "page": pno, "box": list(box), "create": create, "tip": list(tip or ()), "xref": xref}
+                      "page": pno, "box": list(box), "create": create, "tip": list(tip or ()), "xref": xref,
+                      **self._text_look(pno, create, xref)}
         self.textChanged.emit()
+
+    def _text_look(self, pno, create, xref):
+        """Size, colours and padding (points) the text will have once it is on the page."""
+        size, colour, fill, pad = 12.0, None, None, 2.0
+        if create in ("text", "callout"):
+            chosen = self._defaults(create)
+            size = chosen.get("fontsize", 11.0 if create == "callout" else 12.0)
+            colour, fill = chosen.get("color", (1, 0, 0)), chosen.get("fill", (1, 1, 1))
+        elif not create:
+            m = editor.find(self.document, pno, xref)
+            if m and m.kind == "FreeText":
+                look = markup_shapes.text_format(m)
+                size, colour, fill = look["size"], look["color"], look["fill"]
+                pad = textbox.style(m)[1]
+
+        def web(c):
+            return "" if not c or len(c) != 3 else "#" + "".join(f"{round(v * 255):02x}" for v in c)
+        return {"size": float(size), "color": web(colour), "fill": web(fill), "pad": float(pad)}
 
     @Slot(str)
     def setDraftText(self, text):
@@ -1165,12 +1231,16 @@ class Backend(QObject):
                     r = m.rect
                     points, closed = [tuple(r.tl), tuple(r.tr), tuple(r.br), tuple(r.bl)], True
                 self._outlines.append((m.page_no, points, closed))
-            if len(items) == 1 and self._tool == "select":
-                m = items[0]
+            box = textbox.one_box(items)
+            if (box or len(items) == 1) and self._tool == "select":
+                m = box[0] if box else items[0]
                 self._handle_kind = editor.can_resize(m)
+                if box and self._handle_kind == "box":
+                    self._handle_kind = "textbox"
+
                 if self._handle_kind == "points":
                     self._handles = [self.view.page_to_world(m.page_no, p) for p in m.points()]
-                elif self._handle_kind == "box":
+                elif self._handle_kind in ("box", "textbox"):
                     r = m.rect
                     self._handles = [self.view.page_to_world(m.page_no, (r.x0 + fx * r.width, r.y0 + fy * r.height))
                                      for fx, fy in editor.HANDLES]
@@ -1196,6 +1266,13 @@ class Backend(QObject):
             elif drag["kind"] == "marquee":
                 r = fitz.Rect(drag["from"], drag["to"]).normalize()
                 marquee = [*self.view.page_to_world(drag["page"], (r.x0, r.y0)), r.width, r.height]
+            elif "to" in drag and drag["kind"] == "textbox":
+                (x0, y0, x1, y1), size = self._box_drag(drag)
+                preview = self._world_path(drag["page"], [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], True)
+                if drag["handle"] in textbox.CORNERS:
+                    self.view.stretch_floating(drag["page"], drag["rect"], (x0, y0, x1, y1))
+                    label, label_x, label_y = f"{size:g} pt", self._pointer[0] + 14, self._pointer[1] + 16
+                outlines, handles = [], []
             elif "to" in drag:
                 shape = self._dragged_geometry(drag)
                 if drag["kind"] == "points":

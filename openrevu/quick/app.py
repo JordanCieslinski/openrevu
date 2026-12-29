@@ -65,6 +65,7 @@ def create(backend=None):
         hints.setColorScheme(schemes[backend.appearance])
 
     backend.appearanceChanged.connect(follow_appearance)
+    follow_appearance()                                # the one remembered from last time
     engine = QQmlApplicationEngine()
     engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
     engine.addImageProvider("page", Pictures(backend.view.images))

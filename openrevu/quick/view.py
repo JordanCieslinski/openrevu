@@ -720,7 +720,20 @@ class PageView(QObject):
             x, y = self.pages[pno][:2]
             self._floating = {"source": "image://page/" + self._new_image(image), "px": x + rect.x0,
                               "py": y + rect.y0, "pw": rect.width, "ph": rect.height, "opacity": opacity}
+            self._float_base = self._floating
             self.changed({pno: [tuple(rect)]})
+        self.floatingChanged.emit()
+
+    def stretch_floating(self, pno, was, now):
+        """Show the floating picture as if the rectangle `was` of the page had become `now`."""
+        base = self._floating["source"] and self._float_base
+        if not base:
+            return
+        x, y = self.pages[pno][:2]
+        fx, fy = (now[2] - now[0]) / (was[2] - was[0]), (now[3] - now[1]) / (was[3] - was[1])
+        self._floating = {**base, "px": x + now[0] + (base["px"] - x - was[0]) * fx,
+                          "py": y + now[1] + (base["py"] - y - was[1]) * fy,
+                          "pw": base["pw"] * fx, "ph": base["ph"] * fy}
         self.floatingChanged.emit()
 
     def clear_floating(self, redraw=None):

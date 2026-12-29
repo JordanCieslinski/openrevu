@@ -262,25 +262,41 @@ Item {
         }
     }
 
-    // Text is typed where it will appear.
+    // Text is typed where it will appear, at the size, in the colour and with the wrapping it will have. It is
+    // laid out large and scaled down, because a font size on screen can only be a whole number.
     Loader {
         active: root.edit.active
         sourceComponent: TextArea {
+            id: typed
+            readonly property real fine: 8          // screen units per point before scaling
             x: root.edit.px * root.view.zoom - root.view.sx
             y: root.edit.py * root.view.zoom - root.view.sy
-            width: Math.max(120, root.edit.pw * root.view.zoom)
-            height: Math.max(implicitHeight, root.edit.ph * root.view.zoom)
+            width: root.edit.pw * fine
+            height: Math.max(implicitHeight, root.edit.ph * fine)
+            scale: root.view.zoom / fine
+            transformOrigin: Item.TopLeft
             text: root.edit.text || ""
-            font.pixelSize: Math.max(12, 12 * root.view.zoom)
+            font.family: Qt.platform.os === "osx" ? "Helvetica" : "Arial"
+            font.pixelSize: Math.round(root.edit.size * fine)
+            font.kerning: false
+            font.hintingPreference: Font.PreferNoHinting
             wrapMode: TextEdit.Wrap
-            padding: Theme.half
-            color: Theme.paperInk
+            leftPadding: root.edit.pad * fine
+            rightPadding: root.edit.pad * fine
+            bottomPadding: root.edit.pad * fine
+            // the page's text sits a touch higher than the screen font's
+            topPadding: (root.edit.pad - 0.05 * root.edit.size) * fine
+            color: root.edit.color || Theme.paperInk
             selectionColor: Theme.accent
             selectedTextColor: Theme.accentInk
             placeholderText: "Type, then click outside"
             placeholderTextColor: Theme.paperSoft
             Accessible.name: "Markup text"
-            background: Rectangle { color: Theme.paper; border.color: Theme.accent; border.width: 1.5 }
+            background: Rectangle {
+                color: root.edit.fill || Theme.paper
+                border.color: Theme.accent
+                border.width: 1.5 / typed.scale
+            }
             onTextChanged: backend.setDraftText(text)
             Component.onCompleted: { forceActiveFocus(); cursorPosition = length }
             Keys.onEscapePressed: backend.cancelText()
