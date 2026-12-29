@@ -300,6 +300,23 @@ class ThumbList(PageList):
         super().resizeEvent(ev)
 
 
+class SheetsTable(W.QTableWidget):
+    """The discipline gives way before the title gets too narrow to read, and comes back when there is room."""
+    TITLE, DISCIPLINE = 2, 3
+    _full = None
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        if self.horizontalHeader().sectionResizeMode(self.DISCIPLINE) != W.QHeaderView.Interactive:
+            return
+        room = self.viewport().width() - 80 - sum(self.columnWidth(c) for c in range(self.columnCount())
+                                                  if c not in (self.TITLE, self.DISCIPLINE))
+        want = self._full or self.columnWidth(self.DISCIPLINE)
+        width = min(want, max(40, room))
+        self._full = want if width < want else None
+        self.setColumnWidth(self.DISCIPLINE, width)
+
+
 class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, SearchUi, BookmarkUi, ArrangeUi, AidsUi, SequenceUi,
            W.QMainWindow):
     active_canvas_changed = QtCore.pyqtSignal()     # Main.cv is another canvas, or none
@@ -616,7 +633,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self._add_panel(self.left_tabs, lw, "Layers", "layers")
         shw = W.QWidget()
         shl = W.QVBoxLayout(shw)
-        self.sheets_table = W.QTableWidget(0, 5)
+        self.sheets_table = SheetsTable(0, 5)
         self.sheets_table.setHorizontalHeaderLabels(["Page", "Sheet", "Title", "Discipline", "Rev"])
         self.sheets_table.verticalHeader().hide()
         self._plain_table(self.sheets_table, stretch=2)

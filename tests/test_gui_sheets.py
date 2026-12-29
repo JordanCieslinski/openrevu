@@ -150,6 +150,21 @@ def test_the_panel_is_widened_so_every_column_is_visible(app, tmp_path):
     assert not w.sheets_table.horizontalScrollBar().isVisible()                    # and when the panel is narrow
 
 
+def test_a_narrow_sheet_list_shortens_the_discipline_not_the_title(app, tmp_path):
+    w = Main(make_set(tmp_path / "set.pdf", SET_V1)); w.resize(1400, 900); w.show(); app.processEvents()
+    w.show_panel("Sheets"); app.processEvents(); app.processEvents()
+    t = w.sheets_table
+    t.setParent(None); t.show()                                    # any width, whatever the panel around it needs
+    seen = {}
+    for width in (500, 300, 245, 500):
+        t.resize(width, 300); app.processEvents()
+        seen[width] = t.columnWidth(3)
+        assert not t.horizontalScrollBar().isVisible(), width
+        assert t.columnWidth(2) >= (80 if width > 250 else 40)
+    assert seen[245] < seen[300] <= seen[500] == 96
+    t.close()
+
+
 def test_compare_asks_for_the_password_of_the_new_version(win, tmp_path, monkeypatch):
     from openrevu.core import Document as D
     w = win
