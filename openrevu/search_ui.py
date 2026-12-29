@@ -300,7 +300,7 @@ class SearchUi:
             if view is None:
                 return self.statusBar().showMessage("That PDF has been closed. Search again.")
             self.show_canvas(view)
-        elif self.split_open and self.doc is not self._hits_doc:
+        elif self.many_panes and self.doc is not self._hits_doc:
             return self.statusBar().showMessage("These results are from another PDF. Press Enter to search this one.")
         if self.cv is None or p >= self.doc.page_count:
             return

@@ -633,6 +633,7 @@ class MarkupsPanel(W.QWidget):
             self._redraw(doc)
 
     def _redraw(self, doc):
+        drawn = False               # the views after the first share what it renders
         for cv in self.win.canvases():
             if cv.doc is doc:
                 if doc.hidden:          # nothing that cannot be seen stays selected
@@ -641,7 +642,8 @@ class MarkupsPanel(W.QWidget):
                             if m.xref not in unseen.setdefault(m.page_no, doc.hidden.xrefs(m.page_no))]
                     if len(kept) != len(cv.selection):
                         cv._set_selection(kept)
-                cv.invalidate()
+                cv.invalidate(shared=drawn)
+                drawn = True
         self.win._show_hidden_state()
 
     # ---------- menus ----------

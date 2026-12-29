@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import weakref
 from math import dist, sqrt
 
 import pymupdf as fitz  # PyMuPDF
@@ -59,6 +60,14 @@ SNAP_TOOLS = POLY_TOOLS | ANGLE_TOOLS | POINT_TOOLS | {'Sequence', 'Dimension', 
     | CUTOUT_TOOLS | SKETCH_TOOLS | {'Fill'}
 
 
+class Rendered:
+    """A page picture, shared by the views of a document that show it alike. `area` is its place in the scene."""
+
+    def __init__(self, pixmap, x, y, ratio):
+        self.pixmap, self.x, self.y = pixmap, x, y
+        self.width, self.height = pixmap.width() / ratio, pixmap.height() / ratio
+
+
 class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureShapes, CountTool, FillOps,
              W.QGraphicsView):
     snap_changed = QtCore.pyqtSignal(bool)
@@ -74,6 +83,7 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
     form_changed = QtCore.pyqtSignal()     # a form value was filled in
     file_requested = QtCore.pyqtSignal(str, int)   # open a PDF that a link names, at this page
     numbering = sequences.Numbering()       # of the Sequence tool
+    main = None                             # the main window, when a view belongs to one
     field_mode_changed = QtCore.pyqtSignal()
     field_drawn = QtCore.pyqtSignal(str, int, object)     # kind, page, visual rect of a new field
     field_moved = QtCore.pyqtSignal(object, object)       # Field, new visual rect
@@ -114,6 +124,8 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         self._rects: list[QtCore.QRectF] = []
         self._pix: dict[int, W.QGraphicsPixmapItem] = {}
         self._detail: dict[int, W.QGraphicsPixmapItem] = {}
+        self._held: dict = {}                  # (layer, page) -> the Rendered that an item shows
+        self._dpr = 0.0
         self._overlay: list = []
         self._hits: list = []
         self._hit_items: list = []
@@ -195,6 +207,7 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         self.scene().clear()
         self._pix.clear()
         self._detail.clear()
+        self._held.clear()
         self._overlay.clear()
         self._hit_items.clear()
         self._rects = []
@@ -234,6 +247,10 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         for i in self._pix.keys() - want:
             self._drop_page(i)
         dpr = max(1.0, self.devicePixelRatioF())
+        if dpr != self._dpr:                       # another screen: what was rendered is too coarse or too fine
+            self._dpr = dpr
+            for i in list(self._pix):
+                self._drop_page(i)
         for i in want:
             page = self._rects[i]
             pixels = page.width() * page.height() * dpr ** 2
@@ -258,27 +275,58 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         clip = fitz.Rect(*self._to_pdf(i, area.topLeft()), *self._to_pdf(i, area.bottomRight()))
         if old:
             self.scene().removeItem(old)
-        self._detail[i] = self._add_pixmap(i, self.zoom * dpr, 2, clip)
+        self._held.pop((2, i), None)
+        self._detail[i] = self._add_pixmap(i, self.zoom * dpr, 2, clip, seen)
 
-    def _add_pixmap(self, i, scale, layer, clip=None):
-        pix = render_page(self.doc, i, scale, clip, dim=self.aids.dim, thick=self.aids.thick)
-        img = QtGui.QImage(pix.samples_mv, pix.width, pix.height, pix.stride, QtGui.QImage.Format_RGB888)
-        qpix = QtGui.QPixmap.fromImage(img.copy())
+    def _render_key(self, i, scale, layer):
+        """What a picture depends on, apart from the part of the page it shows."""
+        d = self.doc
+        return (d.generation, d.revision, getattr(d, "_render_epoch", 0), d.hidden, i, layer, round(scale, 5),
+                round(scale / self.zoom, 4), self.aids.dim, self.aids.thick)
+
+    def _add_pixmap(self, i, scale, layer, clip=None, seen=None):
+        """Put a picture of page `i` in the scene: one that another view of the document made, if it covers
+        `seen` (the part that shows; the whole page without `clip`), else a new one."""
+        shared = getattr(self.doc, "_renders", None)
+        if shared is None:
+            shared = self.doc._renders = weakref.WeakValueDictionary()
         ratio = scale / self.zoom
-        qpix.setDevicePixelRatio(ratio)
-        item = self.scene().addPixmap(qpix)
+        key = self._render_key(i, scale, layer)
+        made = None
+        if clip is None:
+            made = shared.get(key)
+        else:
+            origin = self._rects[i].topLeft()
+            for k, r in list(shared.items()):
+                if k[:-1] == key and QtCore.QRectF(origin.x() + r.x / ratio, origin.y() + r.y / ratio,
+                                                   r.width, r.height).contains(seen):
+                    made = r
+                    break
+        if made is None:
+            pix = render_page(self.doc, i, scale, clip, dim=self.aids.dim, thick=self.aids.thick)
+            img = QtGui.QImage(pix.samples_mv, pix.width, pix.height, pix.stride, QtGui.QImage.Format_RGB888)
+            qpix = QtGui.QPixmap.fromImage(img.copy())
+            qpix.setDevicePixelRatio(ratio)
+            made = Rendered(qpix, pix.x, pix.y, ratio)
+            shared[key if clip is None else (*key, (pix.x, pix.y, pix.width, pix.height))] = made
+        self._held[layer, i] = made
+        item = self.scene().addPixmap(made.pixmap)
         # MuPDF rounds the clip out to integer device pixels. Use its actual origin.
-        item.setPos(self._rects[i].topLeft() + QtCore.QPointF(pix.x, pix.y) / ratio)
+        item.setPos(self._rects[i].topLeft() + QtCore.QPointF(made.x, made.y) / ratio)
         item.setZValue(layer)
         return item
 
     def _drop_page(self, i):
-        for cache in (self._pix, self._detail):
+        for layer, cache in ((1, self._pix), (2, self._detail)):
             if i in cache:
                 self.scene().removeItem(cache.pop(i))
+                self._held.pop((layer, i), None)
 
-    def invalidate(self, pages=None):
-        """Re-render pages (all if None) after an edit."""
+    def invalidate(self, pages=None, *, shared=False):
+        """Re-render pages (all if None) after an edit. `shared`: another view of the document has already
+        rendered it since the change, so its pictures may be used."""
+        if not shared:
+            self.doc._render_epoch = getattr(self.doc, "_render_epoch", 0) + 1
         self._snap_index = self._snap_page = None
         self._clear_cue()
         if self._wheel_zoom:
@@ -334,7 +382,7 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
                 self.reload()
                 self._stay_on(old, page, offset)
             else:
-                self.invalidate(pages)
+                self.invalidate(pages, shared=True)
                 found = {}
                 for pno in {pno for pno, _ in keys}:
                     found.update({(pno, m.xref): m for m in self.doc.markups(page_no=pno)})

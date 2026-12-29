@@ -454,7 +454,7 @@ def test_move_a_tab_to_the_other_pane(win, pdfs):
     left, right = win.tabs, win._second
     assert win.split_open and right.canvas() is cv and win.cv is cv and left.count() == 1
     assert [a.text() for a in win.build_tab_menu(cv).actions() if a.text()] == [
-        "Move to other pane", "Show in both panes", "Close tab"]
+        "Move to other pane", "Show in both panes", "Move tab to a new window", "Close tab"]
     win.show_in_other_pane(cv)                                      # both panes
     pump()
     assert len(win.canvases_for(cv.doc)) == 2 and win.pane is left
@@ -634,11 +634,11 @@ def test_an_edit_renders_only_what_is_shown(win, monkeypatch):
     rendered = []
     real = win.doc.render
     monkeypatch.setattr(win.doc, "render", lambda i, *x, **k: rendered.append(i) or real(i, *x, **k))
-    holding = (0 in a._pix) + (0 in b._pix)
+    assert 0 in a._pix
     a.doc.add_rect(0, (10, 10, 50, 50))
     a.invalidate([0])
     pump()
-    assert rendered == [0] * holding                    # the changed page, once for each view that holds it
+    assert rendered == [0]                              # the changed page, once: the views share the picture
 
 
 # ---------- the rest of the program ----------

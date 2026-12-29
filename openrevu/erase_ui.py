@@ -8,7 +8,7 @@ from .layers_ui import confirm_signed
 
 
 def erase_area(cv, pno, points):
-    win = cv.window()
+    win = cv.main or cv.window()
     if not confirm_signed(win, "Erase content"):
         return cv.invalidate([pno])
     try:

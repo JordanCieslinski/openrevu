@@ -92,7 +92,6 @@ class Views:
 
     def __init__(self, window, menu):
         self.window, self.presentation = window, None
-        self._maximized = False
         layouts = menu.addMenu("Page layout")
         group = W.QActionGroup(window)
         self.layout_actions = {}
@@ -111,6 +110,7 @@ class Views:
     def sync(self):
         cv = self.window.cv
         self.layout_actions[cv.page_layout if cv else "single"].setChecked(True)
+        self.full.setChecked(self.window.dialog_parent().isFullScreen())
 
     def set_layout(self, mode):
         if self.window._need_doc():
@@ -118,16 +118,19 @@ class Views:
         self.sync()
 
     def toggle_full_screen(self):
-        if self.window.isFullScreen():
-            self.leave_full_screen()
+        """Of the window that is being worked in."""
+        window = self.window.dialog_parent()
+        if window.isFullScreen():
+            self.leave_full_screen(window)
         else:
-            self._maximized = self.window.isMaximized()
-            self.window.showFullScreen()
+            window._maximized = window.isMaximized()
+            window.showFullScreen()
             self.full.setChecked(True)
 
-    def leave_full_screen(self):
-        if self.window.isFullScreen():
-            self.window.showMaximized() if self._maximized else self.window.showNormal()
+    def leave_full_screen(self, window=None):
+        window = window or self.window
+        if window.isFullScreen():
+            window.showMaximized() if getattr(window, "_maximized", False) else window.showNormal()
         self.full.setChecked(False)
 
     def present(self):
@@ -144,5 +147,9 @@ class Views:
                 cv.setFocus()
 
         view.closed.connect(done)
+        host = cv.window()                          # on the monitor of the window it was asked from
+        screen = W.QApplication.screenAt(host.frameGeometry().center())
+        if screen is not None:
+            view.setGeometry(screen.geometry())
         view.showFullScreen()
         view.setFocus()

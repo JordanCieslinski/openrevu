@@ -105,7 +105,27 @@ Point to an icon to see its name and shortcut.
 - Two views of one PDF are one document: one undo history and one saved state. A change made on one side shows on the other.
 - With **Sync pan and zoom** ticked, both panes move together and keep their page offset, so page 1 beside page 3 stays that way. Going to a page (page bar, thumbnails, bookmarks) moves only that pane and sets a new offset. When a whole set nearly fits on screen, zoom in for the two panes to show different sheets.
 - Tab titles name the sheet shown.
-- Closing the split closes no file: tabs from the second pane move to the first. Closing a tab asks to save only when it is the last view of a changed document.
+- Closing the split closes no file: tabs from the other panes move to the first. Closing a tab asks to save only when it is the last view of a changed document.
+
+### More than two panes
+
+- **View > Split view > Split this pane side by side** and **Split this pane top and bottom** divide the active pane. There can be up to 16. Drag a divider to size them. A pane that would become too small is not split.
+- **Close this pane**, or the **x** at the right of a pane, moves its tabs to the pane beside it. **Close split** (**F6**) leaves one pane. No file is closed.
+- Drag a tab onto another pane, or right-click it for **Move tab to next pane** or **Show in next pane too**.
+- With more than two panes each has its own **Sync pan and zoom** box; the ticked panes move together. **View > Split view** has **Sync all panes** and **Sync no panes**.
+
+### Detached windows
+
+- Right-click a tab and choose **Move tab to a new window**, or drag the tab out of the window, for example onto a second monitor. The window has its own drawing tools and page bar, and can itself be split.
+- The panels, menus, properties and Markups List of the main window follow the window or pane you used last. Keyboard shortcuts work in both. Clicking a panel or menu of the main window does not change which drawing they act on; clicking its drawing or a tab does.
+- **Move back** (top right of the window, also in the tab menu) returns the tabs. Closing the window asks about unsaved changes as closing a tab does, unless the document is also open elsewhere. Quitting asks about every changed document first; **Cancel** leaves everything as it was.
+- A detached window is independent: minimise the main window and it stays. Closing the main window closes it too, after asking about unsaved changes.
+- On a Mac the menu bar at the top of the screen acts on the window you used last. Most dialogs open over the main window, and messages appear in its status bar.
+
+### Coming back to an arrangement
+
+- If you quit with more than one pane or with a detached window, starting OpenRevu without naming a file opens the same files in the same places. Files that have moved are left out and named in the status bar. A window from a monitor that is no longer connected opens on the main screen. PDFs that were never saved are not reopened.
+- A profile keeps the shape of the panes and windows but no file names. Choosing it arranges the PDFs that are open and closes none.
 
 ## Page layout, full screen and presentation
 
@@ -140,7 +160,7 @@ The main toolbar stays focused on drawing. These tools appear in menus or when y
 | Edit a selection | **Ctrl/Shift-click** to add or remove items, or drag from empty space with Shift held. **Ctrl+A** selects the current page. Nudge with arrows (Shift for a larger step). |
 | Group or align | **Ctrl+G** groups on the page; **Ctrl+Shift+G** ungroups. Right-click a selection for alignment and distribution. Properties refer to the primary markup. |
 | Reshape | Select a line or polygon and drag a vertex. Alt-click a segment to insert a vertex or a handle to remove one where supported. |
-| Split view | **Ctrl+2** splits side by side, **Ctrl+H** top and bottom (**Ctrl+Shift+H** on a Mac); **F6** opens or closes the split. See [Split view](#split-view). |
+| Split view | **Ctrl+2** splits side by side, **Ctrl+H** top and bottom (**Ctrl+Shift+H** on a Mac); **F6** opens or closes the split. More panes and detached windows are under **View > Split view** and the tab menu. See [Split view](#split-view). |
 | Count repeated symbols | **Measure → Find and count symbols**. Box one symbol, choose pages and sensitivity, review candidates and apply the checked counts in one undo step. Use symbols of the same size. Turned (90° steps) and mirrored symbols are found when ticked, and the search can be limited to a region you drag. |
 | Estimate quantities | **Measure → Takeoff & estimates**, also available from the Measurements panel. |
 | Organize projects | **File → Projects & revisions** opens or creates a local `.orproj` catalog. |

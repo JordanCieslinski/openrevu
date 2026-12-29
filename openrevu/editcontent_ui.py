@@ -61,7 +61,7 @@ def _say(cv, text):
 
 def _apply(cv, pno, call):
     """Run one change to the page, after the question for signed files, and show the result."""
-    if not confirm_signed(cv.window(), "Edit page content"):
+    if not confirm_signed(cv.main or cv.window(), "Edit page content"):
         return draw(cv)
     try:
         result = call()

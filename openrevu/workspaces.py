@@ -7,7 +7,7 @@ import json
 
 from PyQt5 import QtCore, QtWidgets as W
 
-from . import shortcuts
+from . import arrangement, shortcuts
 from .page_tools_ui import save_name
 
 MAX_BYTES = 512_000
@@ -78,6 +78,11 @@ def _use(window, profile):
         except (OSError, ValueError) as e:
             problems.append(f'The Tool Chest sets could not be changed: {e}.')
         window._refresh_chest()
+    if 'panes' in profile:
+        try:
+            arrangement.apply_layout(window, arrangement.check(json.loads(profile['panes'])))
+        except (ValueError, TypeError, RecursionError):
+            problems.append('The panes of this profile could not be read.')
     return ' '.join(problems)
 
 
@@ -90,7 +95,8 @@ def capture(window):
                    width=cv.width if cv else window.w_width.value(),
                    opacity=cv.opacity if cv else window.w_opacity.value(), keep=window.act_keep.isChecked()),
         shortcuts=window.shortcuts.changes(window.shortcuts.current()),
-        hidden_sets=[chest.set_name(s) for s in chest.order if chest.get(s, 'hidden', False)])
+        hidden_sets=[chest.set_name(s) for s in chest.order if chest.get(s, 'hidden', False)],
+        panes=json.dumps(arrangement.describe(window, files=False)))
 
 
 def _name(text):
@@ -105,8 +111,19 @@ def _name(text):
 def export(window, name, path):
     profile = dict(window.prefs.get('workspaces', {})[name])
     profile['state'] = base64.b64encode(bytes(profile['state'])).decode('ascii')
+    if 'panes' in profile:
+        profile['panes'] = json.loads(profile['panes'])
     with open(path, 'w', encoding='utf-8') as f:
         json.dump({'openrevu_profile': 1, 'name': name, **profile}, f, indent=1, ensure_ascii=False)
+
+
+def _without_files(shape):
+    """A profile arranges what is open: it never opens a file, whatever one from elsewhere names."""
+    nodes = [shape['panes'], *(w['panes'] for w in shape['windows'])]
+    while nodes:
+        node = nodes.pop()
+        node.pop('tabs', None)
+        nodes += node.get('panes', [])
 
 
 def read(window, path):
@@ -152,6 +169,10 @@ def read(window, path):
             if not isinstance(names, list) or len(names) > 500 or not all(isinstance(n, str) for n in names):
                 raise bad
             profile['hidden_sets'] = [n[:200] for n in names]
+        if 'panes' in raw:
+            shape = arrangement.check(raw['panes'])
+            _without_files(shape)
+            profile['panes'] = json.dumps(shape)
         return _name(raw['name']), profile
     except (KeyError, TypeError, UnicodeDecodeError, RecursionError, OverflowError):
         raise bad from None

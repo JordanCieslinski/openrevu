@@ -748,7 +748,7 @@ def side_by_side(window, old, old_page, new, new_page):
     cv_new = show_document(window, new)
     if cv_old is None or cv_new is None:
         return
-    if not window.split_open:
+    if not window.many_panes:
         window.show_in_other_pane(cv_new, move=True)          # old on the left, new on the right
     elif window.pane_of(cv_old) is window.pane_of(cv_new):
         window.show_in_other_pane(cv_new, move=True)
@@ -761,6 +761,10 @@ def side_by_side(window, old, old_page, new, new_page):
                 return
             window.pane_of(cv).setCurrentWidget(cv)
             views.append((cv, page))
+        for cv, _page in views:                               # the two move together, whatever was ticked
+            box = window.pane_of(cv).sync_box
+            if box is not None and not box.isHidden() and not box.isChecked():
+                box.setChecked(True)
         window.view_link.busy = True
         try:
             for cv, page in views:

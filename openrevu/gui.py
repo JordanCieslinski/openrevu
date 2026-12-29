@@ -10,7 +10,7 @@ import time
 import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W, sip
 
-from . import __version__
+from . import __version__, arrangement
 from .glass import BUTTON, GlassOverlay, RailBar, add_glass_action, pref_on, round_menu  # noqa: F401  (add_glass_action re-exported)
 from .appearance import HistoryCanvas as Canvas, install, prepare, tool_icon
 from .icons import MEASURE_TOOLS
@@ -26,6 +26,7 @@ from .mcp_bridge import McpBridge
 from .page_panel import PageList, PageOpsUi
 from .print_ui import run_print
 from .stamp_library import StampLibrary
+from .detached import Detached
 from .split_view import SplitView
 from .list_ui import ListActions
 from .markup_edit import MarkupEdit
@@ -329,7 +330,7 @@ class SheetsTable(W.QTableWidget):
         self.setColumnWidth(self.DISCIPLINE, width)
 
 
-class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, SearchUi, BookmarkUi, ArrangeUi, AidsUi, SequenceUi,
+class Main(ChestOps, SplitView, Detached, DocumentOps, FormOps, MarkupEdit, ListActions, SearchUi, BookmarkUi, ArrangeUi, AidsUi, SequenceUi,
            W.QMainWindow):
     active_canvas_changed = QtCore.pyqtSignal()     # Main.cv is another canvas, or none
 
@@ -357,9 +358,10 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self.stack.addWidget(self.start)
         self.stack.addWidget(self._init_split())        # self.tabs, the first pane
         self.setCentralWidget(self.stack)
-        self.start.open_requested.connect(self.open_dialog)
-        self.start.images_requested.connect(self.new_from_images)
-        self.start.file_requested.connect(self.open)
+        # the start page is the main window's, whichever pane was active
+        self.start.open_requested.connect(lambda: self.set_active_pane(self._current) and self.open_dialog())
+        self.start.images_requested.connect(lambda: self.set_active_pane(self._current) and self.new_from_images())
+        self.start.file_requested.connect(lambda p: self.set_active_pane(self._current) and self.open(p))
         self._build_panels()
         self._build_menus()
         self._build_toolbars()
@@ -500,7 +502,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
             cv.commit_text()
         if cv is None or cv.forms.commit():
             return True
-        W.QMessageBox.warning(self, "Form field", plain(cv.last_form_error or "That value was not accepted."))
+        W.QMessageBox.warning(self.dialog_parent(), "Form field", plain(cv.last_form_error or "That value was not accepted."))
         return False
 
     def _need_doc(self) -> bool:
@@ -513,7 +515,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         """Run a document operation. Show errors in a dialog and refresh the window."""
         if structural and getattr(self, 'peer_dialog', None) and self.peer_dialog.cv \
                 and self.peer_dialog.cv.doc is self.doc:
-            W.QMessageBox.information(self, 'Peer review', 'Disconnect the review before changing the page layout.')
+            W.QMessageBox.information(self.dialog_parent(), 'Peer review', 'Disconnect the review before changing the page layout.')
             return None
         if not self.commit_form():
             return None
@@ -521,7 +523,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         try:
             r = fn(*a, **kw)
         except ERRORS as e:
-            W.QMessageBox.warning(self, "OpenRevu", plain(str(e)))
+            W.QMessageBox.warning(self.dialog_parent(), "OpenRevu", plain(str(e)))
             if self.cv.doc.generation != gen:      # the failed operation was rolled back: the page objects are new
                 self.cv.reload()
                 self._after_change()
@@ -537,22 +539,23 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
 
     def _sync_central(self):
         docks = (self.left_dock, self.right_dock, self.d_markups)
+        any_open = bool(self.canvases())                        # in this window or another
         if hasattr(self, "props_bar"):
-            self.props_bar.setEnabled(bool(self.tabs.count()))  # nothing to edit on the start page
-        if self.tabs.count():
-            self.stack.setCurrentIndex(1)
+            self.props_bar.setEnabled(any_open)                 # nothing to edit on the start page
+        self.stack.setCurrentIndex(1 if self.split_open or self.tabs.count() else 0)
+        if any_open:
             if getattr(self, "_saved_dock_vis", None):  # bring the panels back after the start page
                 for d, vis in zip(docks, self._saved_dock_vis):
                     d.setVisible(vis)
                 self._saved_dock_vis = None
         else:
-            self.stack.setCurrentIndex(0)
             if getattr(self, "_saved_dock_vis", None) is None:
                 self._saved_dock_vis = [not d.isHidden() for d in docks]
                 for d in docks:
                     d.hide()
-            self.start.refresh()
             self.setWindowTitle("OpenRevu")
+        if not self.stack.currentIndex():
+            self.start.refresh()
         for pane in self.panes:
             if pane.glass:
                 pane.glass.sync()
@@ -1085,8 +1088,21 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         menu.addSeparator()
         self.act_split = self._act(menu, "Open split", self.toggle_split, "F6")
 
+        menu.addSeparator()
+        for text, way in (("Split this pane side by side", qt.Horizontal),
+                          ("Split this pane top and bottom", qt.Vertical)):
+            self._act(menu, text, lambda w=way: self.split_pane(self.pane, w))
+        self._act(menu, "Close this pane", lambda: len(self.panes_beside(self.pane)) > 1 and self.close_pane())
+        self._act(menu, "Sync all panes", lambda: self.sync_all(True))
+        self._act(menu, "Sync no panes", lambda: self.sync_all(False))
+        menu.addSeparator()
+        self._act(menu, "Move tab to next pane", lambda: self.cv and self.show_in_other_pane(self.cv, move=True))
+        self._act(menu, "Move tab to a new window", lambda: self.cv and self.detach_view(self.cv))
+        self._act(menu, "Move back to the main window", lambda: self.move_back())
+
     def _sync_split_actions(self):
-        self.act_split.setText("Close split" if self.split_open else "Open split")
+        if hasattr(self, "act_split"):
+            self.act_split.setText("Close split" if len(self.panes_beside(self.pane)) > 1 else "Open split")
 
     def _build_forms_menu(self, menu):
         add = menu.addMenu("Add field")
@@ -1149,37 +1165,13 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
 
         # ---- the drawing tools and the zoom/page controls float over the canvas
         self.tabs.glass = GlassOverlay(self, self.tabs)
-        tools = self.glass.tools
-        button = self._bar_button
-
-        for name in ("Select", "Pan", "Lasso"):
-            a = self._make_tool_action(name)
+        self._tool_bar = self.tabs.glass.tools
+        self._tool_bars = []                    # (bar, {group: its button}), one for each window
+        for name in ("Select", "Pan", "Lasso", *(n for names in TOOL_GROUPS.values() for n in names)):
+            a = self.tool_actions[name] = self._make_tool_action(name)
             self.tool_group.addAction(a)
-            self.tool_actions[name] = a
-            tools.add(button(a), None if name == "Select" else 1, a)
         self.tool_actions["Select"].setChecked(True)
-        tools.separator(1)
-        for rank, (title, names) in enumerate(TOOL_GROUPS.items(), 2):
-            btn = W.QToolButton()
-            btn.setPopupMode(W.QToolButton.MenuButtonPopup)
-            btn.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
-            btn.setIconSize(QtCore.QSize(20, 20))
-            btn.setFixedSize(BUTTON + 12, BUTTON)
-            menu = W.QMenu(title, btn)
-            round_menu(menu)
-            for n in names:
-                a = self._make_tool_action(n)
-                self.tool_group.addAction(a)
-                self.tool_actions[n] = a
-                self.tool_to_group[n] = title
-                menu.addAction(a)
-            btn.setMenu(menu)
-            btn.setDefaultAction(self.tool_actions[names[0]])
-            btn.setToolTip(f"{title}: click to use the current tool, or open the list.")
-            btn.setAccessibleName(f"{title} tools")
-            self.group_buttons[title] = btn
-            # Measure is the last to leave the bar: it is what takeoffs need.
-            tools.add(btn, 2 if title == "Measure" else rank + 1, menu.menuAction())
+        self.group_buttons = self._fill_tools(self._tool_bar)
 
         self._build_nav(self.tabs)
         self._activate.watch(self.tabs.glass.nav)
@@ -1256,6 +1248,38 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self._paint_swatch(self.btn_fill, None)
         self._show_tool_options("Select")
 
+    def _fill_tools(self, tools) -> dict:
+        """Put the drawing tools on a bar. Every window has its own bar; they share the actions."""
+        button, groups = self._bar_button, {}
+        for name in ("Select", "Pan", "Lasso"):
+            a = self.tool_actions[name]
+            tools.add(button(a), None if name == "Select" else 1, a)
+        tools.separator(1)
+        for rank, (title, names) in enumerate(TOOL_GROUPS.items(), 2):
+            btn = W.QToolButton()
+            btn.setPopupMode(W.QToolButton.MenuButtonPopup)
+            btn.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
+            btn.setIconSize(QtCore.QSize(20, 20))
+            btn.setFixedSize(BUTTON + 12, BUTTON)
+            menu = W.QMenu(title, btn)
+            round_menu(menu)
+            for n in names:
+                self.tool_to_group[n] = title
+                menu.addAction(self.tool_actions[n])
+            btn.setMenu(menu)
+            current = next((n for n in names if self.tool_actions[n].isChecked()), None)
+            if current is None and title in getattr(self, "group_buttons", {}):
+                used = self.group_buttons[title].defaultAction()
+                current = next((n for n in names if self.tool_actions[n] is used), None)
+            btn.setDefaultAction(self.tool_actions[current or names[0]])
+            btn.setToolTip(f"{title}: click to use the current tool, or open the list.")
+            btn.setAccessibleName(f"{title} tools")
+            groups[title] = btn
+            # Measure is the last to leave the bar: it is what takeoffs need.
+            tools.add(btn, 2 if title == "Measure" else rank + 1, menu.menuAction())
+        self._tool_bars.append((tools, groups))
+        return groups
+
     @staticmethod
     def _bar_button(action):
         b = W.QToolButton()
@@ -1289,7 +1313,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         box.setAccessibleName("Zoom level")
         box.activated.connect(lambda _i: self._zoom_from_box(pane))
         box.lineEdit().editingFinished.connect(lambda: self._zoom_from_box(pane))
-        nav.add(box)
+        nav.add(box, -1)                   # in a very small pane only the page number is left
         zi = command("Zoom in", "zoom-in", f"Zoom in ({native_key('Ctrl+=')})", lambda c: c.set_zoom(c.zoom * 1.25))
         nav.add(button(zi), 3, zi)
         for text, icon, tip, fn in (("Fit width", "fit-width", f"Fit width ({native_key('Ctrl+0')})", lambda c: c.fit_width()),
@@ -1408,10 +1432,11 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
             self._update_status_widgets()
         else:
             self._update_nav(pane)
-        if self.split_open:                                 # the tab names the sheet that shows
+        if self.many_panes:                                 # the tab names the sheet that shows
             title = self._tab_title(cv)
             if pane.tabText(pane.indexOf(cv)) != title:
                 pane.setTabText(pane.indexOf(cv), title)
+                self._title_window(pane)
 
 
     # ---------- tabs / files ----------
@@ -1459,8 +1484,9 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self._add_close_button(pane, i, cv)
         pane.setCurrentIndex(i)
         self._sync_central()
-        if self.split_open:
+        if self.many_panes:
             self._update_titles(d)
+        self._title_window(pane)
         self.refresh_all()
 
         def fit():                                  # start at page width, like Revu
@@ -1485,7 +1511,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         cv.tool_done.connect(self._tool_done)
         cv.tool_ended.connect(lambda: self.set_tool("Select"))
         cv.context_requested.connect(self._canvas_menu)
-        cv.escaped.connect(self.views.leave_full_screen)
+        cv.escaped.connect(lambda c=cv: self.views.leave_full_screen(c.window()))
         cv.form_changed.connect(lambda c=cv: self._form_filled(c))
         cv.file_requested.connect(self.open_at)
         cv.field_mode_changed.connect(self._sync_field_actions)
@@ -1499,6 +1525,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         cv.apply_aids()
         cv.stamp_library, cv.custom_stamp = self.stamp_library, self._custom_stamp
         cv.color, cv.fill, cv.width, cv.opacity = self.color, self.fill_color, self.w_width.value(), self.w_opacity.value()
+        cv.main = self                       # it may stand in another window
         cv.stamp_text, cv.count_group, cv.depth = self._stamp_text, self.w_group.text(), self.w_depth.value()
         count_ui.apply_to(self, cv)
         cv.set_tool(next((n for n, a in self.tool_actions.items() if a.isChecked()), "Select"))
@@ -1549,7 +1576,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         """For a document that is about to close. False: the user kept it open."""
         if not doc.modified:
             return True
-        r = W.QMessageBox.question(self, "Unsaved changes", "Save changes before you close?",
+        r = W.QMessageBox.question(self.dialog_parent(), "Unsaved changes", "Save changes before you close?",
                                    W.QMessageBox.Save | W.QMessageBox.Discard | W.QMessageBox.Cancel)
         if r == W.QMessageBox.Cancel:
             return False
@@ -1574,8 +1601,8 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
             self._remove_view(v)
         self._views_removed()
         self._sync_central()
-        if not self.tabs.count():
-            self._pane_tab_changed(self.tabs)
+        if not self.canvases():
+            self._pane_tab_changed(self.pane)
         return True
 
     def keyPressEvent(self, ev):
@@ -1584,17 +1611,16 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         super().keyPressEvent(ev)
 
     def closeEvent(self, ev):
-        if self.split_open:
-            # Ask about every document before closing any: Cancel leaves the split as it was.
-            for cv in self.documents():
-                if not (all(self.commit_form(v) for v in self.canvases_for(cv.doc)) and self._ask_to_save(cv.doc)):
-                    return ev.ignore()
-                cv.reload()                              # saving renumbered its objects
-            while self.canvases():
-                if not self.close_view(self.canvases()[0], every_view=True, ask=False):
-                    return ev.ignore()
+        # Ask about every document before closing any: Cancel leaves every window as it was.
+        for cv in self.documents():
+            d = cv.doc
+            if not all(self.commit_form(v) for v in self.canvases_for(d)) or not self._ask_to_save(d):
+                return ev.ignore()
+            for v in self.canvases_for(d):
+                v.reload()                                  # saving renumbered its objects
+        self._quitting()
         while self.canvases():
-            if not self.close_view(self.canvases()[0], every_view=True):
+            if not self.close_view(self.canvases()[0], every_view=True, ask=False):
                 return ev.ignore()
         self.mcp.stop()
         self.views.leave_full_screen()                  # the saved layout is the windowed one
@@ -1607,13 +1633,12 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
             ev.acceptProposedAction()
 
     def dropEvent(self, ev):
-        at = self.mapToGlobal(ev.pos())
-        for pane in self.panes:                          # a file dropped on a pane opens there
-            if pane.rect().contains(pane.mapFromGlobal(at)):
-                self.set_active_pane(pane)
-        for u in ev.mimeData().urls():
-            if u.toLocalFile().lower().endswith(".pdf"):
-                self.open(u.toLocalFile())
+        self.set_active_pane(self._current)
+        self.drop_files(self, self.mapToGlobal(ev.pos()), ev.mimeData().urls())
+
+    def _quitting(self):
+        """Every question was answered: the arrangement is still whole."""
+        arrangement.save_session(self)
 
     def _save(self, d: Document, *, save_as=False, path=None, write=None) -> bool:
         """`write(path, force=)` replaces the plain save (used to add or remove protection)."""
@@ -1626,7 +1651,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         try:
             while True:
                 if not path:
-                    path, _ = W.QFileDialog.getSaveFileName(self, "Save As" if save_as else "Save",
+                    path, _ = W.QFileDialog.getSaveFileName(self.dialog_parent(), "Save As" if save_as else "Save",
                                                             d.suggested_path or "", "PDF (*.pdf)")
                     if not path:
                         return False
@@ -1635,7 +1660,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
                     write(path, force=force)
                     break
                 except FileChangedError as error:
-                    box = W.QMessageBox(self)
+                    box = W.QMessageBox(self.dialog_parent())
                     box.setWindowTitle("Digitally signed PDF" if error.signed else "File changed on disk")
                     box.setIcon(W.QMessageBox.Warning)
                     box.setTextFormat(QtCore.Qt.PlainText)
@@ -1655,7 +1680,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
                 self._update_titles(d)
                 self.prefs.add_recent(path)
         except ERRORS as e:
-            W.QMessageBox.warning(self, "Save failed", str(e))
+            W.QMessageBox.warning(self.dialog_parent(), "Save failed", str(e))
             return False
         self._autosave_rev.pop(d.recovery_id, None)
         self.statusBar().showMessage(("Saved. " + notice) if notice else "Saved")
@@ -1726,7 +1751,8 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
             self.tool_actions[name].setChecked(True)
         grp = self.tool_to_group.get(name)
         if grp:
-            self.group_buttons[grp].setDefaultAction(self.tool_actions[name])
+            for _bar, buttons in self._tool_bars:
+                buttons[grp].setDefaultAction(self.tool_actions[name])
         for w in self.canvases():
             w.set_tool(name)
         self._show_tool_options(name)
@@ -1801,7 +1827,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         """A value was written in `cv`, which need not be the tab in front any more."""
         # while tabs switch, the current index is already the new one and the current widget still the old one
         if (cv is self.cv and self.pane.indexOf(cv) == self.pane.currentIndex()) \
-                or (cv is not self.cv and self.split_open and cv.doc is self.doc):
+                or (cv is not self.cv and self.many_panes and cv.doc is self.doc):
             self._after_change()
         else:
             self._update_titles(cv.doc)
@@ -1994,7 +2020,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self.refresh_markups()
         self._load_props()
         self._update_status_widgets()
-        if self.split_open:
+        if self.many_panes:
             self._update_titles()
         elif self.cv:
             self._update_titles(self.doc)
@@ -2466,6 +2492,9 @@ def selftest() -> int:
     return 0
 
 
+QUIT_EVENT = 20                  # QEvent::Quit, which PyQt5 does not name
+
+
 class FileOpener(QtCore.QObject):
     """macOS hands over files opened in Finder as events, not as arguments."""
 
@@ -2474,6 +2503,12 @@ class FileOpener(QtCore.QObject):
         self.window = window
 
     def eventFilter(self, obj, ev):
+        # Quitting from the Dock or at logout closes window by window: ask for all of them at once instead,
+        # so that Cancel leaves every window where it was.
+        if int(ev.type()) == QUIT_EVENT and obj is W.QApplication.instance() and self.window._windows:
+            if not self.window.close():
+                ev.ignore()
+                return True
         if ev.type() == QtCore.QEvent.FileOpen and ev.file():
             path = ev.file()
             QtCore.QTimer.singleShot(0, lambda: self.window.open(path))
@@ -2500,5 +2535,10 @@ def main(argv=None):
     for extra in argv[2:]:
         win.open(extra)
     win.show()
-    QtCore.QTimer.singleShot(300, win.offer_recovery)     # after the window is on screen
+    def startup():                                       # after the window is on screen
+        win.offer_recovery()
+        if len(argv) < 2:
+            arrangement.restore_session(win)
+
+    QtCore.QTimer.singleShot(300, startup)
     return app.exec_()

@@ -506,7 +506,7 @@ class GlassOverlay(QtCore.QObject):
 
     def refresh(self):
         cv = self._live_canvas()
-        if cv is None:
+        if cv is None or not self.area.isAncestorOf(cv.viewport()):    # it has moved to another pane: mapTo would crash
             return
         start = self._last = time.perf_counter()
         opaque, name = self.opaque, theme_name()

@@ -80,7 +80,7 @@ read, and some only as summaries, so this list can miss features or details.
 | Dim the drawing, grid, rulers, snapping | Yes | Lines can be shown thicker, not thinner |
 | Split view | Yes | Two editable panes, side by side or top and bottom, with their own tabs; synced pan and zoom keeps a page offset |
 | Sync pan and zoom | Yes | |
-| More than two splits, detached windows | Later | Revu allows 16 |
+| More than two splits, detached windows | Yes | Up to 16 panes, nested; a tab can move to its own window for a second monitor. Kept in the session and in profiles. Not tried on a Mac or on a real second monitor |
 | Side-by-side pages, full screen, presentation | Yes | Not yet tried on a Mac display |
 
 ## Stamps and signatures

@@ -210,7 +210,7 @@ class FillSession(QtCore.QObject):
         cv.view_changed.connect(self.place)
         cv.repainted.connect(self.validate)
         cv.reloaded.connect(self.validate)
-        window = cv.window()
+        window = cv.main or cv.window()
         if hasattr(window, "active_canvas_changed"):
             window.active_canvas_changed.connect(self.place)
         self.say(MODES[0][2])
@@ -223,7 +223,7 @@ class FillSession(QtCore.QObject):
         for signal, slot in ((self.cv.view_changed, self.place), (self.cv.repainted, self.validate),
                              (self.cv.reloaded, self.validate)):
             signal.disconnect(slot)
-        window = self.cv.window()
+        window = self.cv.main or self.cv.window()
         if hasattr(window, "active_canvas_changed"):
             try:
                 window.active_canvas_changed.disconnect(self.place)
@@ -240,7 +240,7 @@ class FillSession(QtCore.QObject):
         bar, view = self.bar, self.cv.viewport().geometry()
         if sip.isdeleted(bar):
             return
-        window = self.cv.window()
+        window = self.cv.main or self.cv.window()
         bar.setVisible(getattr(window, "cv", self.cv) is self.cv or bool(self.items or self.walls))
         bar.fit()
         if bar.moved_to is None:
