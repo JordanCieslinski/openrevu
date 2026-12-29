@@ -22,6 +22,7 @@ def pump(ms=80):
 def make(monkeypatch, tmp_path):
     monkeypatch.setattr(glass, '_os_setting', False)       # never depend on this computer's settings
     app = W.QApplication.instance() or W.QApplication([])
+    app.setStyle('Fusion')                                 # as main() does; the Mac style is never used
     original = app.palette(), app.property('openrevu-theme')
     created = []
 
