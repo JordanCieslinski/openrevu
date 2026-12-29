@@ -34,7 +34,7 @@ from .markups_list import MarkupsPanel
 from .projects import open_project
 from .peer_ui import open_review
 from .visual_search import start_search
-from . import count_ui, quantities, quantity_ui
+from . import count_ui, docs_ui, quantities, quantity_ui
 from .toolchest import ToolChest
 from .chest_ui import ChestOps
 
@@ -44,7 +44,7 @@ TOOL_GROUPS = {
                "CloudPlus", "Dimension", "Pen", "Eraser", "Painter"],
     "Text & Review": ["Text", "Callout", "Note", "Highlight", "Highlighter", "Underline", "Strikeout", "Squiggly"],
     "Stamp & Sign": ["Stamp", "Signature", "Redact"],
-    "Insert": ["Image", "Snapshot", "CopyText", "Link"],
+    "Insert": ["Image", "Snapshot", "CopyText", "Link", "Attach", "Flag"],
     "Measure": ["Calibrate", "Length", "Polylength", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
                 "WallArea",
                 "Diameter", "Radius", "Radius3", "Angle", "Count", "CutPolygon", "CutRect", "CutEllipse",
@@ -56,7 +56,8 @@ LABELS = {"CopyText": "Copy text", "RectArea": "Rectangle area", "EllipseArea": 
           "Painter": "Format painter", "Radius": "Radius (centre, edge)", "Radius3": "Radius (three points)",
           "CutPolygon": "Cutout polygon", "CutRect": "Cutout rectangle", "CutEllipse": "Cutout ellipse",
           "SketchRect": "Sketch rectangle to scale", "WallArea": "Wall area", "SketchEllipse": "Sketch ellipse to scale",
-          "SketchLine": "Sketch line to scale", "SketchPolygon": "Sketch polygon to scale"}
+          "SketchLine": "Sketch line to scale", "SketchPolygon": "Sketch polygon to scale",
+          "Attach": "File attachment", "Flag": "Page flag"}
 SHORTCUTS = {"Select": "V", "Pan": "H", "Rectangle": "R", "Ellipse": "E", "Line": "L", "Arrow": "A",
              "Polyline": "Y", "Cloud": "C", "Pen": "P", "Text": "T", "Callout": "O", "Note": "N",
              "Highlight": "I", "Stamp": "S", "Length": "M", "Count": "K", "Fill": "F",
@@ -94,6 +95,8 @@ TOOL_HINTS = {
     "Image": "Click or drag on the page. You choose the picture next.",
     "Snapshot": "Drag a region. OpenRevu copies it to the clipboard as a picture.",
     "Link": "Drag a region. Then enter a web address or a page number.",
+    "Attach": "Click where the paperclip goes. You choose the file next.",
+    "Flag": "Click to place a numbered flag. Document > Flags steps through them.",
     "CopyText": "Drag over text. OpenRevu copies it to the clipboard.",
     "Redact": "Drag an area. Then use Document > Apply redactions to remove the content.",
     "Count": "Click each item to count; click a mark to remove it. Group, symbol and colour are in the toolbar.",
@@ -302,6 +305,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         self.prefs = prefs or Prefs()
         prepare(self.prefs)
         self.clipboard: dict | None = None
+        docs_ui.watch_clipboard(self)
         self.chest = ToolChest()
         self.stamp_library = StampLibrary()
         self._stamp_text, self._custom_stamp = STAMPS[0], None
@@ -893,18 +897,21 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         mb = self.menuBar()
         f = mb.addMenu("&File")
         self._act(f, "Open…", self.open_dialog, "Ctrl+O", tool_icon("open"))
+        self._act(f, "Repair PDF…", lambda: docs_ui.repair_pdf(self))
         self._act(f, "Projects && revisions…", lambda: open_project(self))
         self._act(f, 'Peer review…', lambda: open_review(self))
         self._act(f, "New from images…", self.new_from_images)
         self._act(f, "Save", self.save, "Ctrl+S", tool_icon("save"))
         self._act(f, "Save As…", self.save_as, "Ctrl+Shift+S")
+        self._act(f, "Save All", lambda: docs_ui.save_all(self), "Ctrl+Alt+S")
         self._act(f, "Save encrypted copy…", self.save_encrypted)
+        self._act(f, "Security and passwords…", lambda: docs_ui.security(self))
         self._act(f, "Optimize / compress copy…", self.optimize)
         self._act(f, "Export as PDF/A…", self.export_pdfa)
         f.addSeparator()
         self._act(f, "Import tool set…", self.import_tools)
         self._act(f, "Import Bluebeam tool set (.btx)…", self.import_btx)
-        self._act(f, "Export page as PNG…", self.export_png)
+        self._act(f, "Export pages as images…", lambda: docs_ui.export_images(self))
         self._act(f, "Export Markup Summary (PDF)…", self.export_summary_pdf)
         self._act(f, "Export markups list (CSV)…", lambda: self._export("csv"))
         self._act(f, "Export measurement summary (CSV)…", lambda: self._export("summary"))
@@ -920,6 +927,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         e = mb.addMenu("&Edit")
         self.act_undo = self._act(e, "Undo", self.undo, "Ctrl+Z", tool_icon("undo"))
         self.act_redo = self._act(e, "Redo", self.redo, "Ctrl+Y", tool_icon("redo"))
+        self._act(e, "Undo history…", lambda: docs_ui.show_history(self))
         e.addSeparator()
         self._act(e, "Cut markup", self.cut_markup, "Ctrl+X")
         self._act(e, "Copy markup", self.copy_markup, "Ctrl+C", tool_icon("copy"))
@@ -976,6 +984,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
                          ("Watermark (image)…", self.watermark_image), ("Bates numbering…", self.bates),
                          ("Apply stamp to pages…", self.apply_stamp_to_pages)):
             self._act(stamping, text, fn)
+        self._act(d, "Edit headers and watermarks…", lambda: docs_ui.edit_page_stamps(self))
         d.addSeparator()
         for text, fn in (("Flatten markups", self.flatten), ("Unflatten…", self.unflatten),
                          ("Grayscale…", self.grayscale),
@@ -989,6 +998,9 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
                          ("Layers…", self.layers_dialog)):
             self._act(d, text, fn)
         d.addSeparator()
+        self._act(d, "Attachments…", lambda: docs_ui.show_attachments(self))
+        docs_ui.flags_menu(self, d.addMenu("Flags"))
+        self._act(d, "Security and passwords…", lambda: docs_ui.security(self))
         self._build_forms_menu(d.addMenu("Forms"))
 
         m = mb.addMenu("&Measure")
@@ -1394,7 +1406,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
                 if not ok:
                     return
             except Exception as e:  # unreadable or corrupt file
-                return W.QMessageBox.critical(self, "Open failed", str(e))
+                return docs_ui.open_failed(self, path, e)
         self.prefs.add_recent(path)
         self._attach(d, os.path.basename(path))
         if d._permissions is not None:
@@ -1552,9 +1564,12 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
             if u.toLocalFile().lower().endswith(".pdf"):
                 self.open(u.toLocalFile())
 
-    def _save(self, d: Document, *, save_as=False) -> bool:
+    def _save(self, d: Document, *, save_as=False, path=None, write=None) -> bool:
+        """`write(path, force=)` replaces the plain save (used to add or remove protection)."""
         from .filesafety import FileChangedError
-        path = None if save_as else d.path
+        write = write or d.save
+        save_as = save_as or path is not None
+        path = path or (None if save_as else d.path)
         force = False
         notice = d.credential_notice
         try:
@@ -1566,7 +1581,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
                         return False
                     save_as = True
                 try:
-                    d.save(path, force=force)
+                    write(path, force=force)
                     break
                 except FileChangedError as error:
                     box = W.QMessageBox(self)
@@ -1644,12 +1659,6 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
             p, _ = W.QFileDialog.getSaveFileName(self, "Export CSV", f"{kind}.csv", "CSV (*.csv)")
             if p:
                 self._run(self.doc.export_csv if kind == "csv" else self.doc.export_summary_csv, p)
-
-    def export_png(self):
-        if self._need_doc():
-            p, _ = W.QFileDialog.getSaveFileName(self, "Export PNG", "page.png", "PNG (*.png)")
-            if p:
-                self._run(self.doc.export_png, self.cv.current_page(), p, 200)
 
     def print_doc(self, selected=None, only_selected=False):
         if not self._need_doc():
@@ -1924,6 +1933,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         dlg.deleteLater()
 
     def _after_change(self):
+        docs_ui.refresh_windows(self)
         takeoff.refresh(self)
         self._catch_up_views()
         if self.doc:
@@ -1938,6 +1948,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
             self._update_titles(self.doc)
 
     def refresh_all(self):
+        docs_ui.refresh_windows(self)
         self.act_snap.setChecked(bool(self.cv and self.cv.snap_enabled))
         self.act_snap.setEnabled(bool(self.cv))
         self.refresh_markups()
@@ -2275,12 +2286,13 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
             return menu
         if markup is None:
             a = menu.addAction("Paste here")
-            a.setEnabled(self.clipboard is not None)
+            a.setEnabled(self.clipboard is not None or docs_ui.has_picture())
             a.triggered.connect(lambda: self.paste_markup(pno, pt))
             markup_style.add_context_actions(self, menu, None, pno, pt)
             return menu
         self.cv.add_selection_actions(menu, pt)
         markup_style.add_context_actions(self, menu, markup, pno, pt)
+        docs_ui.context_actions(self, menu, markup)
         quantity_ui.context_actions(self, menu, markup)
         count_ui.context_actions(self, menu, markup)
         menu.addAction(tool_icon("properties"), "Properties").triggered.connect(lambda: self.show_panel("Properties"))

@@ -104,7 +104,7 @@ def _category(d, pno, xref):
     """The kind of a top markup as listed in KINDS, or None for what is never flattened."""
     page = d._page(pno)
     kind = _name(d.doc, xref, "Subtype")
-    if kind in ("Redact", "Popup"):
+    if kind in ("Redact", "Popup", "FileAttachment"):      # flattening would throw the file away
         return None
     if kind != "Text" or d.doc.xref_get_key(xref, "IRT")[0] == "null":
         a = page.load_annot(xref)

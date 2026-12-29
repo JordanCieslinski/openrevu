@@ -6,6 +6,7 @@ from math import dist, sqrt
 import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
+from . import attachments, flags
 from . import forms, markup_shapes, views
 from .core import UNITS, Document, Markup, Scale
 from .form_ui import FormController, paint_highlights
@@ -36,7 +37,7 @@ DRAG_TOOLS = {"Rectangle", "Ellipse", "Line", "Arrow", "Cloud", "Highlight", "Un
 POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline"} | RUN_TOOLS
 ANGLE_TOOLS = {"Angle"}
 ALL_TOOLS = ["Select", "Rectangle", "Ellipse", "Line", "Arrow", "Polyline", "Cloud", "Pen", "Highlight",
-             "Underline", "Strikeout", "Squiggly", "Text", "Callout", "Note", "Stamp", "Signature", "Redact",
+             "Underline", "Strikeout", "Squiggly", "Text", "Callout", "Note", "Flag", "Attach", "Stamp", "Signature", "Redact",
              "Calibrate", "Length", "Polyline", "Perimeter", "Area", "RectArea", "EllipseArea", "Volume",
              "Diameter", "Angle", "Count"]
 HANDLE = 8
@@ -663,6 +664,20 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
                 self.status.emit(str(e))
                 return  # a missed click does not end the tool
             self._done([pno])
+        elif t == "Flag":
+            with self._making(pno):
+                flags.add(self.doc, pno, self._to_pdf(pno, sp))
+            self._done([pno])
+        elif t == "Attach":
+            path, _ = W.QFileDialog.getOpenFileName(self, "Attach a file to the page", "", "All files (*)")
+            if not path:
+                return
+            try:
+                with self._making(pno):
+                    attachments.add_markup(self.doc, pno, self._to_pdf(pno, sp), path)
+            except (ValueError, OSError, RuntimeError) as e:
+                return self.status.emit(f"Cannot attach that file: {e}")
+            self._done([pno])
         elif t == "Note":
             text, ok = W.QInputDialog.getText(self, "Note", "Text:")
             if ok:
@@ -936,6 +951,7 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
         elif t == "Snapshot":
             pix = d.render(pno, 2.0, clip=r)
             img = QtGui.QImage(pix.samples, pix.width, pix.height, pix.stride, QtGui.QImage.Format_RGB888).copy()
+            img.setDotsPerMeterX(round(144 / 0.0254))        # so that pasting it keeps its size
             W.QApplication.clipboard().setImage(img)
             self.status.emit(f"Snapshot copied to the clipboard ({img.width()} x {img.height()} px). Paste it into another program.")
             return self.invalidate([pno])

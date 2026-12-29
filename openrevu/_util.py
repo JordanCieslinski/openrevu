@@ -1,15 +1,21 @@
 import functools
 import os
+import sys
 import time
 from contextlib import contextmanager
 
 
 @contextmanager
-def undo_step(doc, *, merge=False):
-    """Commit history only on success. Nested edits share the outer rollback point."""
+def undo_step(doc, *, merge=False, label=None):
+    """Commit history only on success. Nested edits share the outer rollback point. `label` names the step in
+    Undo History; without one, the calling function does."""
+    label = label or sys._getframe(2).f_code.co_name        # 0 here, 1 __enter__, 2 the caller
     if doc._depth:
+        if doc._step_label in (None, "wrapper"):
+            doc._step_label = label
         yield
         return
+    doc._step_label = label
     snapshot = doc._history_snapshot()
     doc._prior_scales = None
     doc._depth += 1
@@ -29,7 +35,7 @@ def undo_step(doc, *, merge=False):
             doc._discard(snapshot)
             doc.revision += 1
         else:
-            doc._record(snapshot)
+            doc._record(snapshot, doc._step_label)
     finally:
         doc._depth -= 1
 
@@ -38,7 +44,7 @@ def mutates(fn):
     """Checkpoint for undo before a top-level mutating Document method."""
     @functools.wraps(fn)
     def wrapper(self, *a, **kw):
-        with undo_step(self):
+        with undo_step(self, label=fn.__name__):
             return fn(self, *a, **kw)
     return wrapper
 

@@ -210,7 +210,9 @@ Press **Ctrl+Z** to undo and **Ctrl+Y** to redo. OpenRevu keeps the last 30 step
 - A locked markup cannot be moved, changed or deleted until you unlock it. A lock is not a protection: other programs and people can remove it.
 
 The **Insert** group has **Image**, **Snapshot** (copies a region to the clipboard as a picture),
-**Copy text** (copies the text under a region), and **Link**.
+**Copy text** (copies the text under a region), **Link**, **File attachment** (a paperclip on the page that
+holds a file) and **Page flag** (a numbered flag; **F4** and **Shift+F4** step through them, and
+**Document > Flags** lists them).
 Click a link with **Select** or **Pan** to follow it. Page links and web links are followed.
 Links to files and programs are never opened.
 
@@ -301,7 +303,9 @@ Other viewers may ignore these keys. OpenRevu also reads supported rectilinear P
 - Bring to front, send to back, lock, and unlock
 - Right-click menu
 - Change color, fill, width, opacity, subject, and comment in the **Properties** panel
-- Undo and redo
+- Undo and redo. **Edit > Undo history** lists the steps; click one to go back or forward to it.
+- **Paste** also takes a picture from the clipboard, including a **Snapshot**. Right-click a picture to
+  **Crop** it, restore the whole picture or replace it. Cropped-off parts stay inside the file.
 
 ### Peer review (beta)
 
@@ -396,6 +400,16 @@ The page commands are under **Document > Pages**.
 - Bates numbers
 
 Header and footer, watermarks and Bates numbers are under **Document > Stamp pages**.
+**Document > Edit headers and watermarks** changes or removes the ones that OpenRevu added, also after saving.
+Those made by other programs or by earlier versions are not listed. Optimizing keeps them editable;
+grayscale conversion and redaction can make them part of the page.
+
+- **Document > Attachments** lists the files stored in the PDF: add, save out, open and delete. An attached file
+  is never opened on its own, and OpenRevu warns before saving a program.
+- **Document > Security and passwords**: a password to open, an owner password, and what people may do without
+  the owner password (AES-256). Removing protection needs the owner password.
+- **File > Export pages as images**: PNG, JPEG or TIFF, a page range and a resolution. A page is limited to
+  120 million pixels.
 - Flatten (put markups into the page). Flattened measurements are no longer in the takeoff.
 - Grayscale: convert all or some pages to gray, with or without the markups. Text and line work stay vector.
   A page with hatch patterns gets a gray overlay instead, so its original colors are still in the file.
@@ -471,6 +485,10 @@ Save and Save As check for changes to the original and warn about targets that a
 OpenRevu saves a copy of each document that has unsaved changes every minute. If the program closes
 unexpectedly, it offers to restore these documents the next time you start it. A copy of a
 password-protected file is encrypted. OpenRevu removes the copy when you save or close the document.
+
+**File > Save All** (**Ctrl+Alt+S**) saves every changed document. **File > Repair PDF** rebuilds a damaged
+file into a new file and says what was recovered; the original is not changed. The same is offered when a
+file cannot be opened.
 
 ### Signatures
 

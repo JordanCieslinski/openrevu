@@ -16,6 +16,7 @@ import uuid
 
 import pymupdf as fitz
 
+from . import flags, pictures
 from ._util import mutates, undo_step
 from .selection import GROUP_KEY, group_id
 
@@ -529,7 +530,9 @@ if not getattr(fitz.Annot.update, "_openrevu", False):
     _mupdf_update = fitz.Annot.update
 
     def _update(self, *args, **kwargs):
+        held = pictures.hold(self)
         result = _mupdf_update(self, *args, **kwargs)
+        pictures.put_back(self, held)
         rebuild(self)
         return result
 
@@ -1191,7 +1194,9 @@ def _slot(doc, xref):
         raise ValueError("this stamp has no appearance to copy")
     ap = int(ap[1].split()[0])
     slot = doc.xref_get_key(ap, "Resources/XObject/I")
-    if slot[0] == "xref":
+    plain = (_array(doc, ap, "BBox") in (None, [], [0, 0, 1, 1])
+             and (_array(doc, ap, "Matrix") or [1, 0, 0, 1, 0, 0]) == [1, 0, 0, 1, 0, 0])
+    if slot[0] == "xref" and plain:             # a cropped or turned picture is copied as it is seen
         return int(slot[1].split()[0])
     box = fitz.Rect(_array(doc, ap, "BBox") or [0, 0, 1, 1])
     m = _array(doc, ap, "Matrix") or [1, 0, 0, 1, 0, 0]
@@ -1219,6 +1224,8 @@ def _graft(src, xref, dst):
 def copy_markup(m):
     """A JSON-serialisable description of any markup, for paste_markup. Works across documents."""
     doc, a, kind = m.d.doc, m.annot, m.kind
+    if kind == "FileAttachment":
+        raise ValueError("a file attachment cannot be copied; attach the file again")
     group = group_id(m)
     if group and (read(doc, m.xref) or {}).get("t") in ("cloudbox", "leader"):
         m = _cloud_part(m, "cloudplus") or m
@@ -1240,6 +1247,8 @@ def copy_markup(m):
     d = m.to_dict()
     if kind == "FreeText":
         d["size"] = _da(doc, m.xref)[0]
+        if flags.number(doc, m.xref):
+            d["flag"] = True
     if kind in ("Square", "Circle"):
         d["inset"] = list(m._rd())
     if "shape" not in d and kind in ("Line", "PolyLine", "Polygon", "Ink", "Square", "Circle"):
@@ -1260,6 +1269,8 @@ def paste_xref(doc, pno, data, offset=(0, 0)):
         page = doc._page(pno)
         rect = fitz.Rect(data["rect"]) + (dx, dy, dx, dy)
         kind = data["kind"]
+        if data.get("flag"):                                # a copied flag gets the next number
+            return flags.add(doc, pno, rect.tl)
         if "measurement" in data:
             from .measurement_tools import place_measurement
             a = place_measurement(doc, pno, rect.tl, data)

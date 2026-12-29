@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from PyQt5 import QtCore, QtWidgets as W
 
-from . import markup_meta as meta
+from . import docs_ui, markup_meta as meta
 from . import markup_shapes as ms
 from . import markup_style, takeoff
 from ._util import undo_step
@@ -216,6 +216,7 @@ class MarkupEdit:
             m = failed[0]
             self.statusBar().showMessage(f"A {m.subject or m.kind} markup cannot be copied. Place a new one instead.")
             return False
+        self._picture_newer = False           # this copy is now newer than the system clipboard
         if len(units) == 1:
             self.clipboard = copied[0]["data"]
         else:
@@ -263,7 +264,7 @@ class MarkupEdit:
 
     def paste_markup(self, pno=None, pt=None, *, in_place=False):
         """Paste what was copied: at a clicked point if given, otherwise offset slightly on the current page."""
-        if not (self._need_doc() and self.clipboard):
+        if docs_ui.paste_picture(self, pno, pt) or not (self._need_doc() and self.clipboard):
             return
         page = self.cv.current_page() if pno is None else pno
         x, y = self.clipboard["rect"][:2]

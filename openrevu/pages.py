@@ -472,24 +472,29 @@ class PageOps:
     # ---- stamping the whole document ----
     @mutates
     def watermark(self, text, pages=None, color=(0.7, 0.7, 0.7), opacity=0.3, fontsize=64, angle=45):
+        from . import pagemarks
+        group = pagemarks.new_group(self)
+        settings = dict(text=text, color=list(color), opacity=opacity, fontsize=fontsize, angle=angle)
         for p in (range(len(self.doc)) if pages is None else pages):
-            pg = self.doc[p]
-            vr = pg.rect
-            c = self._tu(p, (vr.width / 2, vr.height / 2))  # centre in API (unrotated) space
-            tw = fitz.TextWriter(pg.mediabox, opacity=opacity, color=color)
-            font = fitz.Font("helv")
-            w = font.text_length(text, fontsize)
-            tw.append((c.x - w / 2, c.y + fontsize / 3), text, font=font, fontsize=fontsize)
-            tw.write_text(pg, morph=(c, fitz.Matrix(-(angle + pg.rotation))), overlay=True)
+            with pagemarks.tag(self, p, group, "watermark", settings):
+                pg = self.doc[p]
+                c = self._tu(p, (pg.rect.width / 2, pg.rect.height / 2))  # centre in API (unrotated) space
+                w = fitz.get_text_length(text, "helv", fontsize)
+                pg.insert_text((c.x - w / 2, c.y + fontsize / 3), text, fontsize=fontsize, fontname="helv", color=color,
+                               fill_opacity=opacity, stroke_opacity=opacity,
+                               morph=(c, fitz.Matrix(-(angle + pg.rotation))))
 
     @mutates
     def watermark_image(self, image_path, pages=None, opacity=0.3, scale=0.6):
+        from . import pagemarks
+        group = pagemarks.new_group(self)
         for p in (range(len(self.doc)) if pages is None else pages):
-            pg = self.doc[p]
-            w, h = pg.rect.width * scale, pg.rect.height * scale
-            c = fitz.Point(pg.rect.width / 2, pg.rect.height / 2)
-            box = self._ru(p, fitz.Rect(c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2))
-            pg.insert_image(box, filename=image_path, overlay=True, keep_proportion=True, rotate=pg.rotation)
+            with pagemarks.tag(self, p, group, "watermark_image", dict(opacity=opacity, scale=scale)):
+                pg = self.doc[p]
+                w, h = pg.rect.width * scale, pg.rect.height * scale
+                c = fitz.Point(pg.rect.width / 2, pg.rect.height / 2)
+                box = self._ru(p, fitz.Rect(c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2))
+                pg.insert_image(box, filename=image_path, overlay=True, keep_proportion=True, rotate=pg.rotation)
 
     def _put_text(self, pno, x, y, text, fontsize, fontname="helv"):
         """Insert upright text with its baseline start at visual point (x, y)."""
@@ -501,6 +506,9 @@ class PageOps:
         """Tokens: {page} {pages} {date} {name}. Triples are (left, centre, right)."""
         n, today = len(self.doc), datetime.date.today().isoformat()
         font = fitz.Font("helv")
+        from . import pagemarks
+        group = pagemarks.new_group(self)
+        settings = dict(header=list(header), footer=list(footer), fontsize=fontsize, margin=margin, name=name)
         for p in (range(n) if pages is None else pages):
             r = self.doc[p].rect
 
@@ -513,19 +521,23 @@ class PageOps:
                     x = (margin, (r.width - w) / 2, r.width - margin - w)[align]
                     self._put_text(p, x, y, t, fontsize)
 
-            put(header, margin)
-            put(footer, r.height - margin + fontsize)
+            with pagemarks.tag(self, p, group, "header_footer", settings):
+                put(header, margin)
+                put(footer, r.height - margin + fontsize)
 
     @mutates
     def bates(self, prefix="", start=1, digits=6, pages=None, position="br"):
-        n = len(self.doc)
+        from . import pagemarks
+        n, group = len(self.doc), pagemarks.new_group(self)
         for i, p in enumerate(range(n) if pages is None else pages):
             r = self.doc[p].rect
             t = f"{prefix}{start + i:0{digits}d}"
             w = fitz.Font("helv").text_length(t, 10)
             x = r.width - 24 - w if "r" in position else 24
             y = r.height - 18 if "b" in position else 28
-            self._put_text(p, x, y, t, 10)
+            settings = dict(prefix=prefix, number=start + i, digits=digits, position=position)
+            with pagemarks.tag(self, p, group, "bates", settings):
+                self._put_text(p, x, y, t, 10)
 
     # ---- redaction / flatten / security ----
     @mutates
@@ -554,6 +566,7 @@ class PageOps:
     def apply_redactions(self):
         """Permanently remove content under marked areas: page text, images, line art, and any annotation
         (notes, comments, stamps...) overlapping a mark."""
+        from . import pagemarks
         from .flattening import forget
         n = 0
         for pg in self.doc:
@@ -566,6 +579,7 @@ class PageOps:
                 if a.type[1] != "Redact" and any(a.rect.intersects(r) for r in areas):
                     pg.delete_annot(a)
             pg.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS, graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
+            pagemarks.forget(self, [pg.number])      # stored header or watermark text must go too
             n += len(marks)
         self._invalidate_pages()
         return n
@@ -722,7 +736,8 @@ class PageOps:
         self._store_scales()
         before = len(self.doc.tobytes())
         from .flattening import restorable
-        clean = not restorable(self)          # cleaning rewrites page content, which Unflatten needs as it is
+        from . import pagemarks
+        clean = not restorable(self) and not pagemarks.present(self)   # cleaning rewrites the content both need
         self.doc.save(path, garbage=4, clean=clean, deflate=True, deflate_images=True, deflate_fonts=True,
                       **self._encryption_kwargs())
         self._invalidate_pages()              # collecting garbage renumbers the open document too

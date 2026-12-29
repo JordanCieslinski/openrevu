@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import sys
 import tempfile
 import weakref
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ UNITS = {"mm": 25.4, "cm": 2.54, "m": 0.0254, "in": 1.0, "ft": 1 / 12.0, "yd": 1
 STATUSES = ["", "Accepted", "Rejected", "Cancelled", "Completed", "Reviewed"]
 MEASURE_KEY, STATUS_KEY, PARENT_KEY = "OR_Measure", "OR_Status", "OR_Parent"
 VERTEX_TYPES = {"Line", "PolyLine", "Polygon", "Ink"}
-RECT_TYPES = {"Square", "Circle", "FreeText", "Text", "Stamp"}
+RECT_TYPES = {"Square", "Circle", "FreeText", "Text", "Stamp", "FileAttachment"}
 TEXT_MARKUP_TYPES = {"Highlight", "Underline", "StrikeOut", "Squiggly"}  # move-only (quad points)
 DEPTH_KEY = "OR_Depth"
 CUSTOM_KEY = "OR_Custom"
@@ -741,6 +742,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         self.hidden = None        # markup_meta.HideView while markups are hidden on screen
         self._undo: list[bytes | BinaryIO] = []
         self._redo: list[bytes | BinaryIO] = []
+        self._undo_names, self._redo_names, self._step_label = [], [], None       # a name for each step in the two stacks
         weakref.finalize(self, self._release_history, self._undo, self._redo)
         self._prior_scales = None
         self.modified = False
@@ -819,20 +821,28 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
     def clear_history(self):
         """Release both stacks, including any temporary files, immediately."""
         self._release_history(self._undo, self._redo)
+        self._undo_names.clear()
+        self._redo_names.clear()
         self._prior_scales = None
 
-    def _record(self, snapshot):
+    def _record(self, snapshot, name=None):
         self.revision += 1
         self._undo.append(snapshot)
+        self._undo_names.append(name or "change")
         while len(self._undo) > self.MAX_UNDO:
             self._discard(self._undo.pop(0))
+            self._undo_names.pop(0)
         while self._redo:
             self._discard(self._redo.pop())
+        self._redo_names.clear()
         self.modified = True
 
     def checkpoint(self):
         if not self._depth:
-            self._record(self._history_snapshot())
+            caller = sys._getframe(1)
+            if caller.f_code.co_name == "_edit":
+                caller = caller.f_back
+            self._record(self._history_snapshot(), caller.f_code.co_name)
             self._prior_scales = None
 
     def _reopen(self, data):
@@ -856,25 +866,33 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         self._encrypt = encryption
         self.default_scale, self.page_scales = self._load_scales()
 
-    def _restore(self, source, destination):
-        if not source:
+    def jump(self, steps: int) -> bool:
+        """Go `steps` back (negative) or forward in the history at once. False if there is nothing that way."""
+        source, names, destination, to_names = self._undo, self._undo_names, self._redo, self._redo_names
+        if steps > 0:
+            source, names, destination, to_names = destination, to_names, source, names
+        steps = min(abs(steps), len(source))
+        if not steps:
             return False
-        current = self._history_snapshot()
+        held = self._history_snapshot()
         try:
-            self._reopen(source[-1])
+            self._reopen(source[-steps])
         except Exception:
-            self._discard(current)
+            self._discard(held)
             raise
-        destination.append(current)
-        self._discard(source.pop())
+        for _ in range(steps):              # the states passed over move to the other stack
+            destination.append(held)
+            to_names.append(names.pop())
+            held = source.pop()
+        self._discard(held)
         self.modified = True
         return True
 
     def undo(self) -> bool:
-        return self._restore(self._undo, self._redo)
+        return self.jump(-1)
 
     def redo(self) -> bool:
-        return self._restore(self._redo, self._undo)
+        return self.jump(1)
 
     def _snapshot(self) -> bytes:
         self._store_scales()
@@ -1310,8 +1328,16 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
     @_mutates
     def add_image_stamp(self, pno, rect, image_path, subject="Image"):
         a = self._page(pno).add_stamp_annot(self._ru(pno, rect), stamp=image_path)
+        turned = self._page(pno).rotation
+        if turned:                                  # MuPDF keeps the proportions of an unturned page: size it here
+            r, pix = fitz.Rect(rect).normalize(), fitz.Pixmap(os.fspath(image_path))
+            f = min(r.width / pix.width, r.height / pix.height)
+            x, y = (r.x0 + r.x1 - pix.width * f) / 2, (r.y0 + r.y1 - pix.height * f) / 2
+            a.set_rect(self._ru(pno, (x, y, x + pix.width * f, y + pix.height * f)))
         a.set_info(title=self.author, **_now(), subject=subject)
         a.update()
+        from .pictures import upright
+        upright(self.doc, a.xref, turned)
         return a
 
     @_mutates
