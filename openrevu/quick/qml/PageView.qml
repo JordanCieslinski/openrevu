@@ -160,9 +160,10 @@ Item {
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton
         hoverEnabled: true
         property bool panning: false
+        property bool zooming: false      // the second click of a double-click is held
         property real lastX: 0
         property real lastY: 0
-        cursorShape: panning || (backend.tool === "pan" && pressed) ? Qt.ClosedHandCursor
+        cursorShape: zooming ? Qt.SizeVerCursor : panning || (backend.tool === "pan" && pressed) ? Qt.ClosedHandCursor
                      : root.spaceHeld || backend.tool === "pan" ? Qt.OpenHandCursor
                      : backend.tool === "textSelect" ? Qt.IBeamCursor
                      : backend.tool === "select" ? Qt.ArrowCursor : Qt.CrossCursor
@@ -186,6 +187,7 @@ Item {
             }
         }
         onReleased: (e) => {
+            zooming = false
             if (panning)
                 panning = false
             else
@@ -194,9 +196,12 @@ Item {
         onDoubleClicked: (e) => {
             if (e.button === Qt.MiddleButton)
                 backend.middleDoubleClick(e.x, e.y)
-            else if (!root.spaceHeld)
+            else if (!root.spaceHeld) {
+                zooming = backend.tool === "pan"
                 backend.doubleClick(e.x, e.y, e.modifiers)
+            }
         }
+        onCanceled: { zooming = panning = false }
     }
     WheelHandler {
         target: null

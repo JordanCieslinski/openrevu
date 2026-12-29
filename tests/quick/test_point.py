@@ -1,8 +1,8 @@
 """Pan, Select and Select Text."""
 import pymupdf as fitz
 import pytest
-from PySide6.QtCore import QObject, QPoint, Qt, QUrl
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, Qt, QUrl
+from PySide6.QtGui import QGuiApplication, QMouseEvent
 from PySide6.QtQml import QQmlComponent, QQmlExpression, qmlEngine
 from PySide6.QtTest import QTest
 
@@ -83,6 +83,34 @@ def test_double_click_zooms_at_the_pointer(opened):
     assert view.zoom == pytest.approx(zoom) and view.to_world(*at) == pytest.approx(world, abs=1)
     opened.middleDoubleClick(*at)
     assert view._fit == "page"
+
+
+@pages
+def test_holding_the_second_click_and_dragging_zooms(opened):
+    view = opened.view
+    view.set_zoom(2.0)
+    at = (430, 390)
+    world, zoom = view.to_world(*at), view.zoom
+    opened.press(*at, 0)
+    opened.release(*at)
+    opened.press(*at, 0)
+    opened.doubleClick(*at, 0)
+    assert view.zoom == zoom                                   # nothing until it moves or is let go
+    for y in range(385, 289, -5):
+        opened.pointerMoved(430, y)
+    opened.pointerMoved(460, 290)                              # sideways does nothing
+    assert view.zoom == pytest.approx(zoom * 2) and view.to_world(*at) == pytest.approx(world, abs=1)
+    opened.pointerMoved(430, 490)
+    assert view.zoom == pytest.approx(zoom / 2)
+    opened.pointerMoved(430, -5000)                            # past the limit: turning back answers at once
+    top = view.zoom
+    opened.pointerMoved(430, -4900)
+    assert view.zoom == pytest.approx(top / 2)
+    opened.release(430, -4900)
+    pump()
+    assert view.zoom == pytest.approx(top / 2) and not view._zoomer.isActive()
+    opened.pointerMoved(430, 100)
+    assert view.zoom == pytest.approx(top / 2) and not opened.selection
 
 
 def test_double_click_on_a_text_markup_zooms_and_picks_nothing(opened):
@@ -289,6 +317,28 @@ def test_double_and_middle_double_click_in_the_window(window):
     QTest.mouseDClick(w.root, MIDDLE, NONE, at)
     QTest.mouseRelease(w.root, MIDDLE, NONE, at)
     pump(lambda: view._fit == "page")
+
+
+def test_double_click_drag_in_the_window(window):
+    w, view = window, window.backend.view
+    view.set_zoom(1.0)
+    w.settle()
+
+    def send(kind, y, button=LEFT, held=LEFT):                 # QTest spaces its clicks so that none is a double
+        at = QPointF(600, y)
+        QCoreApplication.sendEvent(w.root, QMouseEvent(kind, at, w.root.mapToGlobal(at), button, held, NONE))
+
+    send(QEvent.MouseButtonPress, 450)
+    send(QEvent.MouseButtonRelease, 450, held=Qt.NoButton)
+    send(QEvent.MouseButtonPress, 450)
+    send(QEvent.MouseButtonDblClick, 450)
+    for y in range(440, 349, -10):
+        send(QEvent.MouseMove, y, Qt.NoButton)
+    pump()
+    assert view.zoom == pytest.approx(2.0, rel=0.02)
+    send(QEvent.MouseButtonRelease, 350, held=Qt.NoButton)
+    pump()
+    assert view.zoom == pytest.approx(2.0, rel=0.02) and window.backend._drag is None
 
 
 def test_the_mac_menu_leaves_typing_keys_alone(window):

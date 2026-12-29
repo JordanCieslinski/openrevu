@@ -25,6 +25,7 @@ from .view import PageView
 
 SLOP = 4          # screen pixels before a press becomes a drag
 GRAB = 8          # screen pixels around a handle or point
+ZOOM_DRAG = 100   # screen pixels up or down that double or halve the zoom
 TEXT_PAGES = 30   # pages whose text is kept for selecting
 NO_TEXT = "No selectable text on this page"
 
@@ -911,6 +912,10 @@ class Backend(QObject):
             self.view.scroll_by(drag["last"][0] - x, drag["last"][1] - y)
             drag["last"] = (x, y)
             return
+        if drag and drag["kind"] == "zoom":
+            self.view.glide_zoom(2 ** ((drag["last"] - y) / ZOOM_DRAG), *drag["screen"], drag["world"], smooth=False)
+            drag["last"] = y
+            return
         if self._tool == "textSelect":
             hover = self._point(x, y, drag["page"] if drag else None)
             if hover:
@@ -958,6 +963,10 @@ class Backend(QObject):
         if drag["kind"] == "pan":
             if not drag["moved"]:
                 self._click(x, y, drag["shift"])
+        elif drag["kind"] == "zoom":
+            if not drag["moved"]:
+                self.view.glide_zoom(0.5 if drag["shift"] else 2.0, *drag["screen"], drag["world"],
+                                     smooth=not self._reduced_motion())
         elif drag["kind"] == "text":
             if not drag["moved"] and self._tsel and self._tsel["from"] == self._tsel["to"]:
                 self._tsel = None                        # a plain click selects nothing
@@ -1037,7 +1046,7 @@ class Backend(QObject):
         if not self.document:
             return
         if self._tool == "pan":
-            self._zoom_in(x, y, bool(modifiers & Qt.ShiftModifier.value))
+            self._press_zoom(x, y, bool(modifiers & Qt.ShiftModifier.value))
             return
         if self._tool == "textSelect":
             self._drag = None
@@ -1065,8 +1074,9 @@ class Backend(QObject):
             box = (r.x0, r.y0, r.x1, r.y1) if m.kind == "FreeText" else (r.x0, r.y0, r.x0 + 180, r.y0 + 48)
             self._edit_text(pno, box, m.comment, xref=m.xref)
 
-    def _zoom_in(self, x, y, out):
-        """A double-click of the Pan tool: twice as close at the pointer, or with Shift half."""
+    def _press_zoom(self, x, y, shift):
+        """The second press of a double-click with Pan. Held, dragging up or down zooms about this point; let go
+        without dragging, it is twice as close, or with Shift half."""
         self._drag = None
         first = next((c for c in self._clicks if math.hypot(c[0] - x, c[1] - y) <= GRAB), None)
         world = None
@@ -1078,7 +1088,8 @@ class Backend(QObject):
         self._clicks = []
         self.view.set_reserve(0)
         self.view.set_headroom(0)
-        self.view.glide_zoom(0.5 if out else 2.0, x, y, world, smooth=not self._reduced_motion())
+        self._drag = {"kind": "zoom", "screen": (x, y), "last": y, "world": world or self.view.to_world(x, y),
+                      "moved": False, "shift": shift}
 
     @Slot(float, float)
     def middleDoubleClick(self, x, y):

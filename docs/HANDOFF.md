@@ -24,7 +24,7 @@ The approved design is in `docs/design/` (three pictures and `mockup.html`).
 
 ### New interface: what works
 Open/save/save as, several documents in tabs, pictures opened as PDFs (saving never writes over the picture), continuous scroll and zoom, thumbnails, selecting and editing, undo, an inspector that appears only on selection, markups list, Ctrl+K search, share, light/dark/follow system (remembered).
-- Pan (Shift+V, the starting tool and the last stop of Esc): drag pans, a click picks a markup, a double-click zooms in 2x at the pointer, Shift+double-click out, middle double-click fits the page. Select (V). Select Text (Shift+T): words and lines like an editor, copy, highlight, underline, strikeout; the page's characters come from the helper process.
+- Pan (Shift+V, the starting tool and the last stop of Esc): drag pans, a click picks a markup, a double-click held and dragged up or down zooms in or out about that point (the owner asked for this), a plain double-click zooms in 2x, Shift+double-click out, middle double-click fits the page. Select (V). Select Text (Shift+T): words and lines like an editor, copy, highlight, underline, strikeout; the page's characters come from the helper process.
 - Text boxes and callouts: a corner handle scales box and text together, a side rewraps; font size in the inspector; Set as Default per markup type, kept in QSettings under `quick/` (memory only with `OPENREVU_NO_SETTINGS`).
 Pages are drawn without markups in a helper process (`worker.py`, `render.py`); markups are drawn over them from the live document (`compose.py`). The interface thread never waits for a page.
 
@@ -65,7 +65,7 @@ Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint
 ## Environment on this PC
 - Classic: `~/.venvs/openrevu` (Python 3.12, PyQt5 5.15, PyMuPDF 1.26.5). New: `~/.venvs/openrevu-quick` (PySide6-Essentials 6.12.1, no PyQt5).
 - Classic tests: `QT_QPA_PLATFORM=offscreen OPENREVU_NO_SETTINGS=1 python -m pytest tests --ignore=tests/quick`. Split into four parts, two at a time (4-core PC). Last result: Windows 1,778 passed, 24 skipped; Mac 1,776; Linux 1,786; none failed.
-- New tests: `python -m pytest tests/quick` with the second environment: 284 passed (run as three parts, about 90 s).
+- New tests: `python -m pytest tests/quick` with the second environment: 290 passed (run as three parts, about 90 s).
 - `../notes/checks/` holds one-off check scripts (paths inside point to an old temporary folder) and `heavy.pdf`; `../notes/screenshots/` shows the new screen.
 - MuPDF caches decoded pictures: compare pixels from a freshly reopened copy. Offscreen text widths need `QT_QPA_FONTDIR=C:/Windows/Fonts`.
 - Undo goes through `_util.undo_step`/`mutates`; annotation xrefs change on save.
