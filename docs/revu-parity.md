@@ -32,7 +32,8 @@ read, and some only as summaries, so this list can miss features or details.
 | Edit several markups at once, paste in place | Yes | Takeoff properties are edited one markup at a time in the panel, several from the right-click menu |
 | Multiply, offset, same size, numbered sequences | Yes | Offset is not for arcs or clouds |
 | Rotate markups | Partly | Lines, polylines, polygons and pen at any angle; rectangles and ellipses by quarter turns; text, stamps and pictures not |
-| Images, snapshot | Yes | Image from camera or scanner: Later |
+| Images, snapshot | Yes | Paste from the clipboard, crop, restore, replace. Image from camera or scanner: Later |
+| File attachments, page flags | Yes | Attached programs are never opened |
 | Links | Yes | Pages, saved views, web addresses and other PDFs; edit, move, delete. Programs are never started |
 | Flip | Yes | Highlights cannot be flipped, and text only moves |
 | Lasso select | Yes | Shift-drag also selects by window or crossing |
@@ -89,7 +90,7 @@ read, and some only as summaries, so this list can miss features or details.
 | Stamps, dynamic stamp, visual signature | Yes | |
 | Custom stamps | Yes | Sign > Manage stamps, and the stamp list |
 | Digital signing and checking | Partly | No certifying signature |
-| Apply a stamp to many pages | Yes | To many files: Later |
+| Apply a stamp to many pages or files | Yes | File > Batch for many files |
 
 ## Measuring and takeoff
 
@@ -112,17 +113,20 @@ read, and some only as summaries, so this list can miss features or details.
 | Insert, delete, rotate, move, extract, split, crop, label | Yes | |
 | Page panel: cut, copy, paste, extract, replace, drag to reorder | Yes | Right-click a thumbnail |
 | Printing | Yes | Preview, fit, actual size or percent, grayscale, page ranges and selected pages |
-| Headers, footers, watermarks, Bates numbers | Yes | |
+| Headers, footers, watermarks, Bates numbers | Yes | Edited or removed later when made with OpenRevu; Bates numbers can run across files |
 | Flatten and unflatten | Yes | All or some pages, kinds or the selection. Form fields cannot be unflattened |
 | Grayscale | Yes | Document > Grayscale. Hatched areas get a gray overlay, and scanned pages can grow |
 | Redaction, OCR, compression, PDF/A | Yes | OCR and PDF/A need extra programs |
-| Encryption | Partly | A password to open, no limits on printing or editing |
+| Passwords and permissions | Yes | Open and owner passwords, allowed actions. OpenRevu shows the limits but does not enforce them while you work |
+| Repair a damaged PDF, undo history, save all, export pages as pictures | Yes | A repair is always saved as a new file |
 | Compare documents | Yes | Changes become clouds in the Markups List. Automatic or three-point alignment. Not yet tried on real scanned sets |
 | Overlay pages | Yes | Each sheet has a colour and its own layer. Hidden layers of a source file show up |
-| Automatic bookmarks and sheet links, slip-sheeting | Partly | Automatic bookmarks replace the old ones. Links stay within one PDF |
+| Automatic bookmarks and sheet links | Yes | Automatic bookmarks replace the old ones. Links also go to sheets in other files |
+| Slip-sheeting | Yes | Lines up sheets that were shifted, not turned or resized |
 | Erase content, edit page text | Later | |
-| Batch work in the window | Partly | Slip sheets and links in projects. More batch commands exist in `openrevu-cli` |
-| Sets | Partly | Local project catalogs, not Revu sets |
+| Batch work in the window | Yes | Flatten, stamp, number, grayscale, reduce, rotate, crop, export, combine, split. OCR in a batch is not tested |
+| Sets | Yes | Stored as a small file with the paths of the PDFs |
+| Keyboard shortcuts, profiles | Yes | Can be saved to a file and shared |
 
 ## Out of scope
 
