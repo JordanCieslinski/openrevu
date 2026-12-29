@@ -57,10 +57,12 @@ def test_unsaved_changes_are_asked_about(opened, tmp_path):
     draw(opened)
     assert not opened.requestClose() and asked == ["plan"]
     opened.answerUnsaved("cancel")
-    opened.openFile(second)
-    assert len(asked) == 2 and opened.title == "plan"
+    opened.openFile(second)                              # a new tab: nothing is lost, nothing to ask
+    assert len(asked) == 1 and opened.title == "second"
+    opened.closeTab(0)
+    assert asked == ["plan", "plan"] and opened.title == "plan"      # shown while it is asked about
     opened.answerUnsaved("save")
-    assert opened.title == "second"
+    assert opened.title == "second" and opened.tabRows.count == 1
     assert Document(str(tmp_path / "plan.pdf")).markups()
     draw(opened)
     assert not opened.requestClose()

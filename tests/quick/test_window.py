@@ -116,7 +116,7 @@ def test_text_contrast_is_at_least_4_5():
 
     for mode in (0, 1):
         for ink in ("ink", "soft", "accentText", "danger"):
-            for ground in ("bg", "panelSolid"):
+            for ground in ("bg", "panelSolid", "strip"):
                 assert ratio(pair[ink][mode], pair[ground][mode]) >= 4.5, (ink, ground, mode)
     assert ratio(fixed["accentInk"], fixed["accentFill"]) >= 4.5
 

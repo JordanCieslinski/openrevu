@@ -10,6 +10,7 @@ QtObject {
     readonly property color bg: dark ? "#1b1b1d" : "#ececee"
     readonly property color panel: dark ? "#fc2c2c2f" : "#fcfcfcfd"
     readonly property color panelSolid: dark ? "#2c2c2f" : "#fcfcfd"
+    readonly property color strip: dark ? "#141416" : "#e4e4e7"
     readonly property color ink: dark ? "#f2f2f4" : "#1d1d1f"
     readonly property color soft: dark ? "#a8a8ae" : "#65656a"
     readonly property color line: dark ? "#1affffff" : "#14000000"
@@ -29,6 +30,8 @@ QtObject {
     readonly property color paperEdge: "#24000000"
     readonly property color marquee: "#1a0a6cff"
 
+    readonly property var trafficLights: ["#ff5f57", "#febc2e", "#28c840"]
+
     // Colours offered for markups.
     readonly property var swatches: ["#e5392f", "#f08c00", "#f5d000", "#2f9e62", "#0a6cff", "#8e44c9", "#1d1d1f", "#ffffff"]
 
@@ -47,6 +50,10 @@ QtObject {
     readonly property int buttonHeight: 32
     readonly property int barHeight: 42
     readonly property int rowHeight: 36
+    readonly property int stripHeight: 38
+    readonly property int tabHeight: 24
+    readonly property int tabMinWidth: 118
+    readonly property int tabMaxWidth: 200
     readonly property int iconSize: 18
     readonly property real iconStroke: 1.5
     readonly property real hairline: 0.5

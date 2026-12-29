@@ -117,4 +117,83 @@ def opened(backend, tmp_path, request):
     return backend
 
 
+LEFT, MIDDLE, NONE = 1, 4, 0        # filled in below, when PySide6 is there
+if find_spec("PySide6"):
+    from PySide6.QtCore import Qt
+    LEFT, MIDDLE, NONE = Qt.LeftButton, Qt.MiddleButton, Qt.NoModifier
+
+
+class Window:
+    def __init__(self, root, backend):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtTest import QTest
+        globals().update(QPointF=QPointF, QTest=QTest)
+        self.root, self.backend, self.hand = root, backend, Hand(backend)
+
+    def settle(self, turns=8):
+        for _ in range(turns):
+            pump()
+
+    def point(self, page_point, pno=0):
+        return QPointF(*self.backend.view.page_to_screen(pno, page_point)).toPoint()
+
+    def drag(self, start, end, button=LEFT):
+        QTest.mousePress(self.root, button, NONE, start)
+        QTest.mouseMove(self.root, (start + end) / 2)
+        QTest.mouseMove(self.root, end)
+        QTest.mouseRelease(self.root, button, NONE, end)
+        self.settle(2)
+
+    def click(self, at, button=LEFT):
+        QTest.mouseClick(self.root, button, NONE, at)
+        self.settle(3)
+
+    def key(self, key, modifiers=NONE):
+        QTest.keyClick(self.root, key, modifiers)
+        self.settle(3)
+
+    def items(self, matches, item=None):
+        for child in (item or self.root.contentItem()).childItems():
+            if child.isVisible():
+                if matches(child):
+                    yield child
+                yield from self.items(matches, child)
+
+    def centre(self, item):
+        return item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+
+    def button(self, label):
+        return next(self.items(lambda i: i.property("label") == label and "Button" in i.metaObject().className()))
+
+
+@pytest.fixture
+def window(tmp_path):
+    """The real window with a two page document, and two more files at hand."""
+    from PySide6.QtCore import qInstallMessageHandler
+
+    from openrevu.quick.app import create
+
+    printed = []
+    qInstallMessageHandler(lambda kind, context, text: printed.append(text))
+    engine, backend, warnings = create()
+    root = engine.rootObjects()[0]
+    root.setWidth(1200)
+    root.setHeight(800)
+    root.requestActivate()
+    w = Window(root, backend)
+    backend.openFile(make_pdf(tmp_path / "plan.pdf", pages=2))
+    w.second = make_pdf(tmp_path / "other.pdf")
+    w.third = make_pdf(tmp_path / "A third drawing with a long name.pdf")
+    w.settle()
+    pump(lambda: not backend.view.busy)
+    yield w
+    assert not warnings + [t for t in printed if ".qml" in t or "QML" in t]
+    root.setProperty("closing", True)
+    root.close()
+    engine.deleteLater()
+    pump()
+    backend.shutdown()
+    qInstallMessageHandler(None)
+
+
 PAGES = [{}, {"rotation": 90}, {"rotation": 180, "crop": True}, {"rotation": 270, "crop": True}, {"crop": True}]

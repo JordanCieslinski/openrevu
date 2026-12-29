@@ -31,7 +31,8 @@ Item {
         "list": "M3 5h12M3 9h12M3 13h12",
         "share": "M9 11V2M6 5l3-3 3 3M4 9v6h10V9",
         "sidebar": "M3 4h12v10H3zM7 4v10",
-        "close": "M5 5l8 8M13 5l-8 8"
+        "close": "M5 5l8 8M13 5l-8 8",
+        "plus": "M9 4v10M4 9h10"
     })
     implicitWidth: Theme.iconSize
     implicitHeight: Theme.iconSize

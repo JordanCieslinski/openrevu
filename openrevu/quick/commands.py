@@ -1,4 +1,8 @@
 """The named commands: the More menu, the search field and the Mac menu bar all read this list."""
+import sys
+
+# The Control key itself: on macOS Qt calls Command "Ctrl" and Control "Meta".
+CONTROL = "Meta" if sys.platform == "darwin" else "Ctrl"
 
 # (id, title, key sequence, menu)
 COMMANDS = [
@@ -7,6 +11,9 @@ COMMANDS = [
     ("saveAs", "Save As…", "Ctrl+Shift+S", "File"),
     ("saveCopy", "Save a Copy…", "", "File"),
     ("flattenCopy", "Save a Flattened Copy…", "", "File"),
+    ("closeTab", "Close Tab", "Ctrl+W", "File"),
+    ("nextTab", "Show Next Tab", CONTROL + "+Tab", "View"),
+    ("previousTab", "Show Previous Tab", CONTROL + "+Shift+Tab", "View"),
     ("undo", "Undo", "Ctrl+Z", "Edit"),
     ("redo", "Redo", "Ctrl+Shift+Z", "Edit"),
     ("duplicate", "Duplicate", "Ctrl+D", "Edit"),

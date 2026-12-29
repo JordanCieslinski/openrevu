@@ -8,14 +8,25 @@ Item {
     readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible
 
     function open() { openFile.open() }
-    function saveAs() { saveFile.open() }
+    function saveAs() {
+        // a picture is offered its own name with .pdf, in its own folder
+        if (backend.savePath !== "") {
+            saveFile.currentFolder = backend.saveFolder
+            saveFile.selectedFile = backend.saveUrl
+        }
+        saveFile.open()
+    }
     function saveCopy(flatten) { copyFile.flatten = flatten; copyFile.open() }
+
+    readonly property string pictures: "*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp *.heic *.heif"
 
     FileDialog {
         id: openFile
         title: "Open"
-        nameFilters: ["PDF files (*.pdf)"]
-        onAccepted: backend.openFile(selectedFile)
+        fileMode: FileDialog.OpenFiles
+        nameFilters: ["PDF files and pictures (*.pdf " + dialogs.pictures + ")", "PDF files (*.pdf)",
+                      "Pictures (" + dialogs.pictures + ")"]
+        onAccepted: backend.openFiles(selectedFiles)
     }
     FileDialog {
         id: saveFile
@@ -24,6 +35,7 @@ Item {
         defaultSuffix: "pdf"
         nameFilters: ["PDF files (*.pdf)"]
         onAccepted: backend.saveAs(selectedFile)
+        onRejected: backend.cancelSaveAs()
     }
     FileDialog {
         id: copyFile
@@ -58,6 +70,8 @@ Item {
     Sheet {
         id: password
         property bool wrong: false
+        closePolicy: Popup.NoAutoClose
+        function cancel() { close(); backend.cancelPassword() }
         message: wrong ? "That password did not work." : "This file is protected."
         onOpened: { secret.text = ""; secret.forceActiveFocus() }
         function accept() { const value = secret.text; close(); backend.openWithPassword(value) }
@@ -68,9 +82,10 @@ Item {
             placeholderText: "Password"
             echoMode: TextInput.Password
             onAccepted: password.accept()
+            Keys.onEscapePressed: password.cancel()
         }
         buttons: [
-            TextButton { text: "Cancel"; onClicked: password.close() },
+            TextButton { text: "Cancel"; onClicked: password.cancel(); Keys.onEscapePressed: password.cancel() },
             TextButton { text: "Open"; primary: true; onClicked: password.accept() }
         ]
     }
@@ -142,5 +157,6 @@ Item {
         function onReplaceQuestion(text) { replace.message = text; replace.open() }
         function onPasswordNeeded(name, wrong) { password.title = "Password for " + name; password.wrong = wrong; password.open() }
         function onScaleRequested(measured) { scale.measured = measured; scale.open() }
+        function onAboutToSwitch() { scale.close() }
     }
 }

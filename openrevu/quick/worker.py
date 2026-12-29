@@ -14,27 +14,40 @@ import pymupdf as fitz
 
 from .compose import blank, draw
 
-MAX_LISTS = 4            # parsed pages kept
+MAX_LISTS = 6            # parsed pages kept, over all documents
 MAX_HITS = 100           # text search results
 
 
 class Renderer:
     def __init__(self):
-        self.doc, self.gen, self.lists = None, 0, OrderedDict()
+        self.doc, self.key, self.gen = None, None, 0
+        self.docs, self.lists = {}, OrderedDict()       # key -> open document; (key, page) -> display list
 
-    def open(self, gen, data, password):
-        if self.doc:
-            self.doc.close()
-        self.lists.clear()
-        self.doc, self.gen = fitz.open("pdf", data), gen
-        if password:
-            self.doc.authenticate(password)
+    def open(self, gen, data, password, key=0):
+        """Show document `key`. `data` is None when the parent knows it is still open here."""
+        if data is not None:
+            self.drop(key)
+            doc = fitz.open("pdf", data)
+            if password:
+                doc.authenticate(password)
+            self.docs[key] = doc
+        self.doc, self.key, self.gen = self.docs[key], key, gen
+
+    def drop(self, key):
+        for held in [k for k in self.lists if k[0] == key]:
+            del self.lists[held]
+        doc = self.docs.pop(key, None)
+        if doc:
+            if doc is self.doc:
+                self.doc = None
+            doc.close()
 
     def list(self, pno):
-        dl = self.lists.pop(pno, None)
+        held = self.key, pno
+        dl = self.lists.pop(held, None)
         if dl is None:
             dl = self.doc[pno].get_displaylist(annots=0)
-        self.lists[pno] = dl
+        self.lists[held] = dl
         while len(self.lists) > MAX_LISTS:
             self.lists.popitem(last=False)
         return dl
@@ -103,6 +116,9 @@ def run(requests, replies, shm_name, slot_size):
                 if kind == "open":
                     search = None
                     renderer.open(*msg[1:])
+                elif kind == "drop":
+                    search = None
+                    renderer.drop(msg[1])
                 elif kind == "render":
                     ident, gen, slot, pno, scale, clip = msg[1:]
                     if gen != renderer.gen:

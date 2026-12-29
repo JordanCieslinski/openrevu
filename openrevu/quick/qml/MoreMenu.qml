@@ -32,7 +32,8 @@ Popup {
                 width: parent.width
                 height: 26
                 text: modelData.title
-                detail: modelData.shortcut.replace("Ctrl", Qt.platform.os === "osx" ? "Cmd" : "Ctrl")
+                detail: Qt.platform.os === "osx" ? modelData.shortcut.replace("Ctrl", "Cmd").replace("Meta", "Ctrl")
+                                                 : modelData.shortcut
                 enabled: backend.hasDocument || !modelData.needsDocument
                 onClicked: { menu.close(); backend.run(modelData.id) }
             }

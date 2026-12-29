@@ -9,6 +9,7 @@ import atexit
 import multiprocessing
 import queue
 import threading
+from collections import OrderedDict
 from multiprocessing.shared_memory import SharedMemory
 
 from PySide6.QtCore import QObject, Signal
@@ -16,6 +17,7 @@ from PySide6.QtCore import QObject, Signal
 from . import worker
 
 SLOTS = 2
+KEEP = 3                                              # documents the render process holds open
 SLOT_SIZE = 16 * 1024 * 1024                          # a 2048 x 2560 RGB picture
 
 
@@ -34,7 +36,8 @@ class RenderService(QObject):
         self._process, self._out = None, None
         self._epoch = 0
         self._gen = 0
-        self._source = None
+        self._source = None              # (key, how to get its bytes, password) of the current document
+        self._held: OrderedDict = OrderedDict()      # keys open in the render process, oldest first
         self._jobs: dict = {}            # key -> (pno, scale, clip), in the order to be sent
         self._flying: dict = {}          # ident -> (key, slot, generation of the document)
         self._ident = 0
@@ -92,12 +95,31 @@ class RenderService(QObject):
         return bool(self._process and self._process.is_alive())
 
     # --- requests ---
-    def open(self, data: bytes, password=None):
-        """Give the render process its own copy of the document. Everything asked for before is dropped."""
+    def open(self, key, data, password=None):
+        """Draw document `key` from now on. `data()` returns its bytes and is only called when the render process
+        does not hold it already. Everything asked for before is dropped."""
         self._gen += 1
-        self._source = (data, password)
+        self._source = (key, data, password)
         self._jobs.clear()
-        self._out.put(("open", self._gen, data, password))
+        self._send_open()
+
+    def _send_open(self):
+        key, data, password = self._source
+        held = key in self._held
+        self._held[key] = True
+        self._held.move_to_end(key)
+        while len(self._held) > KEEP:
+            self._out.put(("drop", self._held.popitem(last=False)[0]))
+        self._out.put(("open", self._gen, None if held else data(), password, key))
+
+    def forget(self, key):
+        """The document is closed: free the render process's copy."""
+        if self._source and self._source[0] == key:
+            self._source = None
+            self._gen += 1
+            self._jobs.clear()
+        if self._held.pop(key, None):
+            self._out.put(("drop", key))
 
     def request(self, jobs: dict):
         """Replace the queue with `jobs` (key -> (page, scale, clip)), most wanted first."""
@@ -167,8 +189,9 @@ class RenderService(QObject):
         if self._restarts > 3:
             return
         self._start()
+        self._held.clear()
         if self._source:
-            self._out.put(("open", self._gen, *self._source))
+            self._send_open()
         for key in lost:
             self.failed.emit(key, "the render process stopped", True)
 

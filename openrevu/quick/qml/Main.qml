@@ -22,17 +22,21 @@ ApplicationWindow {
     rightPadding: 0
     bottomPadding: 0
 
-    readonly property bool mac: Qt.platform.os === "osx"
+    readonly property bool mac: Qt.platform.os === "osx"         // the menu bar and the keys
+    property bool macLayout: mac                                 // where the system's buttons are; tests force it
+    property real forcedSafeTop: -1                              // and the height of its title bar
     property bool sidebarShown: true
     property bool listShown: false
     property bool searchShown: false
     property bool closing: false
     readonly property bool sidebarVisible: sidebarShown && backend.hasDocument
-    readonly property real safeTop: SafeArea.margins.top
+    readonly property real safeTop: forcedSafeTop >= 0 ? forcedSafeTop : SafeArea.margins.top
     readonly property real safeLeft: SafeArea.margins.left
     readonly property real safeRight: SafeArea.margins.right
-    // Windows draws its caption buttons at the top right, so our buttons start below them there.
-    readonly property real rightTop: mac ? Math.max(Theme.edge, safeTop) : Math.max(Theme.edge, safeTop + Theme.half)
+    // Everything else starts below the strip that holds the tabs and the system's window buttons.
+    readonly property real stripHeight: macLayout && safeTop > 0 ? safeTop + Theme.half
+                                        : Math.max(Theme.stripHeight, safeTop)
+    readonly property real barTop: stripHeight + Theme.gap
     readonly property bool typing: activeFocusItem !== null && (activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit)
 
     Binding { target: Theme; property: "mode"; value: backend.appearance }
@@ -51,11 +55,11 @@ ApplicationWindow {
     function insets() {
         const left = sidebarVisible ? Theme.sidebarEdge + Theme.sidebarWidth + 3 * Theme.gap : 3 * Theme.gap
         const right = listShown ? Theme.listWidth + Theme.edge + 3 * Theme.gap : 3 * Theme.gap
-        backend.pageView.set_insets(left, Math.max(78, rightTop + Theme.barHeight + 2 * Theme.gap), right, 3 * Theme.gap)
+        backend.pageView.set_insets(left, barTop + Theme.barHeight + 2 * Theme.gap, right, 3 * Theme.gap)
     }
     onSidebarVisibleChanged: { insets(); replaceInspector() }
     onListShownChanged: { insets(); backend.setMarkupsOpen(listShown); replaceInspector() }
-    onRightTopChanged: insets()
+    onBarTopChanged: { insets(); replaceInspector() }
     Timer { interval: 0; running: true; onTriggered: window.insets() }
 
     // The inspector goes where it does not cover the selection: its usual place, else the other side, else the
@@ -105,9 +109,11 @@ ApplicationWindow {
         function onToolChanged() { window.searchShown = false }
         function onStateChanged() { if (!backend.hasDocument) window.listShown = false }
         function onMessage(text) { toast.text = text; toastTimer.restart() }
+        function onAboutToSwitch() { pages.forceActiveFocus() }
         function onUiRequest(name) {
             if (name === "open") dialogs.open()
             else if (name === "saveAs") dialogs.saveAs()
+            else if (name === "sidebar" && !backend.hasDocument) return
             else if (name === "saveCopy") dialogs.saveCopy(false)
             else if (name === "flattenCopy") dialogs.saveCopy(true)
             else if (name === "sidebar") window.sidebarShown = !window.sidebarShown
@@ -148,16 +154,33 @@ ApplicationWindow {
 
     DropArea {
         anchors.fill: parent
-        onDropped: (drop) => { if (drop.hasUrls) { backend.openFile(drop.urls[0]); drop.accept() } }
+        onDropped: (drop) => { if (drop.hasUrls) { backend.openFiles(drop.urls); drop.accept() } }
     }
 
-    // The strip where the title bar was still moves and maximizes the window.
-    MouseArea {
+    TabStrip {
+        id: strip
+        objectName: "tabStrip"
+        z: 2
         width: parent.width
-        height: window.safeTop
-        // started by the drag, not the press: a system move would swallow the double click
-        DragHandler { target: null; onActiveChanged: if (active) window.startSystemMove() }
-        onDoubleClicked: window.visibility === Window.Maximized ? window.showNormal() : window.showMaximized()
+        height: window.stripHeight
+        leftSpace: window.safeLeft + (window.macLayout && window.visibility !== Window.FullScreen ? 80 : Theme.gap)
+        rightSpace: window.safeRight + (!window.macLayout && Qt.platform.os === "windows" ? 146 : Theme.gap)
+        // level with the traffic lights, which sit in the middle of the title bar
+        centre: window.macLayout && window.safeTop > 0 ? window.safeTop / 2 : height / 2
+        onOpenRequested: dialogs.open()
+    }
+    // Traffic lights drawn for looking at the macOS layout on another system.
+    Row {
+        objectName: "fakeLights"
+        visible: window.macLayout && !window.mac
+        x: 13
+        y: (window.safeTop > 0 ? window.safeTop : window.stripHeight) / 2 - 6
+        z: 3
+        spacing: 8
+        Repeater {
+            model: Theme.trafficLights
+            delegate: Rectangle { required property string modelData; width: 12; height: 12; radius: 6; color: modelData }
+        }
     }
 
     // --- nothing open ---
@@ -168,7 +191,7 @@ ApplicationWindow {
         TextButton {
             anchors.horizontalCenter: parent.horizontalCenter
             text: "Open"
-            hint: "Open a PDF"
+            hint: "Open a PDF or a picture"
             primary: true
             width: 120
             focus: !backend.hasDocument
@@ -176,7 +199,7 @@ ApplicationWindow {
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "or drop a PDF here"
+            text: "or drop PDFs and pictures here"
             color: Theme.soft
             font.pixelSize: Theme.noteText
         }
@@ -186,24 +209,26 @@ ApplicationWindow {
         id: sidebar
         visible: x > -width
         x: window.sidebarVisible ? Theme.sidebarEdge : -width - Theme.shadowBlur
-        y: Theme.sidebarEdge
+        y: window.stripHeight + Theme.sidebarEdge
         width: Theme.sidebarWidth
-        height: window.height - 2 * Theme.sidebarEdge
-        // room for the window buttons of macOS
-        headerHeight: window.mac ? Math.max(40, window.safeTop + Theme.gap) : 36
+        height: window.height - y - Theme.sidebarEdge
+        headerHeight: 36
         onHideRequested: window.sidebarShown = false
         Behavior on x { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
     }
 
-    // --- title ---
+    // --- where the reader is --- (the name is on the tab)
     Row {
         id: heading
         x: window.sidebarVisible ? Theme.sidebarEdge + Theme.sidebarWidth + 2 * Theme.gap
-                                 : Math.max(Theme.edge, window.safeLeft + (window.mac ? 80 : 0))
-        y: window.rightTop
+                                 : window.safeLeft + Theme.edge
+        y: window.barTop
         height: Theme.barHeight
         spacing: Theme.gap
         visible: backend.hasDocument
+        readonly property real buttonSpace: window.sidebarShown ? 0 : Theme.buttonWidth + Theme.gap
+        readonly property bool fits: Math.ceil(detailText.implicitWidth) + 2 * Theme.gap
+                                     <= rightGroup.x - toolbar.width - 2 * Theme.gap - x - buttonSpace
         IconButton {
             anchors.verticalCenter: parent.verticalCenter
             visible: !window.sidebarShown
@@ -213,32 +238,18 @@ ApplicationWindow {
         }
         Rectangle {
             anchors.verticalCenter: parent.verticalCenter
-            width: names.width + 2 * Theme.gap
-            height: Theme.barHeight
+            visible: heading.fits
+            width: Math.ceil(detailText.implicitWidth) + 2 * Theme.gap
+            height: Theme.buttonHeight
             radius: Theme.rowRadius
             color: Qt.alpha(Theme.bg, 0.88)
-            Column {
-                id: names
+            Text {
+                id: detailText
+                objectName: "detailText"
                 anchors.centerIn: parent
-                width: Math.min(Math.ceil(Math.max(nameText.implicitWidth, detailText.implicitWidth)),
-                                Math.max(80, toolbar.x - heading.x - 4 * Theme.gap))
-                Text {
-                    id: nameText
-                    width: parent.width
-                    text: backend.title + (backend.modified ? " •" : "")
-                    color: Theme.ink
-                    font.pixelSize: Theme.titleText
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-                Text {
-                    id: detailText
-                    width: parent.width
-                    text: backend.subtitle
-                    color: Theme.soft
-                    font.pixelSize: Theme.smallText
-                    elide: Text.ElideRight
-                }
+                text: backend.subtitle
+                color: Theme.soft
+                font.pixelSize: Theme.noteText
             }
         }
     }
@@ -246,10 +257,10 @@ ApplicationWindow {
     ToolBar {
         id: toolbar
         visible: backend.hasDocument
-        x: Math.round(Math.max(window.sidebarVisible ? Theme.sidebarEdge + Theme.sidebarWidth + 150 : 170,
+        x: Math.round(Math.max(heading.x + (window.sidebarShown && !heading.fits ? 0 : heading.width + Theme.gap),
                                Math.min((window.width - width) / 2 + (window.sidebarVisible ? 32 : 0),
-                                        rightGroup.x - width - Theme.edge)))
-        y: window.rightTop
+                                        rightGroup.x - width - Theme.gap)))
+        y: window.barTop
         onMoreRequested: (from) => {
             moreMenu.parent = from
             moreMenu.x = (from.width - moreMenu.width) / 2
@@ -265,7 +276,7 @@ ApplicationWindow {
         width: rightRow.width + 10
         height: Theme.barHeight
         x: window.width - width - Theme.edge - window.safeRight
-        y: window.rightTop
+        y: window.barTop
         Row {
             id: rightRow
             x: 5
@@ -274,7 +285,7 @@ ApplicationWindow {
             IconButton {
                 icon_: "search"
                 label: "Search"
-                hint: window.mac ? "Cmd+K" : "Ctrl+K"
+                hint: window.macLayout ? "Cmd+K" : "Ctrl+K"
                 onClicked: window.searchShown ? window.searchShown = false : window.openSearch()
             }
             IconButton {
@@ -377,7 +388,7 @@ ApplicationWindow {
         delegate: Shortcut {
             required property var modelData
             sequence: modelData.shortcut
-            enabled: !dialogs.busy && (!window.typing || modelData.shortcut.indexOf("Ctrl") === 0)
+            enabled: !dialogs.busy && (!window.typing || /^(Ctrl|Meta)/.test(modelData.shortcut))
             onActivated: backend.run(modelData.id)
         }
     }

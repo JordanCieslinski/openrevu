@@ -11,10 +11,10 @@ from PySide6.QtGui import QGuiApplication
 
 from openrevu import turn
 from openrevu.core import Document, Scale, parse_length
-from openrevu.filesafety import FileChangedError, PasswordRequired
+from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
 
-from . import editor
+from . import editor, images
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .models import Rows
 from .view import PageView
@@ -28,6 +28,34 @@ def local_path(value) -> str:
         return value.toLocalFile() if value.isLocalFile() else value.toString()
     value = str(value)
     return QUrl(value).toLocalFile() if value.startswith("file:") else value
+
+
+class Tab:
+    """One open document and where it was left."""
+
+    def __init__(self, ident, document, password=None, source=""):
+        self.id, self.document, self.password = ident, document, password
+        self.source = source            # the picture it was made from, until it has been saved as a PDF
+        self.selection: list = []
+
+    @property
+    def name(self) -> str:
+        path = self.document.path or self.source
+        return Path(path).stem if path else "Untitled"
+
+    @property
+    def save_path(self) -> str:
+        """Where Save As starts."""
+        if self.document.path:
+            return self.document.path
+        return str(Path(self.source).with_suffix(".pdf")) if self.source else ""
+
+    def holds(self, path) -> bool:
+        return same_file(path, self.document.path) or same_file(path, self.source)
+
+    def close(self):
+        self.document.clear_history()
+        self.document.doc.close()
 
 
 class Backend(QObject):
@@ -44,6 +72,7 @@ class Backend(QObject):
     replaceQuestion = Signal(str)
     scaleRequested = Signal(str)                # what was measured for calibration, or ""
     uiRequest = Signal(str)                     # things only the window can do
+    aboutToSwitch = Signal()                    # another tab is about to be shown: finish what is being typed
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -51,6 +80,14 @@ class Backend(QObject):
         self.view = PageView(self)
         self.view.pageChanged.connect(self.stateChanged)
         self.view.service.found.connect(self._found)
+        self._tabs: list = []
+        self._current = None
+        self._next_tab = 0
+        self._queue: list = []          # files waiting to be opened
+        self._opening = False
+        self._saving_as = None          # the tab the Save As dialog is for
+        self.tabs = Rows(["key", "name", "modified", "path"], self)
+        self.stateChanged.connect(self._refresh_tabs)
         self.results = Rows(["key", "section", "title", "detail", "page"], self)
         self.marks = Rows(["key", "page", "xref", "name", "kind", "value", "color", "status"], self)
         self.totals = Rows(["key", "name", "value"], self)
@@ -66,7 +103,7 @@ class Backend(QObject):
         self._overlay: dict = {}
         self._text: dict = {"active": False}
         self._appearance = "system"
-        self._pending = None            # what to do after the unsaved-changes question
+        self._pending = None            # (tab, then, discard) while the unsaved-changes question is open
         self._replace = None            # (error, callable taking `force`)
         self._password_path = ""
         self._calibration = None        # (page, p1, p2)
@@ -78,6 +115,13 @@ class Backend(QObject):
 
     # --- properties ---
     pageView = Property(QObject, lambda self: self.view, constant=True)
+    tabRows = Property(QObject, lambda self: self.tabs, constant=True)
+    tabIndex = Property(int, lambda self: self._tabs.index(self._current) if self._current else -1,
+                        notify=stateChanged)
+    savePath = Property(str, lambda self: self._save_path(), notify=stateChanged)
+    saveUrl = Property(QUrl, lambda self: QUrl.fromLocalFile(self._save_path()), notify=stateChanged)
+    saveFolder = Property(QUrl, lambda self: QUrl.fromLocalFile(str(Path(self._save_path()).parent)),
+                          notify=stateChanged)
     searchResults = Property(QObject, lambda self: self.results, constant=True)
     markupRows = Property(QObject, lambda self: self.marks, constant=True)
     markupTotals = Property(QObject, lambda self: self.totals, constant=True)
@@ -105,9 +149,11 @@ class Backend(QObject):
 
     @Property(str, notify=stateChanged)
     def title(self):
-        if not self.document:
-            return ""
-        return Path(self.document.path).stem if self.document.path else "Untitled"
+        return self._current.name if self._current else ""
+
+    def _save_path(self):
+        tab = self._saving_as or self._current
+        return tab.save_path if tab else ""
 
     @Property(str, notify=stateChanged)
     def filePath(self):
@@ -138,94 +184,245 @@ class Backend(QObject):
     def scalePresets(self):
         return list(PRESETS)
 
+    # --- tabs ---
+    def _refresh_tabs(self):
+        self.tabs.sync([{"key": t.id, "name": t.name, "modified": bool(t.document.modified),
+                         "path": t.document.path or t.source} for t in self._tabs])
+
+    def _activate(self, tab):
+        """Show a tab (None: nothing is open), keeping the place of the one that was shown."""
+        if tab is self._current:
+            return
+        self.aboutToSwitch.emit()
+        self._leave()
+        self._current = tab
+        self.document = tab.document if tab else None
+        self._search_id += 1
+        self._search_query, self._hits = "", {}
+        self.results.reset([])
+        self.view.set_document(self.document, tab.password if tab else None, tab.id if tab else 0)
+        self._selection = [s for s in tab.selection if editor.find(self.document, *s)] if tab else []
+        self._update_selection()
+        self._refresh_marks()
+        if not tab:
+            self._tool = "select"
+            self.toolChanged.emit()
+        self.stateChanged.emit()
+
+    def _leave(self):
+        if not self._current:
+            return
+        self.commitText(self._text.get("text", ""))
+        self._cancel_drag()
+        self._calibration = self._pointer = None
+        self._current.selection, self._selection = self._selection, []
+        self._outlines, self._handles, self._handle_kind = [], [], ""
+
+    def _remove(self, tab):
+        index = self._tabs.index(tab)
+        if tab is self._current:
+            others = self._tabs[:index] + self._tabs[index + 1:]
+            self._activate(others[min(index, len(others) - 1)] if others else None)
+        self._tabs.remove(tab)
+        self.view.forget(tab.id)
+        tab.close()
+        self.stateChanged.emit()
+
+    @Slot(int)
+    def selectTab(self, index):
+        if 0 <= index < len(self._tabs) and not self._blocked():
+            self._activate(self._tabs[index])
+
+    def _step_tab(self, step):
+        if self._current:
+            self.selectTab((self._tabs.index(self._current) + step) % len(self._tabs))
+
+    @Slot(int)
+    def closeTab(self, index):
+        if 0 <= index < len(self._tabs) and not self._blocked():
+            tab = self._tabs[index]
+            self._guard(tab, lambda: self._remove(tab))
+
     # --- files ---
-    def _guard(self, then):
-        """Run `then` now, or after the person has answered about unsaved changes."""
-        if self.document and self.document.modified:
-            self._pending = then
-            self.unsavedQuestion.emit(self.title)
-            return False
-        then()
-        return True
+    def _blocked(self):
+        """True while a question is open: the tab it is about must stay."""
+        return bool(self._pending or self._replace or self._password_path or self._opening)
+
+    def _guard(self, tab, then, discard=None):
+        """Run `then` now, or after the person has answered about the unsaved changes of `tab`."""
+        if not tab.document.modified:
+            then()
+            return True
+        self._activate(tab)
+        self._pending = (tab, then, discard or then)
+        self.unsavedQuestion.emit(tab.name)
+        return False
 
     @Slot(str)
     def answerUnsaved(self, answer):
-        then, self._pending = self._pending, None
-        if then is None or answer == "cancel":
+        held, self._pending = self._pending, None
+        if held is None:
             return
+        tab, then, discard = held
         if answer == "save":
-            if not self.document.path:
-                self._pending = then
-                self.uiRequest.emit("saveAs")
+            if not tab.document.path:
+                self._pending = held
+                self._ask_save_as(tab)
                 return
-            self._save(self.document.path, then=then)
-        else:
-            self.document.modified = False
-            then()
+            self._save(tab.document.path, then=then)
+        elif answer == "discard":
+            discard()
+        self._drain()
 
     @Slot(result=bool)
     def requestClose(self):
         """True if the window may close now."""
-        return self._guard(lambda: self.uiRequest.emit("close"))
+        if self._pending or self._replace:
+            return False
+        return self._close_all(set())
+
+    def _close_all(self, discarded):
+        """Ask about every changed tab in turn. Nothing is thrown away unless all of them are answered."""
+        for tab in self._tabs:
+            if tab.document.modified and tab not in discarded:
+                def drop(tab=tab):
+                    discarded.add(tab)
+                    self._close_all(discarded)
+                return self._guard(tab, lambda: self._close_all(discarded), drop)
+        self._queue.clear()
+        self.uiRequest.emit("close")
+        return True
 
     @Slot("QVariant")
     def openFile(self, value):
-        path = local_path(value)
-        if path:
-            self._guard(lambda: self._open(path, None))
+        self.openFiles([value])
+
+    @Slot("QVariantList")
+    def openFiles(self, values):
+        if hasattr(values, "toVariant"):
+            values = values.toVariant()
+        self._queue += [os.path.abspath(p) for p in map(local_path, values) if p]
+        self._drain()
+
+    def _drain(self):
+        """Open the waiting files, each in its own tab, and show the last one."""
+        if self._blocked():
+            return
+        self._opening = True
+        shown, locked = None, ""
+        try:
+            while self._queue and not locked:
+                path = self._queue.pop(0)
+                result = self._load(path, None)
+                if result == "password":
+                    locked = path
+                elif result:
+                    shown = result
+            if shown:
+                self._activate(shown)
+                self.stateChanged.emit()
+        finally:
+            self._opening = False
+        if locked:
+            self._password_path = locked
+            self.passwordNeeded.emit(os.path.basename(locked), False)
 
     @Slot(str)
     def openWithPassword(self, password):
-        if self._password_path:
-            self._open(self._password_path, password)
+        path = self._password_path
+        if not path:
+            return
+        result = self._load(path, password)
+        if result == "password":
+            self.passwordNeeded.emit(os.path.basename(path), True)
+            return
+        self._password_path = ""
+        if result:
+            self._activate(result)
+        self._drain()
 
-    def _open(self, path, password):
+    @Slot()
+    def cancelPassword(self):
+        self._password_path = ""
+        self._drain()
+
+    def _load(self, path, password):
+        """The tab of a file, new or already open; "password" if one is needed, None if it cannot be opened."""
+        for tab in self._tabs:
+            if tab.holds(path):
+                return tab
+        source = ""
         try:
-            document = Document(path, password)
+            if images.is_image(path):
+                data = images.to_pdf(path)
+                document = Document()
+                document.doc.close()
+                document.doc = fitz.open("pdf", data)
+                document._invalidate_pages()
+                document.modified = True                    # it is not a PDF file yet
+                source = path
+            else:
+                document = Document(path, password)
             if document.page_count == 0:
                 raise ValueError("the file has no pages")
         except PasswordRequired:
-            self._password_path = path
-            self.passwordNeeded.emit(os.path.basename(path), password is not None)
-            return
+            return "password"
         except Exception as error:
             self.message.emit(f"Could not open {os.path.basename(path)}: {error}")
-            return
-        self._password_path = ""
-        self._reset()
-        old, self.document = self.document, document
-        self.view.set_document(document, password)
-        if old is not None:
-            old.clear_history()
-            old.doc.close()
-        self.stateChanged.emit()
-        self._refresh_marks()
-
-    def _reset(self):
-        self._draft = self._drag = self._calibration = None
-        self._selection = []
-        self._text = {"active": False}
-        self.textChanged.emit()
-        self.results.reset([])
-        self._update_selection()
+            return None
+        self._next_tab += 1
+        tab = Tab(self._next_tab, document, password, source)
+        self._tabs.append(tab)
+        return tab
 
     @Slot()
     def save(self):
         if not self.document:
             return
         if not self.document.path:
-            self.uiRequest.emit("saveAs")
+            self._ask_save_as(self._current)
         else:
             self._save(self.document.path)
+
+    def _ask_save_as(self, tab):
+        self._activate(tab)
+        self._saving_as = tab
+        self.stateChanged.emit()
+        self.uiRequest.emit("saveAs")
 
     @Slot("QVariant")
     def saveAs(self, value):
         path = local_path(value)
-        if self.document and path:
-            then, self._pending = self._pending, None
-            self._save(path, then=then)
+        tab, self._saving_as = self._saving_as or self._current, None
+        if tab not in self._tabs or not path:
+            return
+        then = None
+        if self._pending and self._pending[0] is tab:
+            then, self._pending = self._pending[1], None
+        self._activate(tab)
+        self._save(path, then=then)
+        self._drain()
+
+    @Slot()
+    def cancelSaveAs(self):
+        """The Save As dialog was closed: whatever was waiting for the save is off."""
+        self._saving_as = self._pending = None
+        self._drain()
+
+    def _cannot_write(self, path):
+        """Why the shown document must not be written to `path`, or ""."""
+        if images.is_image(path):
+            return "Choose a name ending in .pdf: a picture is never written over."
+        for tab in self._tabs:
+            if tab is not self._current and tab.holds(path):
+                return f"{tab.name} is open in another tab. Choose another name."
+        return ""
 
     def _save(self, path, force=False, then=None):
+        problem = self._cannot_write(path)
+        if problem:
+            self.message.emit(problem)
+            return
         order = self._selection_order()
         try:
             self.document.save(path, force=force)
@@ -236,6 +433,7 @@ class Backend(QObject):
         except Exception as error:
             self.message.emit(f"Could not save: {error}")
             return
+        self._current.source = ""
         self._restore_selection(order)                  # saving renumbers the objects in the file
         self._update_selection()
         self._refresh_marks()
@@ -263,8 +461,12 @@ class Backend(QObject):
         path = local_path(value)
         if not self.document or not path:
             return
-        if self.document.path and os.path.exists(path) and os.path.samefile(path, self.document.path):
+        if same_file(path, self.document.path):
             self.message.emit("Choose another name: a copy cannot replace the open file.")
+            return
+        problem = self._cannot_write(path)
+        if problem:
+            self.message.emit(problem)
             return
         try:
             editor.save_copy(self.document, path, flatten=flatten, force=force)
@@ -279,6 +481,7 @@ class Backend(QObject):
         held, self._replace = self._replace, None
         if held and yes:
             held[1](held[0])
+        self._drain()
 
     # --- commands and tools ---
     @Slot(str)
@@ -299,6 +502,12 @@ class Backend(QObject):
             self._update_selection()
         elif command == "save":
             self.save()
+        elif command == "saveAs":
+            self._ask_save_as(self._current)
+        elif command == "closeTab":
+            self.closeTab(self.tabIndex)
+        elif command in ("nextTab", "previousTab"):
+            self._step_tab(1 if command == "nextTab" else -1)
         elif command == "fitWidth":
             view.fit_width()
         elif command == "fitPage":
@@ -908,7 +1117,6 @@ class Backend(QObject):
 
     def shutdown(self):
         self.view.shutdown()
-        if self.document:
-            self.document.clear_history()
-            self.document.doc.close()
-            self.document = None
+        for tab in self._tabs:
+            tab.close()
+        self._tabs, self._current, self.document = [], None, None

@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, Qt, QUrl, qInstallMessageHandler
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -22,12 +22,19 @@ class _FileOpener(QObject):
     def __init__(self, backend):
         super().__init__()
         self.backend = backend
+        self.files: list = []
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.FileOpen:
-            self.backend.openFile(event.file())
+            if not self.files:
+                QTimer.singleShot(0, self.flush)         # several files arrive one by one: open them together
+            self.files.append(event.file())
             return True
         return False
+
+    def flush(self):
+        files, self.files = self.files, []
+        self.backend.openFiles(files)
 
 
 def ui_font() -> QFont:
@@ -46,7 +53,8 @@ def ui_font() -> QFont:
 def create(backend=None):
     """(engine, backend, warnings) with the window loaded. A QGuiApplication must exist."""
     warnings: list = []
-    QQuickStyle.setStyle("Basic")
+    if QQuickStyle.name() != "Basic":              # it cannot be set again once controls are loaded
+        QQuickStyle.setStyle("Basic")
     QGuiApplication.setFont(ui_font())
     backend = backend or Backend()
 
@@ -82,8 +90,7 @@ def main(argv=None):
     opener = _FileOpener(backend)
     app.installEventFilter(opener)
     files = [a for a in app.arguments()[1:] if not a.startswith("-") and os.path.isfile(a)]
-    if files:
-        backend.openFile(os.path.abspath(files[0]))
+    backend.openFiles([os.path.abspath(f) for f in files])
     try:
         return app.exec()
     finally:

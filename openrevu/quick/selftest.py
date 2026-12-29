@@ -51,7 +51,7 @@ def selftest(picture=None) -> int:
 def _run(tmp, picture, steps, held):
     import pymupdf as fitz
     from PySide6.QtCore import QCoreApplication, qInstallMessageHandler
-    from PySide6.QtGui import QColor, QGuiApplication
+    from PySide6.QtGui import QColor, QGuiApplication, QImage
 
     from .app import create
 
@@ -125,10 +125,29 @@ def _run(tmp, picture, steps, held):
         steps.append("save")
         arrived.clear()
         backend.setTool("select")
+        backend.closeTab(backend.tabIndex)            # opening it again would only show the tab
+        assert not backend.hasDocument, "the tab did not close"
+        arrived.clear()
         backend.openFile(path)
         page_arrives()
         assert len(backend.document.markups()) == 1, "the markup is not in the saved file"
         steps.append("reopen")
+
+        photo = os.path.join(tmp, "photo.png")
+        image = QImage(640, 480, QImage.Format_RGB32)
+        image.fill(QColor(*FILL))
+        assert image.save(photo), "could not write a test picture"
+        backend.openFile(photo)
+        assert backend.tabRows.count == 2 and backend.modified, "the picture did not open: " + "; ".join(held["said"])
+        page_arrives()
+        converted = os.path.join(tmp, "photo.pdf")
+        backend.saveAs(converted)
+        assert os.path.getsize(converted) and not backend.modified, "the picture was not saved as a PDF"
+        steps.append("picture as a PDF")
+        backend.selectTab(0)
+        pump(lambda: not backend.view.busy, what="the first tab to come back")
+        assert len(backend.document.markups()) == 1, "the first tab lost its document"
+        steps.append("tabs")
 
         if picture:
             shot = []

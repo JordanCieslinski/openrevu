@@ -1,77 +1,10 @@
 """The real window, driven with mouse, wheel and keys."""
 import pytest
-from PySide6.QtCore import QCoreApplication, QObject, QPoint, QPointF, Qt, qInstallMessageHandler
+from PySide6.QtCore import QCoreApplication, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 
-from openrevu.quick.app import create
-
-from conftest import Hand, make_pdf, pump
-
-LEFT, MIDDLE, NONE = Qt.LeftButton, Qt.MiddleButton, Qt.NoModifier
-
-
-class Window:
-    def __init__(self, root, backend):
-        self.root, self.backend, self.hand = root, backend, Hand(backend)
-
-    def settle(self, turns=8):
-        for _ in range(turns):
-            pump()
-
-    def point(self, page_point, pno=0):
-        return QPointF(*self.backend.view.page_to_screen(pno, page_point)).toPoint()
-
-    def drag(self, start, end, button=LEFT):
-        QTest.mousePress(self.root, button, NONE, start)
-        QTest.mouseMove(self.root, (start + end) / 2)
-        QTest.mouseMove(self.root, end)
-        QTest.mouseRelease(self.root, button, NONE, end)
-        self.settle(2)
-
-    def click(self, at, button=LEFT):
-        QTest.mouseClick(self.root, button, NONE, at)
-        self.settle(3)
-
-    def key(self, key, modifiers=NONE):
-        QTest.keyClick(self.root, key, modifiers)
-        self.settle(3)
-
-    def items(self, matches, item=None):
-        for child in (item or self.root.contentItem()).childItems():
-            if child.isVisible():
-                if matches(child):
-                    yield child
-                yield from self.items(matches, child)
-
-    def centre(self, item):
-        return item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
-
-    def button(self, label):
-        return next(self.items(lambda i: i.property("label") == label and "Button" in i.metaObject().className()))
-
-
-@pytest.fixture
-def window(tmp_path):
-    printed = []
-    qInstallMessageHandler(lambda kind, context, text: printed.append(text))
-    engine, backend, warnings = create()
-    root = engine.rootObjects()[0]
-    root.setWidth(1200)
-    root.setHeight(800)
-    root.requestActivate()
-    w = Window(root, backend)
-    backend.openFile(make_pdf(tmp_path / "plan.pdf", pages=2))
-    w.settle()
-    pump(lambda: not backend.view.busy)
-    yield w
-    assert not warnings + [t for t in printed if ".qml" in t or "QML" in t]
-    root.setProperty("closing", True)
-    root.close()
-    engine.deleteLater()
-    pump()
-    backend.shutdown()
-    qInstallMessageHandler(None)
+from conftest import LEFT, MIDDLE, NONE
 
 
 def test_draw_pan_zoom_and_keys(window):

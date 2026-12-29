@@ -29,4 +29,11 @@ app = BUNDLE(coll, name="OpenRevu Quick.app", bundle_identifier="org.openrevu.Op
                          "NSRequiresAquaSystemAppearance": False,        # allow the dark appearance
                          "CFBundleDocumentTypes": [{"CFBundleTypeName": "PDF document", "CFBundleTypeRole": "Editor",
                                                     "LSHandlerRank": "Alternate",
-                                                    "LSItemContentTypes": ["com.adobe.pdf"]}]}) if sys.platform == "darwin" else None
+                                                    "LSItemContentTypes": ["com.adobe.pdf"]},
+                                                   # opened as a document and saved as a PDF
+                                                   {"CFBundleTypeName": "Picture", "CFBundleTypeRole": "Viewer",
+                                                    "LSHandlerRank": "Alternate",
+                                                    "LSItemContentTypes": ["public.png", "public.jpeg", "public.tiff",
+                                                                           "com.microsoft.bmp", "com.compuserve.gif",
+                                                                           "org.webmproject.webp", "public.heic",
+                                                                           "public.heif"]}]}) if sys.platform == "darwin" else None

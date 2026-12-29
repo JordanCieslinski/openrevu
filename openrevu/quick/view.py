@@ -26,6 +26,8 @@ COARSE = 1400                  # long side of the first, coarse picture of a pag
 THUMB = 176                    # long side of a sidebar thumbnail
 ZOOM_MIN, ZOOM_MAX = 0.05, 16.0
 RAW_BUDGET = 96 * 1024 * 1024         # page pictures kept for reuse
+STASH_BUDGET = 64 * 1024 * 1024       # and those of the tabs that are not shown, all together
+PLACE = ("_zoom", "_sx", "_sy", "_fit", "_level", "_page", "_reserve", "_headroom")    # where a tab was left
 SHOWN_BUDGET = 72 * 1024 * 1024       # composed pictures on screen (each is also a texture)
 TICK_BUDGET = 0.006                   # seconds of composing per event loop turn
 
@@ -69,6 +71,9 @@ class PageView(QObject):
         self.sheets = Rows(["key", "px", "py", "pw", "ph", "number", "title", "thumb"], self)
         self._raw: OrderedDict = OrderedDict()     # tile key -> (bytes, width, height, x, y)
         self._raw_bytes = 0
+        self._key = None                           # which tab's document is shown
+        self._places: dict = {}                    # key -> how its tab was left
+        self._stash: OrderedDict = OrderedDict()   # key -> (page pictures, bytes), oldest first
         self._shown: dict = {}                     # tile key -> picture id
         self._compose: OrderedDict = OrderedDict()
         self._thumbs_wanted: set = set()
@@ -95,25 +100,74 @@ class PageView(QObject):
         self._settle.timeout.connect(self._settled)
 
     # --- document ---
-    def set_document(self, document, password=None):
-        self.clear()
+    def set_document(self, document, password=None, key=0):
+        """Show `document`. A `key` shown before comes back where it was left."""
+        self._leave()
         self.document = document
+        self._key = key if document is not None else None
         if document is None:
             self.layoutChanged.emit()
+            self.moved.emit()
             return
         self.layer = Layer(document)
-        self.service.open(bytes(document.doc.stream), password)
-        y, pages = 0.0, []
-        for pno in range(document.page_count):
-            rect = document.doc[pno].rect
-            pages.append((-rect.width / 2, y, rect.width, rect.height))
-            y += rect.height + GAP
-        self.pages = pages
-        self.sheets.reset([self._sheet_row(i) for i in range(len(pages))])
-        self._page = 0
+        self.service.open(key, lambda: bytes(document.doc.stream), password)
+        place = self._places.pop(key, None)
+        if place:
+            self.pages, rows = place["pages"], place["rows"]
+            self._raw, self._raw_bytes = self._stash.pop(key, (OrderedDict(), 0))
+        else:
+            y, pages = 0.0, []
+            for pno in range(document.page_count):
+                rect = document.doc[pno].rect
+                pages.append((-rect.width / 2, y, rect.width, rect.height))
+                y += rect.height + GAP
+            self.pages = pages
+            rows = [self._sheet_row(i) for i in range(len(pages))]
+        self.sheets.reset(rows)
         self.layoutChanged.emit()
-        self.fit_width()
+        if place:
+            self._come_back(place)
+        else:
+            self._page = 0
+            self.fit_width()
         self.pageChanged.emit()
+
+    def _come_back(self, place):
+        for name in PLACE:
+            setattr(self, name, place[name])
+        if place["viewport"] != (self._w, self._h, self._dpr, self._insets):
+            if self._fit:                                  # the window changed meanwhile
+                (self.fit_width if self._fit == "width" else self.fit_page)(keep=True)
+                return
+            w, h = place["viewport"][:2]
+            self._sx += (w - self._w) / 2
+            self._sy += (h - self._h) / 2
+        self.moved.emit()
+        self._settle.start()
+        self._later.start()
+
+    def _leave(self):
+        """Put the shown document aside, remembering where it was."""
+        if self._key is not None:
+            self._places[self._key] = {
+                **{name: getattr(self, name) for name in PLACE}, "pages": self.pages,
+                "rows": [{**row, "thumb": ""} for row in self.sheets.rows],
+                "viewport": (self._w, self._h, self._dpr, self._insets)}
+            self._stash[self._key] = self._raw, self._raw_bytes
+            self._stash.move_to_end(self._key)
+            self._raw, self._raw_bytes = OrderedDict(), 0
+            while self._stash and sum(size for _, size in self._stash.values()) > STASH_BUDGET:
+                self._stash.popitem(last=False)
+        self.clear()
+
+    def forget(self, key):
+        """The tab was closed: drop everything kept for it."""
+        if key == self._key:
+            self._key = None
+            self.clear()
+        self._places.pop(key, None)
+        self._stash.pop(key, None)
+        self.service.forget(key)
 
     def _sheet_row(self, pno, thumb=""):
         x, y, w, h = self.pages[pno]
@@ -124,6 +178,9 @@ class PageView(QObject):
 
     def clear(self):
         self.service.cancel()
+        for timer in (self._glider, self._tick, self._later, self._settle):
+            timer.stop()
+        self._glide = [0.0, 0.0]
         self.document = self.layer = None
         self.pages = []
         self.tiles.reset([])
@@ -645,4 +702,4 @@ class PageView(QObject):
 
     def memory(self) -> int:
         """Bytes held in pictures in this process, the block shared with the render process included."""
-        return self._raw_bytes + sum(i.sizeInBytes() for i in self.images.values()) + self.service.shared_bytes
+        return self._raw_bytes + sum(size for _, size in self._stash.values()) + sum(i.sizeInBytes() for i in self.images.values()) + self.service.shared_bytes
