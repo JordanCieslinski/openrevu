@@ -154,6 +154,8 @@ def _replace(job, doc, path, options):
         raise ValueError("it is digitally signed, so it was not replaced")
     if doc.doc.is_repaired:
         raise ValueError("it is damaged, so it was not replaced")
+    if doc._permissions is not None:
+        raise ValueError("its author restricts changes, so it was not replaced")
     before = doc._disk
     temp = temp_beside(path, options.get("run", ""))
     try:
@@ -174,6 +176,8 @@ def process(job, path, options, state) -> tuple[str, list]:
     doc = _open(path)
     try:
         notes = ["it was damaged; check the result"] if doc.doc.is_repaired else []
+        if doc._permissions is not None and job not in ("summary", "export"):
+            notes.append("its author restricts changes; the result keeps that protection")
         if job == "summary":
             target = _target(path, {**options, "suffix": options.get("suffix") or "summary"})
             count = []

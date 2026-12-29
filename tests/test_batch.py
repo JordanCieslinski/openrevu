@@ -209,3 +209,27 @@ def test_window_refuses_open_files(tmp_path, monkeypatch, qt_lifetime):
     assert not d.replace.isEnabled() and d.beside.isChecked()
     d.close()
     w.close()
+
+
+def test_a_file_its_author_restricts_is_never_replaced(tmp_path):
+    import pymupdf as fitz
+    from openrevu import batch
+    path, out = str(tmp_path / "limited.pdf"), tmp_path / "out"
+    out.mkdir()
+    pdf = fitz.open()
+    pdf.new_page()
+    pdf.new_page()
+    pdf.save(path, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="", owner_pw="y", permissions=int(fitz.PDF_PERM_PRINT))
+    before = open(path, "rb").read()
+    got = []
+    batch.run_files("rotate", [path], {"replace": True, "degrees": 90}, lambda *a: got.append(a))
+    assert not got[-1][2][0] and "restricts" in got[-1][2][1] and open(path, "rb").read() == before
+    assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ["limited.pdf"]
+    for job, options in (("rotate", {"degrees": 90}), ("split", {"how": "pages", "every": 1})):
+        got.clear()
+        batch.run_files(job, [path], {"folder": str(out), **options}, lambda *a: got.append(a))
+        done, message, made = got[-1][2]
+        assert done and "restricts" in message and made
+        for name in made:                                 # the results are restricted in the same way
+            with fitz.open(name) as result:
+                assert not result.permissions & fitz.PDF_PERM_MODIFY
