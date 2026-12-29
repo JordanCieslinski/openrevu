@@ -68,6 +68,7 @@ class Renderer:
 def text_lines(page):
     """The text of a page for selecting: [(direction, [(character, box)])] in reading order, visual coordinates."""
     from openrevu.textsearch import _page_text
+    from .textselect import reading_order
     out = []
     for block in _page_text(page)["blocks"]:
         for line in block.get("lines", ()):
@@ -78,7 +79,7 @@ def text_lines(page):
                 continue
             quads = [fitz.recover_char_quad(direction, span, c) for span in line["spans"] for c in span["chars"]]
             out.append((direction, chars, [tuple(tuple(p) for p in (q.ul, q.ur, q.ll, q.lr)) for q in quads]))
-    return out
+    return reading_order(out)
 
 
 class Search:

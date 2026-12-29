@@ -11,6 +11,28 @@ import math
 LEVEL = 12          # how much a line level with the pointer is preferred, in line heights of sideways distance
 
 
+def reading_order(lines):
+    """The same lines, with those stacked above one another put top to bottom: a PDF keeps them in the order they
+    were written. Only neighbours in that order that all share some width are moved, so columns stay apart, and a
+    table written row by row stays row by row."""
+    out, run, shared = [], [], None
+    for line in lines:
+        (dx, dy), chars = line[0], line[1]
+        if not chars:
+            continue
+        x0, y0, x1, y1 = _union(box for _, box in chars)
+        along = sorted((x0 * dx + y0 * dy, x1 * dx + y1 * dy))
+        across = -(x0 + x1) / 2 * dy + (y0 + y1) / 2 * dx
+        way = (round(dx, 2), round(dy, 2))
+        if run and way == shared[0] and min(along[1], shared[2]) > max(along[0], shared[1]):
+            shared = way, max(along[0], shared[1]), min(along[1], shared[2])
+        else:
+            out += [item for _, item in sorted(run, key=lambda r: r[0])]
+            run, shared = [], (way, *along)
+        run.append((across, line))
+    return out + [item for _, item in sorted(run, key=lambda r: r[0])]
+
+
 class PageText:
     def __init__(self, lines):
         lines = [line for line in lines if line[1]]

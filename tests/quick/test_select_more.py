@@ -147,3 +147,22 @@ def test_the_text_bar_goes_with_its_selection(window, tmp_path):
     b.view.scroll_by(0, 3000)
     w.settle()
     assert b.selectedText and not bar.property("visible")       # it stayed stuck under the tabs
+
+
+@pytest.mark.parametrize("turned", [0, 90])
+def test_lines_written_out_of_order_read_top_to_bottom(turned):
+    doc = fitz.open()
+    page = doc.new_page(width=600, height=400)
+    for y, word in ((132, "three"), (100, "one"), (148, "four"), (116, "two")):
+        page.insert_text((50, y), word, fontsize=12)
+    page.set_rotation(turned)
+    text = PageText(text_lines(page))
+    assert text.text(0, text.count) == "one\ntwo\nthree\nfour"
+
+
+def test_columns_keep_the_order_they_were_written_in():
+    column = [((x, 100 + 16 * row), f"{side} {row}", {}) for x, side in ((50, "left"), (320, "right")) for row in (0, 1)]
+    footer = ((50, 300), "a footer that runs right across both of the columns above " * 2, {})
+    text = page_text(*column[:2], footer, *column[2:])
+    assert text.text(0, text.count).split("\n")[:2] == ["left 0", "left 1"]
+    assert text.text(0, text.count).split("\n")[-2:] == ["right 0", "right 1"]
