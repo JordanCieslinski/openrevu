@@ -76,6 +76,14 @@ def test_windows_service():
     assert speller.check("drawing") and not speller.check("drawign") and "drawing" in speller.suggest("drawign")
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="the macOS spelling service")
+def test_mac_service():
+    speller = spellcheck.system_speller()
+    assert isinstance(speller, spellcheck.MacSpeller)
+    assert speller.check("drawing") and not speller.check("drawign") and "drawing" in speller.suggest("drawign")
+    assert isinstance(speller.suggest("qzxvkjw"), list)
+
+
 def underlined(editor):
     out = []
     block = editor.document().firstBlock()

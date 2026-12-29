@@ -22,9 +22,9 @@ read, and some only as summaries, so this list can miss features or details.
 | Cloud+ (cloud with a callout) | Yes | One item in the list and CSV. The text box has a fixed leader; its elbow cannot be dragged |
 | Polygon, arc, dimension | Yes | Dimension text is typed, not measured. An arc is reshaped by its three points |
 | Freehand highlighter, eraser | Yes | The eraser works on pen and highlighter lines only |
-| Hatch fills | Yes | Preset patterns, on rectangles, ellipses and polygons. Custom pattern sets: Later |
+| Hatch fills | Yes | Preset patterns and your own (with `.pat` import), on rectangles, ellipses and polygons |
 | Format painter | Yes | |
-| Font, bold, italic, alignment | Partly | Helvetica, Times and Courier only. Whole box, not single words |
+| Font, size, colour, bold, lists, spacing | Yes | Per word, in text boxes, callouts and Cloud+. Helvetica, Times and Courier only |
 | Line styles and line ends | Yes | Right-click menu |
 | Group, align, distribute, edit vertices | Yes | |
 | Bring to front, send to back, lock | Yes | Order is among the markups of one page |
@@ -37,7 +37,7 @@ read, and some only as summaries, so this list can miss features or details.
 | Links | Yes | Pages, saved views, web addresses and other PDFs; edit, move, delete. Programs are never started |
 | Flip | Yes | Highlights cannot be flipped, and text only moves |
 | Lasso select | Yes | Shift-drag also selects by window or crossing |
-| Spelling check | Later | |
+| Spelling check | Yes | While typing and for the whole document. Uses the spelling service of Windows or macOS, a word list on Linux. Notes and replies are only checked with the document |
 
 ## Markups List
 
@@ -66,7 +66,7 @@ read, and some only as summaries, so this list can miss features or details.
 | Edit, move, delete and order fields | Yes | Properties open in a small window |
 | Highlight fields, reset form | Yes | |
 | Import and export form data | Yes | |
-| Detect fields automatically | Later | |
+| Detect fields automatically | Yes | One page at a time, with a preview. Not on scans or in tables drawn as separate lines |
 | Form JavaScript and calculated fields | No | Scripts in a PDF are never run |
 
 ## Views
@@ -75,7 +75,7 @@ read, and some only as summaries, so this list can miss features or details.
 | --- | --- | --- |
 | Tabs, thumbnails | Yes | |
 | Bookmarks | Yes | Nested, renamed, moved, with saved views; import and export |
-| Layers | Partly | Show and hide only |
+| Layers | Yes | Show, add, rename, nest, order, lock, print setting, assign markups or page content, flatten |
 | Search | Yes | Text and markups; page, document, open files or a folder; match case, whole words; mark the results |
 | Dim the drawing, grid, rulers, snapping | Yes | Lines can be shown thicker, not thinner |
 | Split view | Yes | Two editable panes, side by side or top and bottom, with their own tabs; synced pan and zoom keeps a page offset |
@@ -123,7 +123,7 @@ read, and some only as summaries, so this list can miss features or details.
 | Overlay pages | Yes | Each sheet has a colour and its own layer. Hidden layers of a source file show up |
 | Automatic bookmarks and sheet links | Yes | Automatic bookmarks replace the old ones. Links also go to sheets in other files |
 | Slip-sheeting | Yes | Lines up sheets that were shifted, not turned or resized |
-| Erase content, edit page text | Later | |
+| Erase content, edit page text and pictures | Yes | Text one line at a time, without reflow. Gradient fills cannot be erased |
 | Batch work in the window | Yes | Flatten, stamp, number, grayscale, reduce, rotate, crop, export, combine, split. OCR in a batch is not tested |
 | Sets | Yes | Stored as a small file with the paths of the PDFs |
 | Keyboard shortcuts, profiles | Yes | Can be saved to a file and shared |
