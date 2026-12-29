@@ -1,8 +1,7 @@
 # OpenRevu and Bluebeam Revu 21
 
 A working checklist, started 2026-12-28. The Revu side comes from Bluebeam's public help pages. Not every page was
-read, so this list can miss features: the detail pages for the Markups List, Tool Chest, Sets, Links, Spaces and
-Compare are still to be checked.
+read, and some only as summaries, so this list can miss features or details.
 
 - **Yes**: a user can reach it in the window today.
 - **Partly**: reachable, but does less than Revu.
@@ -29,9 +28,29 @@ Compare are still to be checked.
 | Line styles and line ends | Yes | Right-click menu |
 | Group, align, distribute, edit vertices | Yes | |
 | Bring to front, send to back, lock | Yes | Order is among the markups of one page |
-| Copy highlights, stamps and measurements | Yes | Also saved to the Tool Chest |
-| Images, snapshot, links | Yes | Image from camera or scanner: Later |
+| Copy highlights, stamps and measurements | Partly | One markup at a time. Also saved to the Tool Chest |
+| Edit several markups at once, paste in place | Next | Move, align and delete work on several; properties and status do not |
+| Rotate markups, multiply and offset, sequences | Next | |
+| Images, snapshot, links | Partly | Links can be added and followed, not edited or deleted. Image from camera or scanner: Later |
 | Flip, lasso select, spelling check | Later | |
+
+## Markups List
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| List, text search, status, replies, custom columns | Partly | Text, number and choice columns; formulas do + - * / |
+| Filter by column, hide markups, choose and reorder columns | Next | |
+| Custom statuses, more column types | Next | Five fixed statuses today |
+| Import and export markups between files | Next | |
+| Summary report | Partly | CSV, Excel and PDF, without a choice of columns, order or filter |
+
+## Tool Chest
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Saved tools, .btx import | Partly | One flat list |
+| Tool sets: create, order, share, scale to the drawing | Next | |
+| Use a saved tool to draw, recent tools, number keys | Next | A saved tool is placed as a copy today |
 
 ## Forms
 
@@ -49,7 +68,11 @@ Compare are still to be checked.
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Tabs, thumbnails, bookmarks, layers, search | Yes | |
+| Tabs, thumbnails | Yes | |
+| Bookmarks | Partly | Add at the top level, remove, make automatically. Nesting and renaming: Next |
+| Layers | Partly | Show and hide only |
+| Search | Partly | The open PDF; no case or whole word option |
+| Dim the drawing | Next | |
 | Split view | Yes | Two editable panes, side by side or top and bottom, with their own tabs; synced pan and zoom keeps a page offset |
 | Sync pan and zoom | Yes | |
 | More than two splits, detached windows | Later | Revu allows 16 |
@@ -61,7 +84,7 @@ Compare are still to be checked.
 | --- | --- | --- |
 | Stamps, dynamic stamp, visual signature | Yes | |
 | Custom stamps | Yes | Sign > Manage stamps, and the stamp list |
-| Digital signing and checking | Yes | |
+| Digital signing and checking | Partly | No certifying signature |
 | Apply a stamp to many pages or files | Later | |
 
 ## Measuring and takeoff
@@ -69,11 +92,12 @@ Compare are still to be checked.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Calibrate, presets, ratio, page scales, viewports | Yes | |
-| Length, perimeter, area, volume, diameter, angle, count | Yes | |
-| Room fill | Yes | Needs a closed outline. Revu's Dynamic Fill also has temporary boundaries |
-| Count matching symbols | Yes | |
+| Length, perimeter, area, volume, diameter, angle, count | Partly | One unit per scale, depth only while drawing, fixed count symbol. Next: units per quantity, wall area, slope, rise and drop |
+| Room fill | Partly | One click makes one area and needs a closed outline. Revu's Dynamic Fill has temporary boundaries and makes other measurements too |
+| Count matching symbols | Partly | Same size and direction only |
 | Radius (center and three-point), cutout tools, sketch to scale | Next | Cutouts exist in files and in fill, not as tools |
-| Rates, legends, spaces, Excel export | Yes | The workbook is independent, with no live link |
+| Rates, Excel export | Yes | The workbook is independent, with no live link |
+| Legends, spaces | Partly | A legend is a text box; spaces are rectangles |
 | Takeoff by Claude in the open app | Yes | File > Allow Claude to connect; off at every start. Not a Revu feature |
 
 ## Documents
@@ -86,11 +110,13 @@ Compare are still to be checked.
 | Headers, footers, watermarks, Bates numbers | Yes | |
 | Flatten | Partly | Whole document, undo only until closed. Next: chosen pages, and unflatten |
 | Grayscale | Yes | Document > Grayscale. Hatched areas get a gray overlay, and scanned pages can grow |
-| Redaction, OCR, compression, PDF/A, encryption | Yes | OCR and PDF/A need extra programs |
-| Compare documents | Yes | |
-| Automatic bookmarks and sheet links, slip-sheeting | Yes | |
+| Redaction, OCR, compression, PDF/A | Yes | OCR and PDF/A need extra programs |
+| Encryption | Partly | A password to open, no limits on printing or editing |
+| Compare documents | Partly | Differences go to a separate PDF, not the Markups List |
+| Overlay pages | Next | |
+| Automatic bookmarks and sheet links, slip-sheeting | Partly | Automatic bookmarks replace the old ones. Links stay within one PDF |
 | Erase content, edit page text | Later | |
-| Batch work in the window | Later | Many batch commands exist in `openrevu-cli` |
+| Batch work in the window | Partly | Slip sheets and links in projects. More batch commands exist in `openrevu-cli` |
 | Sets | Partly | Local project catalogs, not Revu sets |
 
 ## Out of scope
