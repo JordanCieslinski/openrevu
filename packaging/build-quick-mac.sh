@@ -1,0 +1,37 @@
+#!/bin/bash
+# Builds OpenRevu Quick.app on this Mac, checks it, puts it in ~/Applications and opens it.
+# Usage:  bash packaging/build-quick-mac.sh
+# Python and the packages are downloaded into build/mac-tools here; nothing is installed on the system.
+set -euo pipefail
+[ "$(uname -s)" = Darwin ] || { echo "This script is for macOS."; exit 1; }
+cd "$(dirname "$0")/.."
+tools="$PWD/build/mac-tools"
+mkdir -p "$tools"
+export UV_CACHE_DIR="$tools/cache" UV_PYTHON_INSTALL_DIR="$tools/python" UV_PYTHON_PREFERENCE=only-managed
+trap 'echo; echo "It stopped before the end. Copy the last lines above and send them to Claude."' ERR
+
+echo "1/4  Getting Python and the packages"
+if [ ! -x "$tools/uv" ]; then
+  curl -LsSf https://astral.sh/uv/install.sh -o "$tools/uv-install.sh"
+  UV_UNMANAGED_INSTALL="$tools" sh "$tools/uv-install.sh"
+fi
+"$tools/uv" venv --clear --python 3.12 "$tools/venv"
+"$tools/uv" pip install --python "$tools/venv/bin/python" \
+  pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy "cryptography>=42" pyinstaller
+
+echo "2/4  Building the app"
+"$tools/venv/bin/python" -m PyInstaller --noconfirm --log-level WARN packaging/openrevu-quick.spec
+app="dist/OpenRevu Quick.app"
+codesign --verify --deep --strict "$app"
+
+echo "3/4  Testing it (a window opens and closes by itself)"
+QT_QPA_PLATFORM=offscreen "$app/Contents/MacOS/OpenRevu Quick" --selftest
+"$app/Contents/MacOS/OpenRevu Quick" --selftest "$PWD/dist/selftest.png"
+
+echo "4/4  Putting it in your Applications folder"
+target="$HOME/Applications/OpenRevu Quick.app"
+mkdir -p "$HOME/Applications"
+rm -rf "$target"                       # only an earlier build of this same app
+ditto "$app" "$target"
+open "$target"
+echo "Done: $target"

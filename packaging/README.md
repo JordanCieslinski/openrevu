@@ -64,3 +64,6 @@ checks a build, including the render process. The `quick` workflow builds it on 
 is pushed; its `OpenRevu-Quick-macOS` artifact holds the app ZIP. "Run workflow" in the Actions tab appears
 only once the workflow file is on the default branch. The app is only signed ad hoc, so macOS will probably
 refuse it the first time: allow it in System Settings > Privacy & Security > Open Anyway.
+
+Without GitHub Actions, on the Mac itself (macOS 14 or later): `bash packaging/build-quick-mac.sh`. It downloads Python and the
+packages into `build/mac-tools`, builds and checks the app, puts it in `~/Applications` and opens it.
