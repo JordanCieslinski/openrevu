@@ -711,49 +711,22 @@ class PageOps:
                       **self._encryption_kwargs())
         return before, os.path.getsize(path)
 
-    # ---- forms ----
+    # ---- forms (the engine is openrevu.forms) ----
     def form_fields(self):
-        out = []
-        for p, pg in enumerate(self.doc):
-            for w in pg.widgets() or []:
-                out.append({"page": p, "name": w.field_name, "type": w.field_type_string, "value": w.field_value})
-        return out
+        from . import forms
+        return [{"page": f.page, "name": f.name, "type": forms.TYPE_NAMES[f.kind], "value": f.value}
+                for f in forms.fields(self)]
 
-    @mutates
     def set_form_value(self, name, value):
-        hit = 0
-        for pg in self.doc:
-            for w in pg.widgets() or []:
-                if w.field_name == name:
-                    w.field_value = value
-                    w.update()
-                    hit += 1
-        if not hit:
-            raise KeyError(name)
-        return hit
+        """Set every widget of a field; KeyError if there is none. Returns the number of widgets."""
+        from . import forms
+        return forms.set_value(self, name, value)
 
-    @mutates
     def add_form_field(self, pno, rect, name, kind="text", value="", choices=()):
-        """Create a fillable field: kind is text | checkbox | combo | list | button (rect in visual coords)."""
-        types = {"text": fitz.PDF_WIDGET_TYPE_TEXT, "checkbox": fitz.PDF_WIDGET_TYPE_CHECKBOX,
-                 "combo": fitz.PDF_WIDGET_TYPE_COMBOBOX, "list": fitz.PDF_WIDGET_TYPE_LISTBOX,
-                 "button": fitz.PDF_WIDGET_TYPE_BUTTON}
-        if kind not in types:
-            raise ValueError(f"unknown field kind {kind!r}")
-        if not name or any(f["name"] == name for f in self.form_fields()):
-            raise ValueError(f"field name {name!r} is empty or already used")
-        if kind in ("combo", "list") and not choices:
-            raise ValueError("combo/list fields need choices")
-        w = fitz.Widget()
-        w.field_name, w.field_type = name, types[kind]
-        w.rect = self._ru(pno, rect)
-        w.field_value = value
-        if choices:
-            w.choice_values = list(choices)
-        if kind == "button":
-            w.field_label = value or name
-        w.border_color, w.fill_color = (0, 0, 0), (0.95, 0.95, 1)
-        self._page(pno).add_widget(w)
+        """Create a new fillable field (rect in visual coords); the name must not be used yet.
+        openrevu.forms.add_field also links same-named fields and makes radio groups."""
+        from . import forms
+        forms.add_field(self, pno, rect, name, kind, value, choices=choices, link=False)
 
     # ---- sheet manager ----
     SHEET_RE = r"\b[A-Z]{1,3}[-.]?\d{1,3}(?:\.\d{1,2})?\b"
