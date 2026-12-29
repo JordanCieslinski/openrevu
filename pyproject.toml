@@ -16,6 +16,7 @@ sign = ["pyhanko>=0.25"]
 fill = ["numpy", "scipy", "pyhanko>=0.25"]
 ocr = []  # needs the system tesseract binary
 mcp = ["mcp>=2.4,<3"]  # for openrevu-mcp, the server Claude starts
+quick = ["PySide6-Essentials==6.12.1"]  # the Qt Quick interface: python -m openrevu.quick
 test = ["pytest", "pyhanko>=0.25", "cryptography", "numpy", "scipy", "mcp>=2.4,<3"]
 
 [project.scripts]
@@ -24,7 +25,8 @@ openrevu-cli = "openrevu.cli:main"
 openrevu-mcp = "openrevu.mcp_server:main"
 
 [tool.setuptools]
-packages = ["openrevu"]
+packages = ["openrevu", "openrevu.quick"]
 
 [tool.setuptools.package-data]
 openrevu = ["icons_svg/*.svg", "icons_svg/LICENSE*"]
+"openrevu.quick" = ["qml/*.qml", "qml/qmldir"]

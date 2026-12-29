@@ -1,0 +1,37 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import "."
+
+AbstractButton {
+    id: button
+    property bool primary: false
+    property bool link: false
+    property color textColor: primary ? Theme.accentInk : link ? Theme.accentText : Theme.ink
+    property string hint: text
+    implicitHeight: Theme.buttonHeight
+    implicitWidth: label.implicitWidth + (link ? 0 : 4 * Theme.gap)
+    focusPolicy: Qt.TabFocus
+    hoverEnabled: true
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    Accessible.onPressAction: button.clicked()
+    Keys.onReturnPressed: button.clicked()
+    Keys.onEnterPressed: button.clicked()
+    background: Rectangle {
+        radius: Theme.buttonRadius
+        color: button.primary ? Theme.accentFill : button.link ? "transparent"
+               : button.down ? Theme.press : button.hovered ? Theme.press : Theme.hover
+        opacity: button.primary && button.hovered ? 0.9 : 1
+        FocusRing { control: button }
+    }
+    contentItem: Text {
+        id: label
+        text: button.text
+        font.pixelSize: Theme.bodyText
+        color: button.textColor
+        horizontalAlignment: button.link ? Text.AlignLeft : Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+    }
+    Tip { visible: button.visualFocus || (button.hovered && button.hint !== button.text); text: button.hint }
+}

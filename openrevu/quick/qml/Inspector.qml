@@ -1,0 +1,303 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import "."
+
+// Shown only while something is selected.
+Panel {
+    id: insp
+    readonly property var info: backend.selection
+    readonly property bool shown: info.count !== undefined
+    property bool more: false
+    property real maxHeight: 600
+    readonly property real wanted: column.implicitHeight + 36
+    width: Theme.inspectorWidth
+    height: Math.min(maxHeight, wanted)
+
+    function pick(color) { return Qt.color(color) }
+    function rgb(list) { return list.length >= 3 ? Qt.rgba(list[0], list[1], list[2], 1)
+                                : list.length === 1 ? Qt.rgba(list[0], list[0], list[0], 1) : "transparent" }
+
+    component Line_: Item {
+        property alias name: caption.text
+        default property alias content: holder.data
+        property bool tall: false
+        width: column.width
+        height: Theme.rowHeight
+        Rectangle { width: parent.width; height: 1; color: Theme.line }
+        Text {
+            id: caption
+            anchors.verticalCenter: parent.verticalCenter
+            color: Theme.soft
+            font.pixelSize: Theme.bodyText
+        }
+        Item {
+            id: holder
+            anchors.right: parent.right
+            anchors.left: caption.right
+            anchors.leftMargin: Theme.gap
+            height: parent.height
+        }
+    }
+
+    // A value edited where it is shown.
+    component Value: TextInput {
+        id: input
+        property string value
+        property string label
+        signal committed(string text)
+        anchors.fill: parent
+        horizontalAlignment: TextInput.AlignRight
+        verticalAlignment: TextInput.AlignVCenter
+        clip: true
+        text: value
+        color: Theme.ink
+        selectionColor: Theme.accent
+        selectedTextColor: Theme.accentInk
+        font.pixelSize: Theme.bodyText
+        activeFocusOnTab: true
+        selectByMouse: true
+        Accessible.name: label
+        Accessible.role: Accessible.EditableText
+        onValueChanged: text = value
+        onEditingFinished: if (text !== value) committed(text)
+        Keys.onEscapePressed: { text = value; focus = false }
+        onAccepted: focus = false
+        Text {
+            anchors.fill: parent
+            visible: input.text === "" && !input.activeFocus
+            text: "Add"
+            color: Theme.soft
+            font: input.font
+            horizontalAlignment: Text.AlignRight
+            verticalAlignment: Text.AlignVCenter
+        }
+        HoverHandler { id: hover; cursorShape: Qt.IBeamCursor }
+        Tip { visible: hover.hovered && !input.activeFocus; text: "Edit " + input.label.toLowerCase() }
+    }
+
+    component Swatch: AbstractButton {
+        id: swatch
+        property color value
+        property string label
+        property string property_: "color"
+        anchors.right: parent ? parent.right : undefined
+        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+        implicitWidth: 20
+        implicitHeight: 20
+        focusPolicy: Qt.TabFocus
+        Accessible.name: label
+        Accessible.role: Accessible.Button
+        Keys.onReturnPressed: clicked()
+        onClicked: colors.open()
+        hoverEnabled: true
+        background: Rectangle {
+            radius: width / 2
+            color: swatch.value
+            border.width: 1
+            border.color: Theme.line
+            FocusRing { control: swatch; radius: width / 2 }
+        }
+        Tip { visible: swatch.hovered || swatch.visualFocus; text: "Change " + swatch.label.toLowerCase() }
+        Popup {
+            id: colors
+            x: swatch.width - width
+            y: swatch.height + Theme.gap
+            padding: Theme.gap
+            focus: true
+            background: Panel { fill: Theme.panelSolid }
+            contentItem: Grid {
+                columns: 4
+                spacing: Theme.gap
+                Repeater {
+                    model: Theme.swatches
+                    delegate: AbstractButton {
+                        id: chip
+                        required property string modelData
+                        implicitWidth: 22
+                        implicitHeight: 22
+                        focusPolicy: Qt.TabFocus
+                        Accessible.name: swatch.label + " " + modelData
+                        Accessible.role: Accessible.Button
+                        Keys.onReturnPressed: clicked()
+                        background: Rectangle {
+                            radius: 11
+                            color: chip.modelData
+                            border.width: chip.visualFocus ? 2 : 1
+                            border.color: chip.visualFocus ? Theme.accent : Theme.line
+                        }
+                        onClicked: {
+                            const c = Qt.color(modelData)
+                            colors.close()
+                            backend.setSelectionProperty(swatch.property_, [c.r, c.g, c.b])
+                        }
+                        hoverEnabled: true
+                        Tip { visible: chip.hovered; text: chip.modelData }
+                    }
+                }
+            }
+        }
+    }
+
+    component Choice: AbstractButton {
+        id: choice
+        property var options: []
+        property var labels: options
+        property var value
+        property string label
+        property string property_
+        property string shownText
+        anchors.fill: parent
+        focusPolicy: Qt.TabFocus
+        hoverEnabled: true
+        Accessible.name: label + " " + shownText
+        Accessible.role: Accessible.ComboBox
+        Keys.onReturnPressed: clicked()
+        onClicked: menu.open()
+        background: Item { FocusRing { control: choice } }
+        contentItem: Text {
+            text: choice.shownText
+            color: Theme.ink
+            font.pixelSize: Theme.bodyText
+            horizontalAlignment: Text.AlignRight
+            verticalAlignment: Text.AlignVCenter
+        }
+        Tip { visible: choice.hovered && !menu.visible; text: "Change " + choice.label.toLowerCase() }
+        Popup {
+            id: menu
+            x: choice.width - width
+            y: choice.height
+            padding: Theme.half
+            focus: true
+            background: Panel { fill: Theme.panelSolid }
+            contentItem: Column {
+                Repeater {
+                    model: choice.options.length
+                    delegate: MenuRow {
+                        required property int index
+                        width: 130
+                        text: choice.labels[index]
+                        onClicked: { menu.close(); backend.setSelectionProperty(choice.property_, choice.options[index]) }
+                    }
+                }
+            }
+        }
+    }
+
+    Flickable {
+        anchors.fill: parent
+        anchors.margins: 18
+        contentHeight: column.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { }
+
+        Column {
+            id: column
+            width: parent.width
+            Text {
+                text: insp.info.kind || ""
+                color: Theme.soft
+                font.pixelSize: Theme.noteText
+            }
+            Text {
+                visible: text !== ""
+                width: parent.width
+                text: insp.info.value || ""
+                color: Theme.ink
+                font.pixelSize: Theme.bigText
+                font.weight: Font.DemiBold
+                font.letterSpacing: -0.6
+                fontSizeMode: Text.HorizontalFit
+            }
+            Text {
+                visible: text !== ""
+                text: insp.info.detail || ""
+                color: Theme.soft
+                font.pixelSize: Theme.noteText
+            }
+            Item { width: 1; height: 16 }
+            Line_ {
+                name: "Name"
+                visible: insp.info.count === 1
+                Value {
+                    label: "Name"
+                    value: insp.info.subject || ""
+                    onCommitted: (t) => backend.setSelectionProperty("subject", t)
+                }
+            }
+            Line_ {
+                name: "Color"
+                Swatch { label: "Color"; value: insp.rgb(insp.info.color || []) }
+            }
+            Line_ {
+                name: "Line width"
+                visible: insp.info.hasWidth === true
+                Value {
+                    label: "Line width"
+                    value: insp.shown ? String(Math.round(insp.info.width * 100) / 100) + " pt" : ""
+                    onCommitted: (t) => {
+                        const v = parseFloat(t)
+                        if (v >= 0 && v <= 100) backend.setSelectionProperty("width", v)
+                        else text = value
+                    }
+                }
+            }
+            Line_ {
+                name: "Opacity"
+                Value {
+                    label: "Opacity"
+                    value: insp.shown ? Math.round(insp.info.opacity * 100) + "%" : ""
+                    onCommitted: (t) => {
+                        const v = parseFloat(t)
+                        if (v > 0 && v <= 100) backend.setSelectionProperty("opacity", v / 100)
+                        else text = value
+                    }
+                }
+            }
+            Line_ {
+                name: "Status"
+                Choice {
+                    label: "Status"
+                    property_: "status"
+                    options: insp.info.statuses || []
+                    labels: (insp.info.statuses || []).map(s => s || "None")
+                    shownText: insp.info.status || "None"
+                }
+            }
+            Line_ {
+                name: "Comment"
+                visible: insp.more && insp.info.count === 1
+                Value {
+                    label: "Comment"
+                    value: insp.info.comment || ""
+                    onCommitted: (t) => backend.setSelectionProperty("comment", t)
+                }
+            }
+            Line_ {
+                name: "Author"
+                visible: insp.more && insp.info.count === 1
+                Value {
+                    label: "Author"
+                    value: insp.info.author || ""
+                    onCommitted: (t) => backend.setSelectionProperty("author", t)
+                }
+            }
+            Line_ {
+                name: "Fill"
+                visible: insp.more && insp.info.hasFill === true
+                Swatch { label: "Fill"; property_: "fill"; value: insp.rgb(insp.info.fill || []) }
+            }
+            Item {
+                width: parent.width
+                height: Theme.rowHeight
+                Rectangle { width: parent.width; height: 1; color: Theme.line }
+                TextButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    link: true
+                    text: insp.more ? "Fewer options" : "More options"
+                    onClicked: insp.more = !insp.more
+                }
+            }
+        }
+    }
+}

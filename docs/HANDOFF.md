@@ -1,0 +1,75 @@
+# OpenRevu handoff (29 December 2026)
+
+Read this first when picking the project up in a new chat. Dates and numbers were true when written; check the code before relying on them.
+
+## Goal, in the owner's words
+An open-source Bluebeam Revu alternative that is **fast, efficient and native on Mac and Windows**: a general PDF viewer with Revu-like markup, flatten, grayscale, custom stamps, fillable forms, split view, page delete/extract/cut, printing, and an MCP connector so Claude can do takeoffs inside the app. "All the features that Bluebeam Revu has."
+Look: "very clean, minimalist, like Apple's design system". Earlier versions were called "bubbly", then "clunky".
+
+## How the owner works
+- Not a programmer: plain, short explanations and screenshots. They test on an M3 Pro Mac; this PC (Jordan-Server) is Windows.
+- Asked for Opus as advisor and Sonnet as coder: coding is delegated to the `coder` agent, and the main chat briefs it, reviews and tests its work, then commits.
+- They approved the private GitHub repo as the place for finished, tested batches and for Mac builds.
+
+## Two interfaces, one engine
+| | Classic (PyQt5) | New (Qt Quick, PySide6) |
+|---|---|---|
+| Branch | `feature/glass-mcp` = GitHub `main` | `feature/quick`, built on top of it |
+| Code | `openrevu/*.py` | `openrevu/quick/` |
+| State | Feature complete, released to the owner for testing | First main screen only |
+| Start | `openrevu` | `python -m openrevu.quick [file.pdf]` |
+
+On 29 December the owner chose Qt Quick with the Python engine kept. Agreed plan: main screen first, the owner tries it on the Mac, and only then do the other features move over. The classic app keeps working meanwhile.
+The approved design is in `docs/design/` (three pictures and `mockup.html`).
+
+### New interface: what works
+Open/save/save as, continuous scroll and zoom, thumbnails, six tool buttons (select, pen, shapes, text, measure, more), selecting and editing, undo, an inspector that appears only on selection, markups list, Ctrl+K search, share, light/dark/follow system.
+Pages are drawn without markups in a helper process (`worker.py`, `render.py`); markups are drawn over them from the live document (`compose.py`). The interface thread never waits for a page.
+
+### New interface: known gaps
+- **Not run on a Mac at all**: title bar, traffic lights, menu bar, fonts, trackpad pinch.
+- **Not packaged**: `packaging/openrevu.spec` and `release.yml` build only the classic app. A Mac build of the new screen is the next step.
+- No snapping. The appearance choice is not remembered. Duplicate skips stamps and some other types. Turned markups cannot be resized.
+- The measurement label has a white box that overlaps the drawing's text and leaves its text off centre. It comes from the engine (`core.py` labels), so it also affects the classic app.
+- Lengths show as decimal feet; the design shows feet and inches and "sq ft".
+- `arrange.py` imports `toolchest.py` -> `tool_look.py` -> PyQt5, so the new interface cannot use it yet. Never load PyQt5 and PySide6 in one process.
+
+### New interface: speed on a very dense 36x24 in file (measured by the coder)
+- Scrolling and zooming at 100/150/300%: interface thread worst 10 ms. Frames p95 17.5-20.5 ms; with 300 markups up to 28.7 ms at 300%.
+- Dropping a moved markup: 147 ms, or 361 ms with 300 markups. Undo 148/197 ms. Cause: undo snapshots and the child lookup in `core.py`.
+- Two unexplained single stalls (396 ms and about 296 ms) in earlier runs.
+- Memory about 500-530 MB plus 105 MB for the helper; an empty window about 180 MB.
+
+## Next steps
+1. Package `openrevu.quick` for macOS and Windows (`freeze_support` is in place, untested when frozen) and give the owner a Mac build.
+2. Fix the measurement label box, feet and inches, snapping, remembered appearance, and the drop/undo pause.
+3. After the owner approves the feel, move features over in batches: pages, stamps, forms, split view and windows, compare, takeoff tools and legends, tool chest, batch, signatures, printing, settings, MCP. `docs/revu-parity.md` lists them all.
+
+## Not planned
+Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint/ProjectWise, forms that run scripts. Not built: camera or scanner pictures.
+
+## Classic app: limits to remember
+- Tested only with generated drawings: no real architect sets, no real Bluebeam `.btx` tool set, certified files not opened in Acrobat, OCR untested, no real printer, second monitor or hands-on Mac use.
+- Room fill reads about 0.7% low for hairline rooms on 36x48; wide openings may be included without warning. Sloped volume is plan area x depth.
+- Room fill and compare need checking against known dimensions before use on a bid.
+- XFDF loses measurements and stamps. 5,000 markups: slow edits, import about 100 s.
+- Notes, highlights, count marks, legends, cutouts and Cloud+ do not turn. Permission limits in a PDF are shown but not enforced while editing.
+- Theme: View > Theme.
+
+## Environment on this PC
+- Classic: `~/.venvs/openrevu` (Python 3.12, PyQt5 5.15, PyMuPDF 1.26.5). New: `~/.venvs/openrevu-quick` (PySide6-Essentials 6.12.1, no PyQt5).
+- Classic tests: `QT_QPA_PLATFORM=offscreen OPENREVU_NO_SETTINGS=1 python -m pytest tests --ignore=tests/quick`. Split into four parts, two at a time (4-core PC). Last result: Windows 1,778 passed, 24 skipped; Mac 1,776; Linux 1,786; none failed.
+- New tests: `python -m pytest tests/quick` with the second environment: 134 passed.
+- `../notes/checks/` holds one-off check scripts (paths inside point to an old temporary folder) and `heavy.pdf`; `../notes/screenshots/` shows the new screen.
+- MuPDF caches decoded pictures: compare pixels from a freshly reopened copy. Offscreen text widths need `QT_QPA_FONTDIR=C:/Windows/Fonts`.
+- Undo goes through `_util.undo_step`/`mutates`; annotation xrefs change on save.
+
+## GitHub
+- `mine` = https://github.com/JordanCieslinski/openrevu (**private**; confirm that before each push). `origin` = vineetpadia/openrevu, the original project: **never push there**.
+- No pull request unless asked. Do not push `v*` tags: they publish a release.
+- `ci.yml` tests on three systems. Mac build: `gh workflow run release.yml -R JordanCieslinski/openrevu --ref main`. In its `OpenRevu-macOS` artifact use `OpenRevu-1.0.0-macOS-arm64-app.zip`, not the other zip. Mac runners are often unavailable ("not acquired by Runner"): rerun the failed job.
+- Latest classic build: https://github.com/JordanCieslinski/openrevu/actions/runs/52535409257
+- Claude connection on the Mac: `claude mcp add openrevu -- "/Applications/OpenRevu.app/Contents/MacOS/OpenRevuMCP"`, then File > Allow Claude to connect.
+
+## License
+AGPL-3.0, required by PyMuPDF and the original project.

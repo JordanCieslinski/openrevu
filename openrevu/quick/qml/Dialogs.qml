@@ -1,0 +1,146 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Dialogs
+import "."
+
+Item {
+    id: dialogs
+    readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible
+
+    function open() { openFile.open() }
+    function saveAs() { saveFile.open() }
+    function saveCopy(flatten) { copyFile.flatten = flatten; copyFile.open() }
+
+    FileDialog {
+        id: openFile
+        title: "Open"
+        nameFilters: ["PDF files (*.pdf)"]
+        onAccepted: backend.openFile(selectedFile)
+    }
+    FileDialog {
+        id: saveFile
+        title: "Save As"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "pdf"
+        nameFilters: ["PDF files (*.pdf)"]
+        onAccepted: backend.saveAs(selectedFile)
+    }
+    FileDialog {
+        id: copyFile
+        property bool flatten: false
+        title: flatten ? "Save a Flattened Copy" : "Save a Copy"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "pdf"
+        nameFilters: ["PDF files (*.pdf)"]
+        onAccepted: backend.saveCopy(selectedFile, flatten)
+    }
+
+    Sheet {
+        id: unsaved
+        objectName: "unsavedSheet"
+        closePolicy: Popup.NoAutoClose
+        message: "Your changes will be lost if you do not save them."
+        buttons: [
+            TextButton { text: "Don't Save"; textColor: Theme.danger; onClicked: { unsaved.close(); backend.answerUnsaved("discard") } },
+            TextButton { text: "Cancel"; onClicked: { unsaved.close(); backend.answerUnsaved("cancel") } },
+            TextButton { text: "Save"; primary: true; focus: true; onClicked: { unsaved.close(); backend.answerUnsaved("save") } }
+        ]
+    }
+    Sheet {
+        id: replace
+        title: "Replace this file?"
+        closePolicy: Popup.NoAutoClose
+        buttons: [
+            TextButton { text: "Cancel"; focus: true; onClicked: { replace.close(); backend.answerReplace(false) } },
+            TextButton { text: "Replace"; textColor: Theme.danger; onClicked: { replace.close(); backend.answerReplace(true) } }
+        ]
+    }
+    Sheet {
+        id: password
+        property bool wrong: false
+        message: wrong ? "That password did not work." : "This file is protected."
+        onOpened: { secret.text = ""; secret.forceActiveFocus() }
+        function accept() { const value = secret.text; close(); backend.openWithPassword(value) }
+        Field {
+            id: secret
+            width: parent.width
+            label: "Password"
+            placeholderText: "Password"
+            echoMode: TextInput.Password
+            onAccepted: password.accept()
+        }
+        buttons: [
+            TextButton { text: "Cancel"; onClicked: password.close() },
+            TextButton { text: "Open"; primary: true; onClicked: password.accept() }
+        ]
+    }
+    Sheet {
+        id: scale
+        objectName: "scaleSheet"
+        property string measured: ""
+        property string problem: ""
+        title: measured ? "Calibrate scale" : "Set scale"
+        message: measured ? "The line is " + measured + ". How long is it really?" : "Choose the scale of this page."
+        onOpened: { problem = ""; if (measured) { real.text = ""; real.forceActiveFocus() } }
+        function accept() {
+            problem = backend.calibrate(real.text, unit.currentText)
+            if (!problem) close()
+        }
+        Row {
+            visible: scale.measured !== ""
+            width: parent.width
+            spacing: Theme.gap
+            Field {
+                id: real
+                width: parent.width - unit.width - Theme.gap
+                label: "Real length"
+                placeholderText: "For example 12' 6\""
+                onAccepted: scale.accept()
+            }
+            Picker {
+                id: unit
+                width: 80
+                height: Theme.buttonHeight
+                model: ["ft", "in", "yd", "m", "cm", "mm"]
+                Accessible.name: "Unit"
+                Tip { visible: unit.hovered; text: "Unit" }
+            }
+        }
+        Picker {
+            id: preset
+            visible: scale.measured === ""
+            width: parent.width
+            height: Theme.buttonHeight
+            model: backend.scalePresets
+            Accessible.name: "Scale"
+            Tip { visible: preset.hovered; text: "Scale" }
+        }
+        Text {
+            visible: text !== ""
+            width: parent.width
+            text: scale.problem
+            wrapMode: Text.Wrap
+            color: Theme.danger
+            font.pixelSize: Theme.noteText
+        }
+        buttons: [
+            TextButton { text: "Cancel"; onClicked: scale.close() },
+            TextButton {
+                text: "Set"
+                primary: true
+                onClicked: {
+                    if (scale.measured) scale.accept()
+                    else { backend.usePreset(preset.currentText); scale.close() }
+                }
+            }
+        ]
+    }
+
+    Connections {
+        target: backend
+        function onUnsavedQuestion(name) { unsaved.title = "Save changes to " + name + "?"; unsaved.open() }
+        function onReplaceQuestion(text) { replace.message = text; replace.open() }
+        function onPasswordNeeded(name, wrong) { password.title = "Password for " + name; password.wrong = wrong; password.open() }
+        function onScaleRequested(measured) { scale.measured = measured; scale.open() }
+    }
+}

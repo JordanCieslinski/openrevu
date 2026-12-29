@@ -1,0 +1,474 @@
+"""Operations on the open document for the interface. No Qt.
+
+Markups are remembered as (page, xref) and looked up again for every use: undo, redo, save and a failed
+step all reopen the document, which invalidates any Markup object.
+"""
+from __future__ import annotations
+
+import math
+
+import pymupdf as fitz
+
+from openrevu import markup_meta, markup_shapes, turn
+from openrevu._util import undo_step
+from openrevu.core import PARENT_KEY, STATUSES, TEXT_MARKUP_TYPES, Markup, _xget, cloud_points
+from openrevu.geometry import ellipse_points
+from openrevu.scale_setup import describe, is_calibrated
+from openrevu.selection import group_id
+
+DRAG_TOOLS = {"pen", "rectangle", "ellipse", "line", "arrow", "cloud", "highlight", "text"}
+CLICK_TOOLS = {"polygon", "area", "perimeter"}            # a point per click
+TWO_POINT = {"line", "arrow", "length", "calibrate"}
+TOOLS = {"select", "note", "callout", "count"} | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT
+HANDLES = ((0, 0), (.5, 0), (1, 0), (1, .5), (1, 1), (.5, 1), (0, 1), (0, .5))
+NUDGE = 14.0                                              # how far a duplicate lands from its original
+
+
+def markups(doc, pno):
+    return doc.markups(page_no=pno)
+
+
+def _wrapped(doc, pno, xrefs):
+    """{xref: Markup} for the wanted annotations of a page. Far cheaper than wrapping every markup on it."""
+    page = doc._page(pno)
+    return {a.xref: Markup(a, pno, page, doc) for a in markup_meta.page_annots(page) if a.xref in xrefs}
+
+
+def find(doc, pno, xref):
+    if not 0 <= pno < doc.page_count:
+        return None
+    return _wrapped(doc, pno, {xref}).get(xref)
+
+
+def selected(doc, selection):
+    """The Markup of every (page, xref) still in the document, in selection order."""
+    wanted: dict = {}
+    for pno, xref in selection:
+        if 0 <= pno < doc.page_count:
+            wanted.setdefault(pno, set()).add(xref)
+    by_page = {pno: _wrapped(doc, pno, xrefs) for pno, xrefs in wanted.items()}
+    return [m for m in (by_page.get(p, {}).get(x) for p, x in selection) if m is not None]
+
+
+def with_group(doc, pno, xref):
+    """The markup and everything grouped with it, as (page, xref)."""
+    items = markups(doc, pno)
+    me = next((m for m in items if m.xref == xref), None)
+    group = me and group_id(me)
+    if not group:
+        return [(pno, xref)] if me else []
+    return [(pno, m.xref) for m in items if m.xref != xref and group_id(m) == group] + [(pno, xref)]
+
+
+def family(m):
+    """The markup and its children (label, cut-outs, radius line).
+
+    As Markup._children_markups, but in one pass over the page: that one looks every annotation up again."""
+    keys = (str(m.xref), f"{m.xref} 0 R")
+    return [m, *(Markup(a, m.page_no, m._page, m.d) for a in markup_meta.page_annots(m._page)
+                 if _xget(m.d.doc, a.xref, PARENT_KEY) in keys)]
+
+
+def areas(items):
+    """{page: [rectangles]} covering the markups and their children, for redrawing."""
+    out: dict = {}
+    for m in items:
+        for part in family(m):
+            out.setdefault(m.page_no, []).append(tuple(part.rect))
+    return out
+
+
+def merge(*many):
+    out: dict = {}
+    for one in many:
+        for pno, rects in one.items():
+            out.setdefault(pno, []).extend(rects)
+    return out
+
+
+def hit(doc, pno, point, tol):
+    m = doc.markup_at(pno, point, tol)
+    if m is None or m.kind == "Widget":
+        return None
+    return m.xref
+
+
+def inside(doc, pno, rect):
+    """Markups the dragged rectangle touches."""
+    from openrevu.selection import touches
+    box = fitz.Rect(rect).normalize()
+    return [(pno, m.xref) for m in markups(doc, pno) if touches(box, m)]
+
+
+def outline(tool, pts):
+    """The line to preview for a tool and its points (visual coordinates): (points, closed)."""
+    if len(pts) < 2:
+        return list(pts), False
+    if tool in ("rectangle", "highlight", "text", "callout", "cloud", "ellipse"):
+        r = fitz.Rect(pts[0], pts[-1]).normalize()
+        if tool == "cloud" and r.width > 1 and r.height > 1:
+            return cloud_points(r), True
+        if tool == "ellipse":
+            return ellipse_points(r, 72), True
+        return [tuple(r.tl), tuple(r.tr), tuple(r.br), tuple(r.bl)], True
+    return list(pts), tool in ("polygon", "area", "perimeter") and len(pts) > 2
+
+
+def running_value(doc, pno, tool, pts):
+    """The text shown beside the pointer while measuring."""
+    if len(pts) < 2 or tool not in ("length", "area", "perimeter", "calibrate"):
+        return ""
+    sc = doc.scale_at(pno, pts)
+    if tool == "calibrate":
+        return f"{math.dist(pts[0], pts[-1]) / 72:.2f} in on paper"
+    if tool == "length":
+        text = doc.fmt("length", sc.length(pts), sc.unit)
+    elif tool == "area" and len(pts) > 2:
+        text = doc.fmt("area", sc.area(pts), sc.unit)
+    elif tool == "perimeter":
+        text = doc.fmt("perimeter", sc.length(pts + pts[:1] if len(pts) > 2 else pts), sc.unit)
+    else:
+        text = doc.fmt("length", sc.length(pts), sc.unit)
+    return text if is_calibrated(doc, pno) else f"{text} (scale not set)"
+
+
+def enough(tool, pts) -> bool:
+    if tool in ("note", "count"):
+        return len(pts) >= 1
+    if tool == "pen":
+        return len(pts) >= 2
+    if tool in ("polygon", "area"):
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        return len(pts) >= 3 and (max(xs) - min(xs)) * (max(ys) - min(ys)) > 4
+    if tool == "perimeter":
+        return len(pts) >= 3
+    if len(pts) < 2:
+        return False
+    if tool in TWO_POINT:
+        return math.dist(pts[0], pts[-1]) > 2
+    r = fitz.Rect(pts[0], pts[-1]).normalize()
+    return r.width > 3 and r.height > 3
+
+
+def create(doc, tool, pno, pts, text=""):
+    """Add the markup a tool draws, as one undo step. Returns (xref of the markup, areas to redraw)."""
+    pts = [(float(p[0]), float(p[1])) for p in pts]
+    rect = fitz.Rect(pts[0], pts[-1]).normalize()
+    before = {m.xref for m in doc.markups(page_no=pno, include_children=True)}
+    with undo_step(doc, label=f"add_{tool}"):
+        if tool == "pen":
+            a = doc.add_freehand(pno, pts)
+        elif tool == "rectangle":
+            a = doc.add_rect(pno, rect)
+        elif tool == "ellipse":
+            a = doc.add_ellipse(pno, rect)
+        elif tool in ("line", "arrow"):
+            a = doc.add_line(pno, pts[0], pts[-1], arrow=tool == "arrow")
+        elif tool == "cloud":
+            a = doc.add_cloud(pno, rect)
+        elif tool == "polygon":
+            a = doc.add_polygon(pno, pts)
+        elif tool == "highlight":
+            a = doc.add_highlight(pno, rect)
+        elif tool == "text":
+            a = doc.add_text(pno, rect, text)
+        elif tool == "callout":                                # pts: tip, then the box
+            box = fitz.Rect(pts[1], pts[-1]).normalize()
+            a = doc.add_callout(pno, box, text, pts[0])
+            line = [m.xref for m in doc.markups(page_no=pno) if m.xref not in before and m.xref != a.xref]
+            markup_shapes._new_group(doc.doc, [a.xref, *line])     # the box and its leader move together
+        elif tool == "note":
+            a = doc.add_note(pno, pts[0], text)
+        elif tool == "length":
+            a = doc.add_length(pno, [pts[0], pts[-1]])[0]
+        elif tool == "area":
+            a = doc.add_area(pno, pts)[0]
+        elif tool == "perimeter":
+            a = doc.add_perimeter(pno, pts)[0]
+        elif tool == "count":
+            a = doc.add_count(pno, pts[0])
+        else:
+            raise ValueError(f"unknown tool {tool}")
+        xref = a.xref
+    new = [m for m in doc.markups(page_no=pno, include_children=True) if m.xref not in before]
+    return xref, {pno: [tuple(m.rect) for m in new]}
+
+
+def can_resize(m) -> str:
+    """'box', 'points' or '' (move only)."""
+    if m.kind in TEXT_MARKUP_TYPES or m.kind in ("Text", "Stamp") or turn.angle(m):
+        return ""
+    measured = m.measurement()
+    if measured and measured[0] in ("count", "radius"):
+        return ""
+    if m.kind in ("Line", "Polygon") or (m.kind == "PolyLine" and m.subject != "Cloud"):
+        if len(m.points()) <= 24 and (markup_shapes.read(m.d.doc, m.xref) or {}).get("t") is None:
+            return "points"
+        return "box"
+    return "box" if m.kind in ("Square", "Circle", "FreeText", "Ink", "PolyLine") else ""
+
+
+def resized(rect, handle, dx, dy, keep=2.0):
+    """`rect` with the edges of a handle (index into HANDLES) moved by (dx, dy), never inside out."""
+    x0, y0, x1, y1 = rect
+    hx, hy = HANDLES[handle]
+    if hx == 0:
+        x0 = min(x0 + dx, x1 - keep)
+    elif hx == 1:
+        x1 = max(x1 + dx, x0 + keep)
+    if hy == 0:
+        y0 = min(y0 + dy, y1 - keep)
+    elif hy == 1:
+        y1 = max(y1 + dy, y0 + keep)
+    return x0, y0, x1, y1
+
+
+def move(doc, selection, dx, dy):
+    items = selected(doc, selection)
+    before = areas(items)
+    with undo_step(doc, label="move"):
+        for m in selected(doc, selection):
+            m.move(dx, dy)
+    return merge(before, areas(selected(doc, selection)))
+
+
+def resize(doc, pno, xref, rect):
+    m = find(doc, pno, xref)
+    before = areas([m])
+    with undo_step(doc, label="resize"):
+        find(doc, pno, xref).resize(rect)
+    return merge(before, areas([find(doc, pno, xref)]))
+
+
+def reshape(doc, pno, xref, points):
+    m = find(doc, pno, xref)
+    before = areas([m])
+    with undo_step(doc, label="reshape"):
+        find(doc, pno, xref).reshape(points)
+    return merge(before, areas([find(doc, pno, xref)]))
+
+
+def delete(doc, selection):
+    before = areas(selected(doc, selection))
+    with undo_step(doc, label="delete"):
+        for pno, xref in selection:
+            m = find(doc, pno, xref)
+            if m is not None:
+                doc.delete(m)
+    return before
+
+
+def duplicate(doc, selection):
+    """Copies placed a little down and right. Returns (new selection, areas, how many could not be copied)."""
+    made, skipped, groups, changed = [], 0, {}, []
+    with undo_step(doc, label="duplicate"):
+        for m in selected(doc, selection):
+            pno, group = m.page_no, group_id(m)
+            before = {x.xref for x in doc.markups(page_no=pno, include_children=True)}
+            measured = m.measurement()
+            colour = tuple(m.annot.colors.get("stroke") or (0, 0.4, 1))
+            if m.can_copy:
+                xref = doc.add_from_dict(pno, m.to_dict(), (NUDGE, NUDGE)).xref
+            elif measured and measured[0] in ("length", "area", "perimeter") and not m.cutouts():
+                pts = [(p[0] + NUDGE, p[1] + NUDGE) for p in m.points()]
+                add = getattr(doc, "add_" + measured[0])
+                xref = add(pno, pts, color=colour, subject=m.subject)[0].xref
+            elif measured and measured[0] == "count":
+                centre = (m.rect.tl + m.rect.br) / 2
+                xref = doc.add_count(pno, (centre.x + NUDGE, centre.y + NUDGE), colour, m.subject).xref
+            else:
+                skipped += 1
+                continue
+            if group:
+                groups.setdefault(group, []).append(xref)
+            made.append((pno, xref))
+            changed.append((pno, before))
+        for xrefs in groups.values():
+            markup_shapes._new_group(doc.doc, xrefs)
+    out: dict = {}
+    for pno, before in changed:
+        out.setdefault(pno, []).extend(tuple(m.rect) for m in doc.markups(page_no=pno, include_children=True)
+                                       if m.xref not in before)
+    return made, out, skipped
+
+
+def _colour_of(m):
+    if m.kind == "FreeText":
+        return list(markup_shapes._da(m.d.doc, m.xref)[1])
+    return list(m.annot.colors.get("stroke") or m.annot.colors.get("fill") or ())
+
+
+def set_property(doc, selection, name, value):
+    """Change one property of everything selected, as one undo step. Returns areas to redraw, or None if the
+    value was already there."""
+    items = selected(doc, selection)
+    if not items or all(_same(_current(m, name), value) for m in items):
+        return None
+    before = areas(items)
+    with undo_step(doc, label=f"set_{name}"):
+        for m in selected(doc, selection):
+            measured = m.measurement()
+            if name == "subject":
+                m.set_subject(value)
+            elif name == "comment":
+                m.set_comment(value)
+            elif name == "status":
+                m.set_status(value)
+            elif name == "author":
+                m._edit()
+                m.annot.set_info(title=value)
+                m.annot.update()
+            elif name == "color":
+                filled = measured and m.annot.colors.get("fill")
+                m.set_colors(stroke=tuple(value), fill=tuple(value) if filled else None)
+                if measured:
+                    m._relabel(measured[0])
+            elif name == "fill":
+                m.set_colors(fill=tuple(value))
+            elif name == "width":
+                m.set_width(float(value))
+            elif name == "opacity":
+                m.set_opacity(float(value))
+            else:
+                raise ValueError(f"unknown property {name}")
+    return merge(before, areas(selected(doc, selection)))
+
+
+def _same(a, b) -> bool:
+    """Equal, allowing for the single precision a PDF number comes back with."""
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(a - b) < 1e-4
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def _current(m, name):
+    if name in ("subject", "comment", "status", "author"):
+        return getattr(m, name)
+    if name == "color":
+        return _colour_of(m)
+    if name == "fill":
+        return list(m.annot.colors.get("fill") or ())
+    if name == "width":
+        return m.annot.border.get("width", 1)
+    if name == "opacity":
+        return m.annot.opacity
+    return None
+
+
+KINDS = {"Square": "Rectangle", "Circle": "Ellipse", "Ink": "Pen", "FreeText": "Text", "Text": "Note",
+         "PolyLine": "Polyline"}
+
+
+def title(m):
+    measured = m.measurement()
+    if measured:
+        return measured[0].capitalize()
+    subject = m.subject
+    if subject in ("Cloud", "Arrow", "Line", "Callout", "Highlight", "Note"):
+        return subject
+    return KINDS.get(m.kind, m.kind)
+
+
+def value_text(m):
+    measured = m.measurement()
+    return m.d.fmt(*measured) if measured else ""
+
+
+def info(doc, selection):
+    """What the inspector shows, or {} with nothing selected."""
+    items = selected(doc, selection)
+    if not items:
+        return {}
+    m = items[-1]
+    kind, measured = m.kind, m.measurement()
+    one = len(items) == 1
+    detail = ""
+    if one and measured and measured[0] == "area":
+        pts = m.outline()
+        sc = doc.scale_at(m.page_no, pts)
+        detail = "Perimeter " + doc.fmt("perimeter", sc.length(pts + pts[:1]), sc.unit)
+    subject = m.subject
+    opacity = m.annot.opacity
+    width = m.annot.border.get("width", -1)
+    return {
+        "count": len(items),
+        "kind": title(m) if one else f"{len(items)} markups",
+        "value": value_text(m) if one else "",
+        "detail": detail,
+        "subject": subject if one else "",
+        "color": _colour_of(m),
+        "fill": list(m.annot.colors.get("fill") or ()),
+        "hasFill": kind in ("Square", "Circle", "Polygon", "FreeText"),
+        "hasWidth": kind not in TEXT_MARKUP_TYPES and kind not in ("FreeText", "Text", "Stamp"),
+        "width": width if width is not None and width >= 0 else 1.0,
+        "opacity": opacity if 0 <= opacity <= 1 else 1.0,
+        "status": m.status,
+        "statuses": sorted(set(STATUSES) | set(markup_meta.status_names(doc)), key=lambda s: (s != "", s)),
+        "comment": m.comment if one else "",
+        "author": m.author if one else "",
+        "isText": kind == "FreeText" or kind == "Text",
+    }
+
+
+def scale_text(doc, pno):
+    if not is_calibrated(doc, pno):
+        return "Scale not set"
+    text = describe(doc.scale_for(pno))
+    return text.split(" · ", 1)[-1]
+
+
+def rows(doc):
+    """Every markup as a row of the markups list."""
+    out = []
+    for pno in range(doc.page_count):
+        for m in markup_shapes.without_parts(markups(doc, pno)):
+            name = m.subject or title(m)
+            if m.kind == "FreeText" and m.comment:
+                name = " ".join(m.comment.split())
+            out.append({"key": f"{pno}:{m.xref}", "page": pno, "xref": m.xref, "name": name, "kind": title(m),
+                        "value": value_text(m), "color": _colour_of(m), "status": m.status})
+    return out
+
+
+def totals(doc):
+    return [{"name": kind.capitalize(), "value": doc.fmt(kind, value, unit)}
+            for (kind, unit), value in sorted(doc.takeoff().items())]
+
+
+def markup_matches(doc, query, limit=40):
+    needle = " ".join(query.split()).casefold()
+    out = []
+    for row in rows(doc):
+        m = find(doc, row["page"], row["xref"])
+        text = " ".join((m.subject, m.comment, row["value"], row["kind"]))
+        if needle in " ".join(text.split()).casefold():
+            out.append(row)
+            if len(out) >= limit:
+                break
+    return out
+
+
+# --- copies --------------------------------------------------------------------------------------------------------
+def save_copy(doc, path, *, flatten=False, force=False):
+    """Write a copy (optionally with the markups flattened into the pages) and leave the open document as it is."""
+    import os
+    import tempfile
+
+    from openrevu import flattening
+    from openrevu.core import Document
+
+    credential = doc._owner_pw or doc._password
+    with tempfile.TemporaryDirectory(prefix="openrevu-") as folder:
+        source = os.path.join(folder, "copy.pdf")
+        with open(source, "wb") as f:
+            f.write(doc._snapshot())              # keeps the encryption of the original
+        copy = Document(source, credential)
+        try:
+            if flatten:
+                flattening.flatten(copy)
+            copy.save(path, force=force)
+        finally:
+            copy.clear_history()
+            copy.doc.close()

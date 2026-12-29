@@ -1,0 +1,246 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Effects
+import QtQuick.Shapes
+import QtQuick.Window
+import "."
+
+Item {
+    id: root
+    readonly property var view: backend.pageView
+    readonly property var over: backend.overlay
+    readonly property var edit: backend.textEdit
+    property bool spaceHeld: false
+    clip: true
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Canvas
+    Accessible.name: "Drawing"
+
+    function resized() { view.set_viewport(width, height, Screen.devicePixelRatio) }
+    onWidthChanged: resized()
+    onHeightChanged: resized()
+    Component.onCompleted: resized()
+    Screen.onDevicePixelRatioChanged: resized()
+
+    function points(list) { return list.map(p => Qt.point(p[0], p[1])) }
+
+    component Outline: Shape {
+        id: outline
+        property var path: []
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: Theme.accent
+            strokeWidth: 1.5 / root.view.zoom
+            fillColor: "transparent"
+            joinStyle: ShapePath.RoundJoin
+            PathPolyline { path: root.points(outline.path) }
+        }
+    }
+
+    Item {
+        id: world
+        x: -root.view.sx
+        y: -root.view.sy
+        scale: root.view.zoom
+        transformOrigin: Item.TopLeft
+
+        Repeater {
+            model: backend.sheetModel
+            delegate: Item {
+                required property real px
+                required property real py
+                required property real pw
+                required property real ph
+                x: px
+                y: py
+                width: pw
+                height: ph
+                RectangularShadow {
+                    anchors.fill: parent
+                    blur: 28 / root.view.zoom
+                    offset.y: 8 / root.view.zoom
+                    color: Theme.shadow
+                }
+                Rectangle { anchors.fill: parent; color: Theme.paper }
+            }
+        }
+        Repeater {
+            model: backend.tileModel
+            delegate: Image {
+                required property real px
+                required property real py
+                required property real pw
+                required property real ph
+                required property int level
+                required source
+                x: px
+                y: py
+                z: level
+                width: pw
+                height: ph
+                cache: false
+                asynchronous: false
+            }
+        }
+        Image {
+            z: 5
+            readonly property var held: root.view.floating
+            visible: held.source !== ""
+            source: held.source
+            opacity: held.opacity
+            x: held.px + root.over.dx
+            y: held.py + root.over.dy
+            width: held.pw
+            height: held.ph
+            cache: false
+        }
+        Item {
+            z: 10
+            x: root.over.dx
+            y: root.over.dy
+            Repeater {
+                model: root.over.outlines
+                delegate: Outline { required property var modelData; path: modelData }
+            }
+        }
+        Outline {
+            z: 11
+            visible: root.over.preview.length > 1
+            path: root.over.preview
+        }
+        Rectangle {
+            z: 11
+            visible: root.over.marquee.length === 4
+            x: visible ? root.over.marquee[0] : 0
+            y: visible ? root.over.marquee[1] : 0
+            width: visible ? root.over.marquee[2] : 0
+            height: visible ? root.over.marquee[3] : 0
+            color: Theme.marquee
+            border.color: Theme.accent
+            border.width: 1 / root.view.zoom
+        }
+        Repeater {
+            model: root.over.handles
+            delegate: Rectangle {
+                required property var modelData
+                z: 12
+                width: Theme.handleSize / root.view.zoom
+                height: width
+                radius: width / 4
+                x: modelData[0] - width / 2
+                y: modelData[1] - height / 2
+                color: Theme.paper
+                border.color: Theme.accent
+                border.width: 1.5 / root.view.zoom
+            }
+        }
+    }
+
+    MouseArea {
+        id: mouse
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+        hoverEnabled: true
+        property bool panning: false
+        property real lastX: 0
+        property real lastY: 0
+        cursorShape: panning ? Qt.ClosedHandCursor : root.spaceHeld ? Qt.OpenHandCursor
+                     : backend.tool === "select" ? Qt.ArrowCursor : Qt.CrossCursor
+        onPressed: (e) => {
+            root.forceActiveFocus()
+            if (e.button === Qt.MiddleButton || root.spaceHeld) {
+                panning = true
+                lastX = e.x
+                lastY = e.y
+            } else {
+                backend.press(e.x, e.y, e.modifiers)
+            }
+        }
+        onPositionChanged: (e) => {
+            if (panning) {
+                root.view.scroll_by(lastX - e.x, lastY - e.y)
+                lastX = e.x
+                lastY = e.y
+            } else {
+                backend.pointerMoved(e.x, e.y)
+            }
+        }
+        onReleased: (e) => {
+            if (panning)
+                panning = false
+            else
+                backend.release(e.x, e.y)
+        }
+        onDoubleClicked: (e) => { if (e.button === Qt.LeftButton && !root.spaceHeld) backend.doubleClick(e.x, e.y) }
+    }
+    WheelHandler {
+        target: null
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: (e) => {
+            if (e.modifiers & (Qt.ControlModifier | Qt.MetaModifier))
+                root.view.zoom_at(Math.pow(1.0015, e.angleDelta.y || e.pixelDelta.y), e.x, e.y)
+            else if (e.pixelDelta.x !== 0 || e.pixelDelta.y !== 0)
+                root.view.scroll_by(-e.pixelDelta.x, -e.pixelDelta.y)
+            else if (e.modifiers & Qt.ShiftModifier)
+                root.view.smooth_scroll(-e.angleDelta.y, -e.angleDelta.x)
+            else
+                root.view.smooth_scroll(-e.angleDelta.x, -e.angleDelta.y)
+        }
+    }
+    PinchHandler {
+        target: null
+        onScaleChanged: (delta) => root.view.zoom_at(delta, centroid.position.x, centroid.position.y)
+    }
+
+    // The running measurement beside the pointer.
+    Rectangle {
+        visible: root.over.label !== ""
+        x: Math.min(root.over.labelX, root.width - width - Theme.gap)
+        y: Math.min(root.over.labelY, root.height - height - Theme.gap)
+        width: readout.implicitWidth + 2 * Theme.gap
+        height: readout.implicitHeight + Theme.gap
+        radius: Theme.buttonRadius
+        color: Theme.panelSolid
+        border.color: Theme.line
+        Text {
+            id: readout
+            anchors.centerIn: parent
+            text: root.over.label
+            color: Theme.ink
+            font.pixelSize: Theme.noteText
+            font.weight: Font.DemiBold
+        }
+    }
+
+    // Text is typed where it will appear.
+    Loader {
+        active: root.edit.active
+        sourceComponent: TextArea {
+            x: root.edit.px * root.view.zoom - root.view.sx
+            y: root.edit.py * root.view.zoom - root.view.sy
+            width: Math.max(120, root.edit.pw * root.view.zoom)
+            height: Math.max(implicitHeight, root.edit.ph * root.view.zoom)
+            text: root.edit.text || ""
+            font.pixelSize: Math.max(12, 12 * root.view.zoom)
+            wrapMode: TextEdit.Wrap
+            padding: Theme.half
+            color: Theme.paperInk
+            selectionColor: Theme.accent
+            selectedTextColor: Theme.accentInk
+            placeholderText: "Type, then click outside"
+            placeholderTextColor: Theme.paperSoft
+            Accessible.name: "Markup text"
+            background: Rectangle { color: Theme.paper; border.color: Theme.accent; border.width: 1.5 }
+            onTextChanged: backend.setDraftText(text)
+            Component.onCompleted: { forceActiveFocus(); cursorPosition = length }
+            Keys.onEscapePressed: backend.cancelText()
+            Keys.onPressed: (e) => {
+                if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
+                    backend.commitText(text)
+                    root.forceActiveFocus()
+                    e.accepted = true
+                }
+            }
+        }
+    }
+}

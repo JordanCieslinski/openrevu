@@ -1,0 +1,120 @@
+"""Tests of the Qt Quick interface.
+
+PySide6 and PyQt5 must never share a process. These tests are left out when PySide6 is missing, and, where both
+bindings are installed, unless only tests/quick was asked for.
+"""
+import os
+import sys
+import time
+from importlib.util import find_spec
+from pathlib import Path
+
+import pymupdf as fitz
+import pytest
+
+os.environ["OPENREVU_NO_SETTINGS"] = "1"
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+HERE = Path(__file__).parent
+
+
+def _usable(config) -> bool:
+    if find_spec("PySide6") is None or "PyQt5" in sys.modules:
+        return False
+    if find_spec("PyQt5") is None:
+        return True
+    return all(HERE in (p := Path(a.split("::")[0]).resolve(), *p.parents) for a in config.args)
+
+
+def pytest_ignore_collect(collection_path, config):
+    if collection_path.suffix == ".py" and collection_path.name.startswith("test_") and not _usable(config):
+        return True
+    return None
+
+
+# These two replace the PyQt5 fixtures of tests/conftest.py, by name.
+@pytest.fixture(scope="session", autouse=True)
+def qt_lifetime():
+    if find_spec("PySide6") is None:
+        yield None
+        return
+    from PySide6.QtGui import QGuiApplication
+    yield QGuiApplication.instance() or QGuiApplication([])
+
+
+@pytest.fixture(autouse=True)
+def no_unexpected_dialogs():
+    yield
+
+
+def pump(until=None, seconds=15.0):
+    """Run the event loop until `until()` is true (or for a moment without it)."""
+    from PySide6.QtCore import QCoreApplication
+    end = time.monotonic() + (seconds if until else 0.05)
+    while time.monotonic() < end:
+        QCoreApplication.processEvents()
+        if until and until():
+            return
+        time.sleep(0.005)
+    if until:
+        raise AssertionError("timed out")
+
+
+def make_pdf(path, rotation=0, crop=False, pages=1, text="Alpha beta", size=(600, 400)):
+    doc = fitz.open()
+    for n in range(pages):
+        page = doc.new_page(width=size[0], height=size[1])
+        page.insert_text((80, 90), f"{text} page {n + 1}", fontsize=14)
+        page.draw_rect((60, 60, 420, 300), color=(0, 0, 0), fill=(.85, .9, .95))
+        if crop:
+            page.set_cropbox(fitz.Rect(30, 20, size[0] - 20, size[1] - 10))
+        if rotation:
+            page.set_rotation(rotation)
+    doc.save(str(path))
+    doc.close()
+    return str(path)
+
+
+class Hand:
+    """Drives the backend with a pointer, in page coordinates."""
+
+    def __init__(self, backend):
+        self.b = backend
+
+    def at(self, point, pno=0):
+        return self.b.view.page_to_screen(pno, point)
+
+    def click(self, point, pno=0, modifiers=0):
+        x, y = self.at(point, pno)
+        self.b.press(x, y, modifiers)
+        self.b.release(x, y)
+
+    def drag(self, start, end, pno=0, modifiers=0, via=()):
+        self.b.press(*self.at(start, pno), modifiers)
+        for p in (*via, end):
+            self.b.pointerMoved(*self.at(p, pno))
+        self.b.release(*self.at(end, pno))
+
+    def markups(self, pno=0):
+        return self.b.document.markups(page_no=pno)
+
+
+@pytest.fixture
+def backend():
+    from openrevu.quick.backend import Backend
+    b = Backend()
+    b.view.set_viewport(1000, 800, 1.0)
+    yield b
+    b.shutdown()
+
+
+@pytest.fixture
+def opened(backend, tmp_path, request):
+    options = getattr(request, "param", {})
+    backend.openFile(make_pdf(tmp_path / "plan.pdf", **options))
+    assert backend.document is not None
+    backend.view.fit_page()
+    return backend
+
+
+PAGES = [{}, {"rotation": 90}, {"rotation": 180, "crop": True}, {"rotation": 270, "crop": True}, {"crop": True}]
