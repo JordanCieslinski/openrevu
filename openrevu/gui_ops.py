@@ -526,40 +526,40 @@ class DocumentOps:
         lay.addWidget(b)
         dlg.exec_()
 
-    def digital_sign(self):
+    def digital_sign(self, certify=None):
+        """Sign a copy; certify: None or a level of sign.CERTIFY."""
+        title = "Certify" if certify else "Sign"
         if not self._need_doc():
             return
         if not self.doc.path or self.doc.modified:
-            return W.QMessageBox.information(self, "Sign", "Save the document first; signing works on the saved file.")
+            return W.QMessageBox.information(self, title, "Save the document first; signing works on the saved file.")
         p12, _ = W.QFileDialog.getOpenFileName(self, "Certificate (.p12/.pfx)", "", "PKCS#12 (*.p12 *.pfx)")
         if not p12:
             return
         pw, ok = W.QInputDialog.getText(self, "Certificate", "Passphrase:", W.QLineEdit.Password)
         if not ok:
             return
-        out, _ = W.QFileDialog.getSaveFileName(self, "Signed copy", "signed.pdf", "PDF (*.pdf)")
+        out, _ = W.QFileDialog.getSaveFileName(self, "Certified copy" if certify else "Signed copy",
+                                               "certified.pdf" if certify else "signed.pdf", "PDF (*.pdf)")
         if out:
             from .sign import sign_pdf
             try:
-                sign_pdf(self.doc.path, out, p12, pw, page=self.cv.current_page())
+                sign_pdf(self.doc.path, out, p12, pw, page=self.cv.current_page(), certify=certify)
             except Exception as e:  # pyhanko raises many types
-                return W.QMessageBox.warning(self, "Sign", str(e))
+                return W.QMessageBox.warning(self, title, str(e))
             self.open(out)
 
     def verify_signatures(self):
         if not self._need_doc() or not self.doc.path:
             return
-        from .sign import verify_signatures
+        from .sign import describe, verify_signatures
         roots, _ = W.QFileDialog.getOpenFileNames(self, "Trusted certificates (optional — Cancel for none)", "",
                                                   "Certificates (*.pem *.crt *.cer *.der)")
         try:
             sigs = verify_signatures(self.doc.path, roots)
         except Exception as e:
             return W.QMessageBox.warning(self, "Signatures", str(e))
-        W.QMessageBox.information(self, "Signatures", "\n".join(
-            f"{s['field']}: {s['signer']} — " + ("VALID and TRUSTED" if s["verdict_ok"] else
-            f"NOT VERIFIED ({'intact' if s['intact'] else 'MODIFIED'}, {'trusted' if s['trusted'] else 'untrusted'}, "
-            f"{'unchanged since signing' if s['whole_file'] else 'EDITED AFTER SIGNING'})") for s in sigs) or "No signatures")
+        W.QMessageBox.information(self, "Signatures", "\n".join(map(describe, sigs)) or "No signatures")
 
 
 class FormOps:

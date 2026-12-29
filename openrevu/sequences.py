@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import pymupdf as fitz
 
-from . import markup_meta, markup_shapes
+from . import markup_meta, markup_shapes, turn
 from ._util import undo_step
 
 KEY = "OR_Seq"
@@ -91,7 +91,7 @@ def renumber(doc, items, numbering):
             n = numbering.start + i * numbering.step
             text = numbering.text(n)
             _mark(doc, m.xref, numbering, n)
-            rect = m.rect
+            rect = turn.box(m)
             m.set_comment(text)
             width = _box(text, (0, 0)).width
             if width > rect.width:

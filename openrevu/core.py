@@ -19,7 +19,7 @@ from typing import BinaryIO
 import pymupdf as fitz  # PyMuPDF
 
 from ._util import mutates as _mutates, undo_step
-from . import markup_meta, markup_shapes, pdfmeasure, geometry
+from . import markup_meta, markup_shapes, pdfmeasure, geometry, turn
 from .filesafety import FileChangedError, PasswordRequired, fingerprint, staged_save
 from .pages import PageOps
 from .sheets import SheetOps
@@ -335,11 +335,19 @@ class Markup:
     def outline(self):
         """The corners of an area or volume (an ellipse as a polygon), in visual coordinates."""
         if self.kind == "Circle":
-            return geometry.ellipse_points(self._inner())
+            points = geometry.ellipse_points(self._inner())
+            by = turn.angle(self)
+            if not by:
+                return points
+            middle = turn.centre(self)
+            return [turn.turned(p, middle, by) for p in points]
         return self.points()
 
     def _inner(self):
-        """The drawn rectangle of a Square or Circle: annot.rect also holds the border padding."""
+        """The drawn rectangle of a Square or Circle: annot.rect also holds the border padding. Of a turned one,
+        the rectangle it is when upright."""
+        if turn.angle(self):
+            return turn.box(self, inner=True)
         a, (l, t, r, b) = self.annot.rect, self._rd()
         return self.d._rv(self.page_no, fitz.Rect(a.x0 + l, a.y0 + t, a.x1 - r, a.y1 - b))
 
@@ -500,12 +508,13 @@ class Markup:
     def move(self, dx, dy):
         """Move by (dx, dy) in visual coordinates."""
         self._check_transformable()
-        new = self.rect + (dx, dy, dx, dy)
         self._edit()
-        self._apply(self.d._ru(self.page_no, new))
+        with turn.upright(self, own_axes=False):
+            self._apply(self.d._ru(self.page_no, self.rect + (dx, dy, dx, dy)))
 
     def resize(self, new_rect):
-        """Resize to new_rect (visual coordinates). Measurements are re-measured."""
+        """Resize to new_rect (visual coordinates; of a turned markup, as it is when upright, see turn.box).
+        Measurements are re-measured."""
         self._check_transformable(resize=True)
         m = self.measurement()
         if m and m[0] not in RESIZABLE_MEASURES:
@@ -519,7 +528,8 @@ class Markup:
             f = max(new.width / was.width, new.height / was.height)
             new_rect = fitz.Rect(new.x0, new.y0, new.x0 + was.width * f, new.y0 + was.height * f)
         self._edit()
-        self._apply(self.d._ru(self.page_no, new_rect))
+        with turn.upright(self):
+            self._apply(self.d._ru(self.page_no, new_rect))
         if m:
             self._remeasure(m[0])
 
@@ -527,6 +537,8 @@ class Markup:
         return [Markup(c, self.page_no, self._page, self.d) for c in self._children()]
 
     def _rd(self):
+        if turn.angle(self):                          # kept with the angle while the markup is turned
+            return turn.padding(self)
         rd = _xget(self.d.doc, self.xref, "RD")
         return tuple(float(v) for v in rd.strip("[]").split()) if rd else (0.0, 0.0, 0.0, 0.0)
 
@@ -583,9 +595,8 @@ class Markup:
             sc = d.scale_at(pno, [centre if self.kind == "Circle" else edge])
             val = sc.unit_per_pt * math.dist(centre, edge)
         elif self.kind == "Circle":
-            l, t, r_, b_ = self._rd()
-            vr = self.rect
-            w, h = vr.width - l - r_, vr.height - t - b_
+            vr = self._inner()
+            w, h = vr.width, vr.height
             sc = d.scale_at(pno, [vr.tl, vr.br])
             if kind == "diameter":
                 val = sc.unit_per_pt * w
@@ -1148,7 +1159,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
                 if not measure or measure[0] not in RESIZABLE_MEASURES or measure[0] == "angle":
                     continue
                 if prior is not None:
-                    pts = [m.rect.tl, m.rect.br] if m.kind == "Circle" else m.points()
+                    pts = [turn.box(m).tl, turn.box(m).br] if m.kind == "Circle" else m.points()
                     if measure[0] == "radius" and m.kind != "Circle":
                         pts = pts[1:2]           # an arc takes the scale at its middle point
                     center = fitz.Point(self._centroid(pts))
@@ -1608,9 +1619,9 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         return a, deg
 
     @_mutates
-    def add_count(self, pno, point, color=(0.8, 0, 0.8), group="Count", symbol="circle", size=None):
+    def add_count(self, pno, point, color=(0.8, 0, 0.8), group="Count", symbol="circle", size=None, art=None):
         from .counting import add_mark
-        return add_mark(self, pno, point, color, group, symbol, size)
+        return add_mark(self, pno, point, color, group, symbol, size, art=art)
 
     # --- querying / editing ---
     def markups(self, include_children=False, *, page_no=None):
@@ -1628,7 +1639,8 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
     def markup_at(self, pno, point, tol=4):
         """Topmost markup on page whose bounds contain the point (for selection)."""
         pt = fitz.Point(point)
-        hits = [m for m in self.markups(page_no=pno) if (m.rect + (-tol, -tol, tol, tol)).contains(pt)]
+        hits = [m for m in self.markups(page_no=pno) if (m.rect + (-tol, -tol, tol, tol)).contains(pt)
+                and (not turn.angle(m) or turn.holds(m, point, tol))]
         hits = [m for m in hits if markup_shapes.near_dimension(m, point, tol)]
         if self.hidden:
             unseen = self.hidden.xrefs(pno)

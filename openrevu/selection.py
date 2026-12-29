@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pymupdf as fitz
 
-from . import flip, markup_shapes
+from . import flip, markup_shapes, turn
 from ._util import undo_step
 from .geometry import intersection, on_or_inside, vertex_action
 
@@ -23,6 +23,9 @@ def _paths(m):
     if m.kind in ("Line", "PolyLine", "Polygon"):
         pts = m.points()
         return [pts + pts[:1] if m.kind == "Polygon" else pts]
+    if turn.angle(m):
+        pts = turn.corners(m)
+        return [pts + pts[:1]]
     return None
 
 
@@ -47,7 +50,7 @@ def touches(rect, m) -> bool:
             return True
         if any(intersection(segment, edge) is not None for segment in zip(path, path[1:]) for edge in edges):
             return True
-    return False
+    return bool(turn.angle(m)) and turn.holds(m, tuple(rect.tl))        # drawn inside a turned shape
 
 
 def lassoed(outline, m) -> bool:

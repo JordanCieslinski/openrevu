@@ -323,6 +323,11 @@ Lengths can be `12'`, `12'-6"`, `6 1/2"`, `12ft 6in`, `3.5m`, `350cm`, `800mm` o
 - Wall area is (length or perimeter x height, less openings) x sides. Volume is plan area x depth. Openings larger than the wall are refused.
 - **Polylength** measures an open run. **Wall area** measures a run and multiplies it by the height in the toolbar.
 - With the **Count** tool, pick a symbol, size and colour in the toolbar. Click a mark to remove it. Right-click a count and choose **Resume count** to add to it.
+- A stamp or picture from your stamp library can be the count symbol: it is listed under the built-in symbols.
+  The drawing is stored in the file once, however many marks there are, and legends show it. **Size** is the
+  longer side (48 pt when automatic, 72 pt at most). A text stamp with a date keeps the date of the moment you
+  first click with it. **Resume count** works even when the stamp is no longer in the library. A live review
+  does not send stamp marks.
 
 ## Editing and navigation
 
@@ -335,7 +340,15 @@ Lengths can be `12'`, `12'-6"`, `6 1/2"`, `12ft 6in`, `3.5m`, `350cm`, `800mm` o
 - **Edit, Arrange** (also on the right-click menu): **Multiply** in rows and columns, **Offset** a line or
   shape by a typed distance, **Rotate** by an angle, **Same width, height or size** (the last one clicked
   gives the size). Or drag the round handle above the selection to rotate (**Shift**: steps of 15 degrees).
-  Rectangles and ellipses turn by quarter turns only; text, stamps and images do not turn.
+- **Rotation**: rectangles, ellipses, lines and other shapes, text boxes, stamps and pictures turn to any
+  angle. Type it (degrees clockwise) in **Rotation** in Properties, drag the round handle, or use **Rotate**.
+  A turned markup stays what it was: resize it along its own sides, double-click a turned text box to type in it
+  upright, and measurements stay those of the shape. 0 puts it back as it was. Other PDF viewers show the turn;
+  a program that edits the markup may draw it upright again. Export to XFDF keeps the angle for OpenRevu only.
+  A line or polygon counts its angle from how it was drawn. Not turned: notes, file attachments, highlighting
+  and underlining, legends, count marks, cutouts, Cloud+, measurement labels and other programs' callouts.
+  Turning several markups together turns them about their common middle. A live review does not send the angle:
+  the others see the markup upright.
 - **Selection**: Shift- or Ctrl-drag to the right selects what is fully inside, to the left what the box
   touches. The **Lasso** tool selects what you draw around.
 - **Drawing aids** (View menu and status bar): snap to the drawing, to markups and to a grid, a grid
@@ -597,6 +610,14 @@ file cannot be opened.
 ### Signatures
 
 - Sign a PDF with a PKCS#12 certificate
+- **Sign, Certify (PKCS#12)** makes the first signature of a document a certifying one, which says what may
+  still be changed: nothing; filling in forms and signing; or also comments. A document that is already signed
+  cannot be certified. **Verify signatures** reports the level and whether later changes are of an allowed kind.
+  At the comments level the checker cannot judge later changes and says so. When you sign a certified document,
+  the signature goes into an empty signature field it already has, or else has no picture on the page, because
+  a new field on the page would break the certification. Some programs fill in a form in a way the checker does
+  not recognise; it then reports the changes as not allowed although only the form was filled in. Saving your own edits over a certified file rewrites
+  it and breaks the signature; OpenRevu warns, as for any signed file.
 - Check a signature against the trusted certificates that you supply
 
 Use the field `verdict_ok` to decide if a signature is good.

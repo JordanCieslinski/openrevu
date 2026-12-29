@@ -10,7 +10,7 @@ from contextlib import contextmanager
 import pymupdf as fitz
 from PyQt5 import QtWidgets
 
-from . import markup_shapes as ms, quantities
+from . import markup_shapes as ms, quantities, turn
 from ._util import undo_step
 from .core import PARENT_KEY, UNITS, Document, Markup, Scale, _xget
 
@@ -114,13 +114,13 @@ def apply(doc, pno, xrefs, data):
         m = _find(doc, pno, x)
         inner = None
         if m.kind == "Circle":                       # a new line width must not change what was measured
-            l, t, r, b = m._rd()
-            inner = m.rect + (l, t, -r, -b)
+            inner = m._inner()
         ms._paint(m, style)
         m = _find(doc, pno, x)
         if inner is not None:
-            m.annot.set_rect(doc._ru(pno, inner))
-            m.annot.update()
+            with turn.upright(m, own_axes=False):
+                m.annot.set_rect(doc._ru(pno, inner))
+                m.annot.update()
         if data.get("subject"):
             m.annot.set_info(subject=data["subject"])
         if text:

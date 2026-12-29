@@ -40,7 +40,7 @@ from .markups_list import MarkupsPanel
 from .projects import open_project
 from .peer_ui import open_review
 from .visual_search import start_search
-from . import count_ui, docs_ui, quantities, quantity_ui
+from . import count_ui, docs_ui, quantities, quantity_ui, turn_ui
 from . import batch_ui, batchlink_ui, sets_ui, shortcuts, shortcuts_ui
 from .toolchest import ToolChest
 from .chest_ui import ChestOps
@@ -815,9 +815,10 @@ class Main(ChestOps, SplitView, Detached, DocumentOps, FormOps, MarkupEdit, List
         self.p_locked.clicked.connect(self.lock_selection)
         self.p_text_row = row((self.p_bold, 0), (self.p_italic, 0), (self.p_align, 1))
         self.p_order_row = row((self.p_front, 1), (self.p_back, 1))
+        self.p_turn = turn_ui.field(self)
         self.p_form, self._shape_shown = pl, []
         self._shape_rows = [(W.QLabel(label), w) for label, w in
-                            (("Hatch", self.p_hatch), ("Font", self.p_font), ("Size", self.p_size),
+                            (("Rotation", self.p_turn), ("Hatch", self.p_hatch), ("Font", self.p_font), ("Size", self.p_size),
                              ("Style", self.p_text_row), ("Order", self.p_order_row), ("", self.p_locked))]
         for pair in self._shape_rows:
             for w in pair:
@@ -847,7 +848,10 @@ class Main(ChestOps, SplitView, Detached, DocumentOps, FormOps, MarkupEdit, List
                 return self._load_shape_many(units)
             hatch = m is not None and ms.can_hatch(m)
             fmt = m is not None and markup_style.text_formats(m)
-            wanted = [self.p_hatch] if hatch else []
+            wanted = [self.p_turn] if m is not None and turn_ui.offered(m) else []
+            if wanted:
+                turn_ui.load(self, [m])
+            wanted += [self.p_hatch] if hatch else []
             if fmt:
                 wanted += [self.p_font, self.p_size, self.p_text_row]
             if m is not None:
@@ -1064,6 +1068,10 @@ class Main(ChestOps, SplitView, Detached, DocumentOps, FormOps, MarkupEdit, List
         markup_style.add_stamp_action(self, s)
         self._act(s, "Place visual signature", lambda: self.set_tool("Signature"))
         self._act(s, "Digitally sign (PKCS#12)…", self.digital_sign)
+        certify = s.addMenu("Certify (PKCS#12)")
+        for level, text in (("none", "No changes allowed…"), ("forms", "Allow filling in forms and signing…"),
+                            ("comments", "Allow forms, signing and comments…")):
+            self._act(certify, text, lambda level=level: self.digital_sign(level))
         self._act(s, "Verify signatures…", self.verify_signatures)
         s.addSeparator()
         self._act(s, MANAGE_STAMPS, self.manage_stamps)
@@ -1931,6 +1939,7 @@ class Main(ChestOps, SplitView, Detached, DocumentOps, FormOps, MarkupEdit, List
 
     def library_changed(self):
         self._fill_stamp_combo()
+        count_ui.fill_symbols(self)
         self._each_canvas("custom_stamp", self._custom_stamp)
         self._refresh_chest()
 

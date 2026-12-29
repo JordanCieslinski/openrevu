@@ -10,7 +10,7 @@ from math import dist
 import pymupdf as fitz
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
-from . import markup_rich, markup_shapes as ms, markup_text_ui, spell_ui
+from . import markup_rich, markup_shapes as ms, markup_text_ui, spell_ui, turn
 from ._util import undo_step
 from .form_ui import EditorSignals, _STYLE
 
@@ -266,7 +266,7 @@ class ShapeTools:
             self.status.emit("This markup is locked. Unlock it first.")
             return True
         box = ms.cloud_part(m, "cloudbox")
-        rect, multiline, state = (box or m).rect, True, None
+        rect, multiline, state = turn.box(box or m), True, None     # a turned text box is typed in upright
         if m.kind != "Line":
             state = markup_rich.state(m)
         else:

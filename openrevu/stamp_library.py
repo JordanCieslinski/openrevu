@@ -278,10 +278,22 @@ def _add_annot(pdf: fitz.Document, page: fitz.Page, rect, art: fitz.Document, op
 def _set_art(pdf: fitz.Document, page: fitz.Page, annot, rect, art: fitz.Document):
     """Put the artwork (page 1 of `art`) into an image stamp and move it to `rect`."""
     annot.set_rect(rect)
-    target = fitz._as_pdf_document(pdf)
-    # Private PyMuPDF helper (pinned 1.26.5): copies a page of another PDF into a form XObject.
-    inner = mupdf.pdf_to_num(fitz.JM_xobject_from_page(target, art[0], 0, mupdf.pdf_new_graft_map(target)))
-    pdf.xref_set_key(inner, "Group", "<</S/Transparency/I true>>")
+    outer = _wrapper(pdf, page, art)
+    # Take the image slot of MuPDF's image stamp. MuPDF rebuilds that appearance around
+    # whatever is in the slot on update (it needs the Width/Height of an image to do so),
+    # so changing and clearing opacity keeps working like on any other markup.
+    ap = int(pdf.xref_get_key(annot.xref, "AP/N")[1].split()[0])
+    pdf.xref_set_key(ap, "Resources/XObject/I", f"{outer} 0 R")
+
+
+def _wrapper(pdf: fitz.Document, page: fitz.Page, art: fitz.Document, inner: int | None = None) -> int:
+    """A form that draws the artwork upright on `page` from an image stamp's slot. `inner`: the artwork is already
+    in the file as this form (count marks share it)."""
+    if inner is None:
+        target = fitz._as_pdf_document(pdf)
+        # Private PyMuPDF helper (pinned 1.26.5): copies a page of another PDF into a form XObject.
+        inner = mupdf.pdf_to_num(fitz.JM_xobject_from_page(target, art[0], 0, mupdf.pdf_new_graft_map(target)))
+        pdf.xref_set_key(inner, "Group", "<</S/Transparency/I true>>")
     w, h = art[0].rect.width, art[0].rect.height
     # Maps the artwork onto the unit square, turned against the page rotation.
     x, y = 1 / w, 1 / h
@@ -293,11 +305,7 @@ def _set_art(pdf: fitz.Document, page: fitz.Page, annot, rect, art: fitz.Documen
                              f"/Width {round(w * 10)}/Height {round(h * 10)}"
                              f"/Resources<</XObject<</Art {inner} 0 R>>>>>>")
     pdf.update_stream(outer, b"/Art Do", new=1)
-    # Take the image slot of MuPDF's image stamp. MuPDF rebuilds that appearance around
-    # whatever is in the slot on update (it needs the Width/Height of an image to do so),
-    # so changing and clearing opacity keeps working like on any other markup.
-    ap = int(pdf.xref_get_key(annot.xref, "AP/N")[1].split()[0])
-    pdf.xref_set_key(ap, "Resources/XObject/I", f"{outer} 0 R")
+    return outer
 
 
 class StampLibrary:

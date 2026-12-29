@@ -14,6 +14,7 @@ import pymupdf as fitz
 
 from . import markup_meta as meta
 from . import markup_shapes as ms
+from . import turn
 from ._util import undo_step
 from .selection import GROUP_KEY, group_id
 from .takeoff_model import set_formula
@@ -127,7 +128,7 @@ def _export_xfdf(doc, markups, path):
             q = fitz.Point(p) * to_pdf
             return f"{_num(q.x)},{_num(q.y)}"
 
-        r = (fitz.Rect(m.rect) * to_pdf).normalize()
+        r = (turn.box(m) * to_pdf).normalize()           # a turned markup: upright, with its angle
         info = a.info
         name = f"{m.page_no}-{m.xref}-{uuid4().hex[:8]}"
         attrs = {"page": str(m.page_no), "rect": ",".join(map(_num, r)), "name": name}
@@ -147,6 +148,8 @@ def _export_xfdf(doc, markups, path):
             attrs["color"] = _hex(stroke)
         if _hex(fill):
             attrs["interior-color"] = _hex(fill)
+        if turn.angle(m):                                # OpenRevu's own attribute: others show it upright
+            attrs["openrevu-turn"] = _num(turn.angle(m))
         if m.kind in ("Square", "Circle") and any(m._rd()):
             attrs["fringe"] = ",".join(map(_num, m._rd()))
         width = a.border.get("width", -1)
@@ -311,6 +314,8 @@ def _read_xfdf(data) -> dict:
              "stroke": _rgb(get("color")), "fill": _rgb(get("interior-color")),
              "width": max(0.0, min(100.0, float(get("width", "1")))),
              "opacity": max(0.0, min(1.0, float(get("opacity", "1")))), "vertices": None}
+        if get("openrevu-turn"):
+            d["turn"] = turn.clean(float(get("openrevu-turn")))
         if kind in ("Square", "Circle"):
             fringe = _floats(get("fringe"))
             d["inset"] = fringe if len(fringe) == 4 else [0, 0, 0, 0]
