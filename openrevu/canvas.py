@@ -19,6 +19,7 @@ from . import quantities
 from .count_ui import CountTool
 from .quantity_ui import RUN_TOOLS, add_run
 from .measure_shapes import CUTOUT_TOOLS, MEASURE_SHAPES, RADIUS_TOOLS, SKETCH_TOOLS, MeasureShapes
+from .tool_look import ToolLooks, depth_for
 from .selection import SelectionOps
 from .scale_prompt import confirm_boundary
 from .shape_tools import GESTURE_TOOLS, OUTLINE_TOOLS, POINT_TOOLS, ShapeTools
@@ -54,7 +55,7 @@ SNAP_TOOLS = POLY_TOOLS | ANGLE_TOOLS | POINT_TOOLS | {'Sequence', 'Dimension', 
     | CUTOUT_TOOLS | SKETCH_TOOLS
 
 
-class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QGraphicsView):
+class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QGraphicsView):
     snap_changed = QtCore.pyqtSignal(bool)
     status = QtCore.pyqtSignal(str)
     changed = QtCore.pyqtSignal()          # document content changed
@@ -78,6 +79,8 @@ class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureS
     repainted = QtCore.pyqtSignal(object)  # drawn again after a change: the pages, or None for all
     reloaded = QtCore.pyqtSignal()         # laid out again after a change
     escaped = QtCore.pyqtSignal()          # Esc with nothing to cancel or deselect
+    made = QtCore.pyqtSignal(int, list)    # a drawing tool made markups: page, their xrefs
+    number = QtCore.pyqtSignal(int)        # a number key 1-9, as 0-8: the tool of the Tool Chest to pick
 
     def __init__(self, doc: Document):
         super().__init__()
@@ -102,6 +105,7 @@ class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureS
         self._snap_page = self._snap_index = self._cue = None
         self.setMouseTracking(True)
         self.tool_chest_item = None  # callable(pno, pt) when placing a tool chest item
+        self.look = None             # the Tool Chest tool whose look new markups take
         self._rects: list[QtCore.QRectF] = []
         self._pix: dict[int, W.QGraphicsPixmapItem] = {}
         self._detail: dict[int, W.QGraphicsPixmapItem] = {}
@@ -164,6 +168,7 @@ class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureS
         self.commit_text(keep_tool=True)
         if self.field_mode:
             self.set_field_mode(None)        # choosing any tool ends editing of fields
+        self.look = None
         self.tool = name
         self._link = None
         self._reset()
@@ -673,7 +678,8 @@ class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureS
             self._count_click(pno, self._to_pdf(pno, sp), pt)
         elif t == "Fill":
             try:
-                a, _ = self.doc.add_fill_area(pno, pt)
+                with self._making(pno):
+                    a, _ = self.doc.add_fill_area(pno, pt)
                 self.status.emit(f"Fill area: {self._quantity(pno, a.xref)}")
             except (ValueError, RuntimeError) as e:
                 self.status.emit(str(e))
@@ -682,7 +688,8 @@ class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureS
         elif t == "Note":
             text, ok = W.QInputDialog.getText(self, "Note", "Text:")
             if ok:
-                self.doc.add_note(pno, pt, text)
+                with self._making(pno):
+                    self.doc.add_note(pno, pt, text)
                 self._done([pno])
 
     def _press_select(self, ev, pno, pt, sp):
@@ -835,22 +842,22 @@ class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureS
             if len(pts) < need or (t != 'Polyline' and not confirm_boundary(self, d, pno, pts)):
                 return self.invalidate([pno])
             c = self.color
-            if t == "Polyline":
-                d.add_polyline(pno, pts, c, self.width)
-                self.status.emit("Polyline added")
-            else:
-                if t == "Length":
+            with self._making(pno):
+                depth = depth_for(self.look, d.scale_at(pno, pts).unit, self.depth)
+                if t == "Polyline":
+                    d.add_polyline(pno, pts, c, self.width)
+                elif t == "Length":
                     xref = d.add_length(pno, pts)[0].xref
                 elif t in RUN_TOOLS:
-                    xref = add_run(d, t, pno, pts, self.depth).xref
+                    xref = add_run(d, t, pno, pts, depth).xref
                 elif t == "Perimeter":
                     xref = d.add_perimeter(pno, pts)[0].xref
                 elif t == "Area":
                     xref = d.add_area(pno, pts)[0].xref
                 else:
-                    xref = d.add_area(pno, pts, depth=self.depth)[0].xref
-                name = {"Polylength": "Polylength", "WallArea": "Wall area"}.get(t, t)
-                self.status.emit(f"{name}: {self._quantity(pno, xref)}")
+                    xref = d.add_area(pno, pts, depth=depth)[0].xref
+            name = {"WallArea": "Wall area"}.get(t, t)
+            self.status.emit("Polyline added" if t == "Polyline" else f"{name}: {self._quantity(pno, xref)}")
             self._done([pno])
 
     def mouseReleaseEvent(self, ev):
@@ -926,7 +933,8 @@ class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureS
         if t in ('RectArea', 'EllipseArea', 'Diameter') and not confirm_boundary(self, self.doc, pno, [a, b]):
             return self.invalidate([pno])
         try:
-            self._create_markup(pno, a, b, pts)
+            with self._making(pno):
+                self._create_markup(pno, a, b, pts)
         except (ValueError, RuntimeError) as e:     # a failure here must not end the program
             self.status.emit(f"Cannot place that markup: {e}")
             self.invalidate([pno])
@@ -1021,7 +1029,8 @@ class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureS
         """A click centres the stamp at its natural size; a drag fits it inside the box. A tiny drag is a click."""
         where = a if r.width < 20 or r.height < 8 else r
         try:
-            self.stamp_library.place(self.doc, self.custom_stamp, pno, where)
+            with self._making(pno):
+                self.stamp_library.place(self.doc, self.custom_stamp, pno, where)
         except (KeyError, OSError, ValueError, RuntimeError) as e:
             self.status.emit(f"Cannot place that stamp: {e.args[0] if isinstance(e, KeyError) else e}")
             return self.invalidate([pno])
@@ -1031,7 +1040,8 @@ class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureS
         pts, pno = list(self._pts), self._pg
         self._reset()
         try:
-            _, deg = self.doc.add_angle(pno, *pts)
+            with self._making(pno):
+                _, deg = self.doc.add_angle(pno, *pts)
             self.status.emit(f"Angle: {deg:.2f}°")
         except ValueError as e:
             self.status.emit(str(e))
@@ -1208,6 +1218,8 @@ class Canvas(AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTools, MeasureS
             self.ungroup_selection() if mods & qt.ShiftModifier else self.group_selection()
         elif ev.matches(QtGui.QKeySequence.SelectAll):
             self.select_all()
+        elif qt.Key_1 <= key <= qt.Key_9 and not int(mods) & ~int(qt.KeypadModifier) and self._keys_free():
+            self.number.emit(key - qt.Key_1)
         elif key in arrows and self.selected and self.tool == 'Select':
             step = 10 if mods & qt.ShiftModifier else 1
             dx, dy = arrows[key]

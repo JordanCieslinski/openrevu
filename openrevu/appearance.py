@@ -138,14 +138,7 @@ def _refresh_icons(window, t):
         key = widget.icon().cacheKey()
         if key in known:
             widget.setIcon(tool_icon(*known[key]))
-    tree = window.chest_tree
-    for i in range(tree.topLevelItemCount()):
-        group = tree.topLevelItem(i)
-        for j in range(group.childCount()):
-            item = group.child(j)
-            key = item.icon(0).cacheKey()
-            if key in known:
-                item.setIcon(0, tool_icon(*known[key]))
+    window._refresh_chest()             # the icons of the Tool Chest are made as it is filled
 
     # The side tabs are already rotated, and the colour labels are pixmaps.
     def tint(pm):

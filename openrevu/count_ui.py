@@ -17,7 +17,8 @@ class CountTool:
         """A click on a count mark removes it; anywhere else adds one at the (snapped) point."""
         d = self.doc
         mark = counting.mark_at(d, pno, raw)
-        group = mark.subject if mark else self.count_group or "Count"
+        look = self.look if (self.look or {}).get("measurement") == "count" else {}
+        group = mark.subject if mark else look.get("subject") or self.count_group or "Count"
         try:
             if mark:
                 d.delete(mark)
@@ -25,7 +26,11 @@ class CountTool:
                     self.selection = ()
                     self.selection_changed.emit()
             else:
-                d.add_count(pno, point, group=group, **mark_style(self))
+                style = mark_style(self)
+                if look:
+                    style.update(symbol=look.get("symbol", "circle"), size=look.get("size"))
+                with self._making(pno):
+                    d.add_count(pno, point, group=group, **style)
         except (ValueError, RuntimeError) as e:
             return self.status.emit(str(e))
         self._done([pno])

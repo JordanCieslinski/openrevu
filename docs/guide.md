@@ -376,7 +376,16 @@ Transport uses ephemeral X25519, pairing-code authentication and ChaCha20-Poly13
 
 ### Tool Chest
 
-Right-click a markup and select **Add to Tool Chest**. Shapes, text boxes, highlights, stamps and measurements can be saved, with their hatching and text format. Place it later from **My Tools**. Measurement presets use the destination scale, retain compatible custom fields and preserve physical volume depth. Presets are stored in a local JSON file.
+The **Tool Chest** panel holds your own tool sets above the built-in tools. Click a set to fold it.
+
+- **Add a tool:** right-click a markup, choose **Add to Tool Chest…** and pick a set, or a new one. With several markups selected they become one grouped tool. **My Tools** holds the tools saved by earlier versions.
+- **Sets:** the **Sets** button, or a right-click on a set, creates, renames, deletes, moves and hides sets, shows a set as a grid, and imports or exports it. Drag tools within and between sets (hold **Ctrl** to copy). Right-click a tool to rename, move, copy or remove it.
+- **Two modes:** a tool either places an exact copy (the copy mark) or draws a new markup with its look: color, fill, width, opacity, line style, hatch, font, subject, custom fields, depth and kind of measurement (the pen mark). Click the mark or double-click the tool to switch. Grouped tools and stamps can only be copied.
+- **Recent Tools** fills itself with the last 12 looks you used. Turn it off in the **Sets** menu.
+- **Keys 1–9** pick the first nine tools of the set marked **1–9** (**Pick with keys 1–9** in the set's menu) when the page has the focus.
+- **Drawing scale:** give a set a scale and its placed copies are resized to the scale of the page. Measurements are computed again from the new shape.
+- **Search** looks through every set by name and subject. Point at a tool to see both.
+- **Set files** (`.ortools`) hold one set. An imported file is checked, and the tools that cannot be read are listed with the reason.
 
 ### Sheets
 
@@ -426,16 +435,40 @@ Header and footer, watermarks and Bates numbers are under **Document > Stamp pag
 
 ### Compare two versions
 
-**Document > Compare with another PDF** pairs the sheets by sheet number, or by page position.
-It reports each sheet as changed, unchanged, added, or removed. For a changed sheet it shows:
+**Document > Compare documents** marks what changed as cloud markups on the new version.
 
-- the share of the drawing that changed. A difference of one pixel is ignored.
-- the words that were added and removed.
+1. Choose the old and the new file (open ones or from disk) and, if wanted, page ranges.
+2. Sheets are paired by sheet number or page label, or by page order. Change a pair in its drop-down list.
+3. Set the sensitivity, the smallest speck and change that count, how close changes are joined into one
+   cloud, a margin or boxes to ignore, and whether markups are compared too.
+4. Press **Compare**. It runs in a separate process and can be cancelled.
 
-Choose automatic translation alignment, manual offsets in points, clouds only or a plain overlay. Check the reported shifts and editable revision clouds; this does not correct rotation or rescaling. Comparison, symbol matching and OCR run in cancellable worker processes.
+Each cloud has your colour and subject, and a comment that says added, removed or changed. The clouds are in the
+Markups List, where they can be deleted and given a status. One Undo takes back the whole result. Running it again
+replaces the clouds on the sheets compared, unless you untick that. Neither file changes until you save.
 
-Comparison also makes an overlay PDF (red = only in the old version, blue = only in the new version)
-and a CSV report. The command `openrevu-cli compare` does the same.
+The **Changed sheets** window lists the pairs and the number of changes. Click a sheet to go there, step through
+the changes, or show the old and new sheet side by side in the split view. It says which sheets could not be
+compared. Look over the drawings yourself before you rely on a result: the comparison is of pixels, so a change
+smaller than the limits above, or a change between two colours, can be missed.
+
+**Alignment.** Scanned or shifted sheets are lined up automatically (move, turn, scale). If that is not
+reliable the sheet is reported and left out. Press **3 points** in its row and click the same three places on
+both sheets; points snap to lines. Comparing and overlaying need NumPy (`pip install openrevu[fill]`).
+
+**Document > Compare to a difference PDF** makes a separate PDF (red = only in the old version, blue = only in
+the new version) and a CSV report, as before. The command `openrevu-cli compare` does the same. It can shift
+sheets but not turn or rescale them.
+
+### Overlay pages
+
+**Document > Overlay pages** puts two or more sheets, from one or several files, on one page. Each has its own
+colour and its own PDF layer; lines that agree turn dark. Line the sheets up automatically, by three points, or
+not at all. The result is a new document or a new page. It stays vector drawing.
+
+Switch layers in the **Layers** panel. **Document > Overlay layers** changes colour, opacity, visibility and
+order, and saves them in the file. Because the colours are multiplied, the order does not change how the page
+looks. Source layers that were switched off appear in the overlay.
 
 ### PDF/A
 
@@ -447,7 +480,7 @@ still loses its selectable text, the report says so. Use level 2b in that case.
 
 ### Tool Chest from Bluebeam
 
-**File > Import Bluebeam tool set (.btx)** adds the tools of a Bluebeam tool set to **My Tools**.
+**File > Import Bluebeam tool set (.btx)** adds the tools of a Bluebeam tool set as a set of its own.
 OpenRevu reads shapes, lines, arrows, clouds, pens, text boxes, callouts, and notes.
 It lists the tools that it cannot read (for example stamps), with the reason.
 
