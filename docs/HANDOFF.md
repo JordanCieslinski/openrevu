@@ -33,6 +33,8 @@ The first Mac build ran on the owner's M3 Pro, built there with `bash packaging/
 ### New interface: known gaps
 - **Unchecked on a Mac**: tabs beside the traffic lights, menu bar shortcuts, the new tools with a trackpad, opening pictures from Finder. Tests force the Mac layout on Windows with drawn stand-ins for the lights.
 - Text selection stays on one page. Only the first frame of a GIF opens. Rich-text boxes from other programs resize as plain boxes and their text does not scale.
+- Text columns that the PDF stores row by row are selected across, not down. On slanted text the selection shows as an upright box.
+- After more than three crashes of the helper process, pages stop being drawn until the app is restarted (`render.py`, `_restart`).
 - No snapping. Duplicate skips stamps and some other types. Turned markups cannot be resized.
 - The measurement label has a white box that overlaps the drawing's text and leaves its text off centre. It comes from the engine (`core.py` labels), so it also affects the classic app.
 - Lengths show as decimal feet; the design shows feet and inches and "sq ft".
@@ -63,13 +65,18 @@ Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint
 ## Environment on this PC
 - Classic: `~/.venvs/openrevu` (Python 3.12, PyQt5 5.15, PyMuPDF 1.26.5). New: `~/.venvs/openrevu-quick` (PySide6-Essentials 6.12.1, no PyQt5).
 - Classic tests: `QT_QPA_PLATFORM=offscreen OPENREVU_NO_SETTINGS=1 python -m pytest tests --ignore=tests/quick`. Split into four parts, two at a time (4-core PC). Last result: Windows 1,778 passed, 24 skipped; Mac 1,776; Linux 1,786; none failed.
-- New tests: `python -m pytest tests/quick` with the second environment: 247 passed.
+- New tests: `python -m pytest tests/quick` with the second environment: 284 passed (run as three parts, about 90 s).
 - `../notes/checks/` holds one-off check scripts (paths inside point to an old temporary folder) and `heavy.pdf`; `../notes/screenshots/` shows the new screen.
 - MuPDF caches decoded pictures: compare pixels from a freshly reopened copy. Offscreen text widths need `QT_QPA_FONTDIR=C:/Windows/Fonts`.
 - Undo goes through `_util.undo_step`/`mutates`; annotation xrefs change on save.
 
+## Working on the Mac
+The owner plans to continue with Claude Code on the Mac. Work in one place at a time: pull before starting and push when a batch is finished.
+- Build, check and open the app: `bash packaging/build-quick-mac.sh`. It makes `build/mac-tools/venv` (Python 3.12, no PyQt5); add pytest there with `build/mac-tools/uv pip install --python build/mac-tools/venv/bin/python pytest`.
+- First job there: check what is listed under "Unchecked on a Mac" on the real screen.
+
 ## GitHub
-- **The account's GitHub Actions minutes ran out on 29 December. Do not push casually**: every push starts runs. Commit locally, and ask the owner before pushing.
+- **The account's GitHub Actions minutes ran out on 29 December. Do not push casually**: every push starts runs. To push a finished batch without starting any, end the title of the last commit with `[skip ci]`.
 - `mine` = https://github.com/JordanCieslinski/openrevu (**private**; confirm that before each push). `origin` = vineetpadia/openrevu, the original project: **never push there**.
 - No pull request unless asked. Do not push `v*` tags: they publish a release.
 - `ci.yml` tests on three systems. Mac build: `gh workflow run release.yml -R JordanCieslinski/openrevu --ref main`. In its `OpenRevu-macOS` artifact use `OpenRevu-1.0.0-macOS-arm64-app.zip`, not the other zip. Mac runners are often unavailable ("not acquired by Runner"): rerun the failed job.
