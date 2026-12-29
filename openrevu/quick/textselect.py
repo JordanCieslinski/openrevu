@@ -1,22 +1,35 @@
 """Selecting the text of a page as in a text editor. No Qt, and nothing here reads the PDF.
 
 A page's text comes from the render process as lines in reading order: (direction, [(character, box), ...]),
-in visual coordinates. A position is a number of characters from the start of the page.
+in visual coordinates. A line that runs at a slant has a third item, the four corners of every character: its
+upright boxes are far taller than the letters. A position is a number of characters from the start of the page.
 """
 from __future__ import annotations
 
 import math
 
+LEVEL = 12          # how much a line level with the pointer is preferred, in line heights of sideways distance
+
 
 class PageText:
     def __init__(self, lines):
-        self.lines = [(tuple(direction), list(chars)) for direction, chars in lines if chars]
+        lines = [line for line in lines if line[1]]
+        self.lines = [(tuple(line[0]), list(line[1])) for line in lines]
+        self._corners = [line[2] if len(line) > 2 else None for line in lines]
         self.starts, total = [], 0
         for _, chars in self.lines:
             self.starts.append(total)
             total += len(chars)
         self.count = total
         self._boxes = [_union(box for _, box in chars) for _, chars in self.lines]
+        self._frames = []                  # (along from, along to, across from, across to) in each line's direction
+        for (dx, dy), box, quads in zip((d for d, _ in self.lines), self._boxes, self._corners):
+            x0, y0, x1, y1 = box               # exact for upright text, and much cheaper than every character
+            corners = ([p for quad in quads for p in quad] if quads
+                       else [(x0, y0), (x1, y0), (x0, y1), (x1, y1)])
+            along = [x * dx + y * dy for x, y in corners]
+            down = [-x * dy + y * dx for x, y in corners]
+            self._frames.append((min(along), max(along), min(down), max(down)))
 
     def __bool__(self):
         return any(c.strip() for _, chars in self.lines for c, _ in chars)
@@ -28,14 +41,25 @@ class PageText:
         return 0
 
     def nearest_line(self, point):
-        x, y = point
 
         def far(n):
-            x0, y0, x1, y1 = self._boxes[n]
-            across = max(x0 - x, 0, x - x1)
-            down = max(y0 - y, 0, y - y1)
-            return down * 4 + across                  # the line level with the pointer wins over a nearer column
+            along, down, height = self._off(n, point)
+            if down <= height / 4:                    # level with the pointer: even well past its end
+                return along
+            return down * 4 + along + LEVEL * height
         return min(range(len(self.lines)), key=far)
+
+    def _off(self, n, point):
+        """How far a point is from line n, along it and across it, and the height of the line."""
+        (dx, dy), _ = self.lines[n]
+        u0, u1, v0, v1 = self._frames[n]
+        u, v = point[0] * dx + point[1] * dy, -point[0] * dy + point[1] * dx
+        return max(u0 - u, 0, u - u1), max(v0 - v, 0, v - v1), v1 - v0
+
+    def _touches(self, point):
+        """Whether a point is on or just beside some text."""
+        along, down, height = self._off(self.nearest_line(point), point)
+        return max(along, down) <= height / 2
 
     def position(self, point):
         """The position between characters nearest to a point."""
@@ -59,8 +83,8 @@ class PageText:
         return n, min(range(len(chars)), key=far)
 
     def word(self, point):
-        """(start, end) of the word at a point; a mark or a space by itself."""
-        if not self.lines:
+        """(start, end) of the word at a point; a mark or a space by itself. Nothing away from any text."""
+        if not self.lines or not self._touches(point):
             return 0, 0
         n, i = self._char_at(point)
         chars = self.lines[n][1]
@@ -76,7 +100,7 @@ class PageText:
         return self.starts[n] + a, self.starts[n] + b
 
     def line(self, point):
-        if not self.lines:
+        if not self.lines or not self._touches(point):
             return 0, 0
         n = self.nearest_line(point)
         return self.starts[n], self.starts[n] + len(self.lines[n][1])
@@ -120,7 +144,11 @@ class PageText:
             dx, dy = self.lines[n][0]
             length = math.hypot(dx, dy) or 1.0
             dx, dy = dx / length, dy / length
-            corners = [(x, y) for _, (x0, y0, x1, y1) in chars for x in (x0, x1) for y in (y0, y1)]
+            if self._corners[n]:
+                first = max(start - self.starts[n], 0)
+                corners = [p for quad in self._corners[n][first:first + len(chars)] for p in quad]
+            else:
+                corners = [(x, y) for _, (x0, y0, x1, y1) in chars for x in (x0, x1) for y in (y0, y1)]
             along = [x * dx + y * dy for x, y in corners]
             down = [-x * dy + y * dx for x, y in corners]
             u0, u1, v0, v1 = min(along), max(along), min(down), max(down)
@@ -128,7 +156,13 @@ class PageText:
         return out
 
     def rects(self, start, end):
-        return [_union((x, y, x, y) for x, y in quad) for quad in self.quads(start, end)]
+        """The upright box of the selected part of each line, for showing it: cheap enough for every pointer move."""
+        out = []
+        for n, chars in self._parts(start, end):
+            if "".join(c for c, _ in chars).strip():
+                whole = len(chars) == len(self.lines[n][1])
+                out.append(self._boxes[n] if whole else _union(box for _, box in chars))
+        return out
 
 
 def _union(boxes):

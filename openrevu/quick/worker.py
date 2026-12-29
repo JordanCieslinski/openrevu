@@ -72,7 +72,12 @@ def text_lines(page):
     for block in _page_text(page)["blocks"]:
         for line in block.get("lines", ()):
             chars = [(c["c"], tuple(c["bbox"])) for span in line["spans"] for c in span["chars"]]
-            out.append((tuple(line["dir"]), chars))
+            direction = tuple(line["dir"])
+            if min(map(abs, direction)) < 0.01:                 # upright or on its side
+                out.append((direction, chars))
+                continue
+            quads = [fitz.recover_char_quad(direction, span, c) for span in line["spans"] for c in span["chars"]]
+            out.append((direction, chars, [tuple(tuple(p) for p in (q.ul, q.ur, q.ll, q.lr)) for q in quads]))
     return out
 
 

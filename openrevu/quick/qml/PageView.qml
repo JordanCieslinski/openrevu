@@ -223,12 +223,15 @@ Item {
         readonly property bool shown: at.length === 4
         readonly property real above: shown ? at[1] * root.view.zoom - root.view.sy - height - Theme.gap : 0
         readonly property real below: shown ? at[3] * root.view.zoom - root.view.sy + Theme.gap : 0
-        visible: shown
+        // gone while the selection is off screen, not left stuck at an edge
+        visible: shown && at[3] * root.view.zoom - root.view.sy > root.topSpace
+                 && at[1] * root.view.zoom - root.view.sy < root.height
+                 && at[2] * root.view.zoom - root.view.sx > 0 && at[0] * root.view.zoom - root.view.sx < root.width
         width: textActions.width + 2 * 5
         height: Theme.barHeight
         x: shown ? Math.round(Math.max(root.leftSpace + Theme.gap, Math.min(root.width - root.rightSpace - width - Theme.gap,
                    (at[0] + at[2]) / 2 * root.view.zoom - root.view.sx - width / 2))) : 0
-        y: Math.round(Math.max(Theme.gap, Math.min(root.height - height - Theme.gap, above >= root.topSpace ? above : below)))
+        y: Math.round(Math.max(root.topSpace + Theme.gap, Math.min(root.height - height - Theme.gap, above >= root.topSpace ? above : below)))
         fill: Theme.panelSolid
         Row {
             id: textActions
