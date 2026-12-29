@@ -39,6 +39,7 @@ class EditorSignals(QtCore.QObject):
     def __init__(self, editor, multiline=False):
         super().__init__(editor)
         self.multiline = multiline
+        self.holds = lambda widget: False          # controls that belong to the editor
         editor.installEventFilter(self)
         if isinstance(editor, W.QComboBox) and editor.isEditable():
             editor.lineEdit().installEventFilter(self)
@@ -65,7 +66,8 @@ class EditorSignals(QtCore.QObject):
                 sig.emit()
             return True
         # a popup (combo list, context menu) or another window taking over is not leaving the field
-        if t == QtCore.QEvent.FocusOut and e.reason() not in (Qt.PopupFocusReason, Qt.ActiveWindowFocusReason):
+        if t == QtCore.QEvent.FocusOut and e.reason() not in (Qt.PopupFocusReason, Qt.ActiveWindowFocusReason) \
+                and not self.holds(W.QApplication.focusWidget()):
             self.commit.emit()
         return False
 

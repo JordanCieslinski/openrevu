@@ -16,7 +16,7 @@ import uuid
 
 import pymupdf as fitz
 
-from . import flags, pictures
+from . import flags, hatches, pictures
 from ._util import mutates, undo_step
 from .selection import GROUP_KEY, group_id
 
@@ -52,9 +52,14 @@ def _clean(spec):
     out = {"t": spec["t"], "rot": spec.get("rot") if spec.get("rot") in (0, 90, 180, 270) else 0,
            "arc": _num(spec.get("arc"), 4, 200, 14.0), "size": _num(spec.get("size"), 1, 288, 10.0)}
     h = spec.get("hatch")
-    if isinstance(h, dict) and h.get("p") in HATCHES:
+    if isinstance(h, dict) and (h.get("p") in HATCHES or (h.get("p") == "custom" and isinstance(h.get("n"), str))):
         out["hatch"] = {"p": h["p"], "s": _num(h.get("s"), 1, 500, 8.0), "w": _num(h.get("w"), 0.05, 20, 0.7),
                         "own": h.get("own") is True}
+        if h["p"] == "custom":
+            try:
+                out["hatch"].update(n=h["n"][:hatches.MAX_NAME], f=hatches.clean(h.get("f")))
+            except ValueError:
+                del out["hatch"]
     f = spec.get("font")
     if isinstance(f, dict) and f.get("f") in FONTS:
         out["font"] = {"f": f["f"], "b": f.get("b") is True, "i": f.get("i") is True}
@@ -218,6 +223,8 @@ def _arc(a, b, c):
 def _hatch(box, clip, hatch, colour, rot):
     """Line work clipped to `clip`; directions are as seen on the page when it was applied."""
     p, spacing, width = hatch["p"], hatch["s"], hatch["w"]
+    if p == "custom":
+        return _custom_hatch(box, clip, hatch, colour, rot)
     angles = {"diagonal": (45,), "reverse diagonal": (-45,), "cross": (0, 90), "diagonal cross": (45, -45),
               "horizontal": (0,), "vertical": (90,), "brick": (0,), "dots": (0,)}[p]
     ops = [f"q {clip} W n {_f(*colour)} RG {_f(width)} w [] 0 d"]
@@ -243,6 +250,24 @@ def _hatch(box, clip, hatch, colour, rot):
                 ops += [f"{_f(x, j * s)} m {_f(x, (j + 1) * s)} l" for j in rows
                         for x in (i * 2 * s + (j % 2) * s for i in cols(2 * s))]
         ops.append("S Q")
+    ops.append("Q")
+    return "\n".join(ops)
+
+
+def _custom_hatch(box, clip, hatch, colour, rot):
+    def bounds(turn):
+        local = _bbox([_turn(q, -turn) for q in (box.tl, box.tr, box.bl, box.br)])
+        return local.x0, local.y0, local.x1, local.y1
+    ops = [f"q {clip} W n {_f(*colour)} RG {_f(hatch['w'])} w [] 0 d"]
+    budget = _MAX_DOTS
+    for turn, dash, period, rows in hatches.lines(hatch["f"], hatch["s"], bounds, rot, _MAX_LINES):
+        ops.append("q " + _cm(turn) + (f" 1 J" if dash else ""))
+        for x0, x1, y, start in rows[:budget]:
+            if dash:                                    # the dashes of every line keep their place
+                ops.append(f"[{' '.join(_f(v) for v in dash)}] {_f((x0 - start) % period)} d")
+            ops.append(f"{_f(x0, y)} m {_f(x1, y)} l S")
+        budget = max(budget - len(rows), 0)
+        ops.append("Q")
     ops.append("Q")
     return "\n".join(ops)
 
@@ -402,16 +427,20 @@ def _draw_box(doc, annot, spec):
     w, h = (rect.height, rect.width) if rot % 180 else (rect.width, rect.height)
     corner = {0: (rect.x0, rect.y0), 90: (rect.x1, rect.y0), 180: (rect.x1, rect.y1), 270: (rect.x0, rect.y1)}[rot]
     font, pad = spec.get("font"), 2 + bw
+    rich = markup_rich.read(doc, x)
     q = doc.xref_get_key(x, "Q")[1]
     align = int(q) if q in ("1", "2") else 0
     lines, y = [], pad + size * 0.85
-    for line in _wrap(annot.info.get("content", ""), font, size, max(w - 2 * pad, 1)):
+    for line in _wrap(annot.info.get("content", ""), font, size, max(w - 2 * pad, 1)) if rich is None else ():
         if y - size > h or len(lines) >= 500:
             break
         spare = w - 2 * pad - _measure(line, font, size) if align else 0
         lines.append((pad + spare * (0.5 if align == 1 else 1 if align == 2 else 0), y, line))
         y += size * 1.2
-    text, res = _text(doc, lines, font, size, colour, w, h)
+    if rich is None:
+        text, res = _text(doc, lines, font, size, colour, w, h)
+    else:
+        text, res = markup_rich.draw(doc, x, spec, rich, w, h, bw)
     ops.append(f"q {_f(*rect[:2], rect.width, rect.height)} re W n {_cm(rot, corner)}\n{text}\nQ")
     opacity = annot.opacity
     _install(doc, x, ops, rect, opacity if 0 <= opacity < 1 else 1, False, res)
@@ -791,14 +820,24 @@ def can_hatch(m):
 def hatch_of(m):
     """{'pattern', 'color' (None: follows the outline), 'spacing', 'width'} or None."""
     h = (read(m.d.doc, m.xref) or {}).get("hatch")
-    return h and {"pattern": h["p"], "color": _colour(m.d.doc, m.xref, "MK/BG") if h["own"] else None,
-                  "spacing": h["s"], "width": h["w"]}
+    if not h:
+        return None
+    out = {"pattern": h.get("n", h["p"]), "color": _colour(m.d.doc, m.xref, "MK/BG") if h["own"] else None,
+           "spacing": h["s"], "width": h["w"]}
+    if h["p"] == "custom":
+        out["families"] = h["f"]
+    return out
 
 
-def set_hatch(m, pattern, color=None, spacing=8, width=0.7):
-    """Hatch a closed shape with one of HATCHES; pattern None removes it. color None follows the outline colour."""
+def set_hatch(m, pattern, color=None, spacing=8, width=0.7, families=None):
+    """Hatch a closed shape with one of HATCHES or a pattern of the user's (hatches.py, or `families` of one);
+    pattern None removes it. color None follows the outline colour."""
     if pattern is not None and pattern not in HATCHES:
-        raise ValueError(f"the hatch must be one of {HATCHES}")
+        families = families or hatches.load().get(pattern)
+        if families is None:
+            raise ValueError(f"the hatch must be one of {HATCHES} or a saved pattern")
+    else:
+        families = None
     if pattern is not None and not can_hatch(m):
         raise ValueError("only closed shapes can be hatched")
     m.check_unlocked()
@@ -811,8 +850,12 @@ def set_hatch(m, pattern, color=None, spacing=8, width=0.7):
             spec.pop("hatch")
         else:
             spec["hatch"] = {"p": pattern, "s": spacing, "w": width, "own": color is not None}
+            if families:
+                spec["hatch"].update(p="custom", n=pattern, f=families)
             spec["rot"] = spec.get("rot", m._page.rotation)
         _set_colour(m.d.doc, m.xref, "MK/BG", color if pattern else None)
+        if len(base64.b64encode(json.dumps(_clean(spec)).encode())) > 4000:
+            raise ValueError("that pattern is too detailed to store in a markup")
         _write(m.d.doc, m.xref, spec)
         m.annot.update()
         if spec["t"] == "shape" and "hatch" not in spec:
@@ -827,7 +870,7 @@ def _text_target(m):
     spec = read(m.d.doc, m.xref)
     if m.kind != "FreeText" and not (spec and spec["t"] == "dimension"):
         raise ValueError("this markup has no text to format")
-    if m.subject == "Label" or m.d.doc.xref_get_key(m.xref, "RC")[0] != "null":
+    if m.subject == "Label" or markup_rich.foreign(m.d.doc, m.xref):
         raise ValueError("measurement labels and rich text cannot be edited here")
     return m, spec
 
@@ -891,6 +934,8 @@ def format_text(m, *, font=None, bold=None, italic=None, size=None, color=None, 
         elif color is not None:
             _set_colour(doc, x, "MK/BC", color)
         _write(doc, x, spec)
+        markup_rich.drop(doc, x, [k for given, keys in ((font, "f"), (bold, "b"), (italic, "i"), (size, "z"), (color, "c"))
+                                  if given is not None for k in keys])
         m.annot.update()
 
 
@@ -1003,7 +1048,7 @@ def _style(m):
     a, kind = m.annot, m.kind
     out = {"opacity": a.opacity if 0 <= a.opacity <= 1 else 1.0}
     spec = read(m.d.doc, m.xref)
-    rich = m.d.doc.xref_get_key(m.xref, "RC")[0] != "null"   # rich text keeps its own formatting
+    rich = markup_rich.foreign(m.d.doc, m.xref)             # rich text keeps its own formatting
     if (kind == "FreeText" and not rich and m.subject != "Label") or (spec and spec["t"] == "dimension"):
         out["text"] = {k: v for k, v in text_format(m).items() if v is not None}
     if kind == "FreeText":
@@ -1041,7 +1086,7 @@ def _paint(m, style):
             text["fill"] = style["fill"] or ()
         if "border_width" in text and not text["border_width"]:
             text["border_color"] = ()
-        if text and m.d.doc.xref_get_key(m.xref, "RC")[0] == "null" and m.subject != "Label":
+        if text and not markup_rich.foreign(m.d.doc, m.xref) and m.subject != "Label":
             format_text(m, **text)
         return
     stroke = style.get("stroke")
@@ -1057,7 +1102,8 @@ def _paint(m, style):
     a.update()
     if "hatch" in style and can_hatch(m):
         h = style["hatch"]
-        set_hatch(m, h and h["pattern"], **({k: h[k] for k in ("color", "spacing", "width")} if h else {}))
+        set_hatch(m, h and h["pattern"],
+                  **({k: h[k] for k in ("color", "spacing", "width", "families") if k in h} if h else {}))
     spec = read(m.d.doc, m.xref)
     if spec and spec["t"] == "dimension" and style.get("text"):
         format_text(m, **{k: v for k, v in style["text"].items() if k in ("font", "bold", "italic", "size", "color")})
@@ -1094,6 +1140,9 @@ def extras(m):
         out["size"] = _da(doc, x)[0]
         q = doc.xref_get_key(x, "Q")[1]
         out["q"] = int(q) if q in ("1", "2") else 0
+        rich = markup_rich.read(doc, x)
+        if rich:
+            out["rich"] = dict(rich, c=markup_rich._crc(markup_rich.contents(doc, x)))
     if m.kind in ("Square", "Circle"):
         out["inset"] = list(m._rd())
     if spec["t"] == "cloudplus":
@@ -1165,6 +1214,8 @@ def restore(doc, pno, a, data, offset=(0, 0)):
         doc.doc.xref_set_key(x, "BE", "<</S/C/I 1>>")
         doc.doc.xref_set_key(x, "IT", "/PolygonCloud")
     _write(doc.doc, x, spec)
+    if a.type[1] == "FreeText" and markup_rich.clean(d.get("rich"), markup_rich.contents(doc.doc, x)):
+        markup_rich.write(doc.doc, x, d["rich"])
     a.update()
 
 
@@ -1406,3 +1457,6 @@ def set_locked(m, locked=True):
         with undo_step(m.d):
             for x, new in changes:
                 m.d.doc.xref_set_key(x, "F", str(new))
+
+
+from . import markup_rich   # noqa: E402 -- it builds on the drawing helpers above

@@ -14,7 +14,7 @@ from . import __version__
 from .glass import BUTTON, GlassOverlay, RailBar, add_glass_action, pref_on, round_menu  # noqa: F401  (add_glass_action re-exported)
 from .appearance import HistoryCanvas as Canvas, install, prepare, tool_icon
 from .icons import MEASURE_TOOLS
-from . import compare_ui, overlay_ui
+from . import compare_ui, formfind_ui, hatch_ui, layers, layers_ui, overlay_ui, spell_ui
 from . import markup_meta as meta
 from . import markup_shapes as ms
 from ._util import undo_step
@@ -50,7 +50,7 @@ TOOL_GROUPS = {
                "CloudPlus", "Dimension", "Pen", "Eraser", "Painter"],
     "Text & Review": ["Text", "Callout", "Note", "Highlight", "Highlighter", "Underline", "Strikeout", "Squiggly",
                       "Sequence"],
-    "Stamp & Sign": ["Stamp", "Signature", "Redact"],
+    "Stamp & Sign": ["Stamp", "Signature", "Redact", "Erase", "ErasePolygon", "EditContent"],
     "Insert": ["Image", "Snapshot", "CopyText", "Link", "Attach", "Flag"],
     "Measure": ["Calibrate", "Length", "Polylength", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
                 "WallArea",
@@ -64,7 +64,8 @@ LABELS = {"CopyText": "Copy text", "RectArea": "Rectangle area", "EllipseArea": 
           "CutPolygon": "Cutout polygon", "CutRect": "Cutout rectangle", "CutEllipse": "Cutout ellipse",
           "SketchRect": "Sketch rectangle to scale", "WallArea": "Wall area", "SketchEllipse": "Sketch ellipse to scale",
           "SketchLine": "Sketch line to scale", "SketchPolygon": "Sketch polygon to scale",
-          "Attach": "File attachment", "Flag": "Page flag"}
+          "Attach": "File attachment", "Flag": "Page flag", "Erase": "Erase content (rectangle)",
+          "ErasePolygon": "Erase content (polygon)", "EditContent": "Edit page content"}
 SHORTCUTS = {"Select": "V", "Pan": "H", "Rectangle": "R", "Ellipse": "E", "Line": "L", "Arrow": "A",
              "Polyline": "Y", "Cloud": "C", "Pen": "P", "Text": "T", "Callout": "O", "Note": "N",
              "Highlight": "I", "Stamp": "S", "Length": "M", "Count": "K", "Fill": "F",
@@ -109,6 +110,9 @@ TOOL_HINTS = {
     "Link": "Drag a region to add a link. Click a link to move or resize it; double-click to change it.",
     "CopyText": "Drag over text. OpenRevu copies it to the clipboard.",
     "Redact": "Drag an area. Then use Document > Apply redactions to remove the content.",
+    "Erase": "Drag an area to remove it from the page. Markups stay.",
+    "ErasePolygon": "Click the corners, then double-click or Enter.",
+    "EditContent": "Click a line of page text or a page picture.",
     "Count": "Click each item to count; click a mark to remove it. Group, symbol and colour are in the toolbar.",
     "Radius": "Click the centre, then a point on the circle.",
     "Radius3": "Click three points along a curve, in order.",
@@ -632,10 +636,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
 
         lw = W.QWidget()
         ll = W.QVBoxLayout(lw)
-        self.layer_list = W.QListWidget()
-        self.layer_list.itemChanged.connect(self._layer_toggled)
-        ll.addWidget(W.QLabel("Tick a layer to show it."))
-        ll.addWidget(self.layer_list)
+        layers_ui.build(self, ll)
         self._add_panel(self.left_tabs, lw, "Layers", "layers")
         shw = W.QWidget()
         shl = W.QVBoxLayout(shw)
@@ -701,6 +702,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self.p_subject.editingFinished.connect(self._commit_subject)
         self.p_label.editingFinished.connect(self._commit_label)
         self.p_comment.installEventFilter(self)
+        spell_ui.attach(self.p_comment)
         self.p_status.activated.connect(self._pick_status)
         self.p_reply.returnPressed.connect(self._add_reply)
         self._add_panel(self.right_tabs, pw, "Properties", "properties")
@@ -780,9 +782,8 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
             return b
 
         self.p_hatch = W.QComboBox()
-        for name in (None, *ms.HATCHES):
-            self.p_hatch.addItem(name.capitalize() if name else "None", name)
-        self.p_hatch.activated.connect(lambda i: self.set_hatch(self.p_hatch.itemData(i)))
+        hatch_ui.fill_combo(self.p_hatch)
+        self.p_hatch.activated.connect(lambda i: hatch_ui.chosen(self, i))
         self.p_font = W.QComboBox()
         for key, label in markup_style.FONT_LABELS.items():
             self.p_font.addItem(label, key)
@@ -865,6 +866,8 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
     def set_hatch(self, pattern):
         def apply(m):
             old = ms.hatch_of(m) or {}
+            if pattern and pattern not in ms.HATCHES:          # a pattern of one's own draws its own lines apart
+                old = {k: v for k, v in old.items() if k != "spacing"}
             ms.set_hatch(m, pattern, **{k: old[k] for k in ("color", "spacing", "width") if pattern and k in old})
         self._prop(apply, applies=ms.can_hatch)
 
@@ -892,7 +895,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
             self.d_markups.show()
 
     def eventFilter(self, obj, ev):
-        if obj is self.p_comment and ev.type() == QtCore.QEvent.FocusOut:
+        if obj is self.p_comment and ev.type() == QtCore.QEvent.FocusOut and not self.p_comment.spell_menu:
             self._prop(lambda m: m.set_comment(self.p_comment.toPlainText()), only_if_changed=True)
         return super().eventFilter(obj, ev)
 
@@ -958,6 +961,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         self.add_arrange_actions(e.addMenu("Arrange"))
         self._act(e, "Sequence settings…", self.sequence_settings)
         self._act(e, "Renumber selection…", self.renumber_markups)
+        self._act(e, "Check spelling…", lambda: spell_ui.check_spelling(self), "F7")
         e.addSeparator()
         self._act(e, "Find…", lambda: (self.show_panel("Search"), self.search_edit.setFocus()), "Ctrl+F", tool_icon("search"))
         self._act(e, "Next result", self.next_hit, "F3")
@@ -1085,6 +1089,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
             add.menuAction().setIcon(self._blank_icon())
         for kind, label in FIELD_LABELS.items():
             self._act(add, label, lambda k=kind: self.add_field(k))
+        self._act(menu, "Find fields automatically…", lambda: formfind_ui.find_fields(self))
         self._act(menu, "Field properties…", self.field_properties)
         self._act(menu, "Duplicate", self.duplicate_field)
         self._act(menu, "Delete", self.delete_field)
@@ -1975,6 +1980,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
 
     def _after_change(self):
         docs_ui.refresh_windows(self)
+        self.refresh_layers()
         takeoff.refresh(self)
         self._catch_up_views()
         if self.doc:
@@ -2071,21 +2077,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
             QtCore.QTimer.singleShot(5, self._thumb_tick)
 
     def refresh_layers(self):
-        self.layer_list.blockSignals(True)
-        self.layer_list.clear()
-        d = self.doc
-        layers = d.layers() if d else []
-        if d and not layers:
-            it = W.QListWidgetItem("This PDF has no layers.")
-            it.setFlags(QtCore.Qt.NoItemFlags)
-            self.layer_list.addItem(it)
-        for l in layers:
-            it = W.QListWidgetItem(l["text"] or f"Layer {l['number']}")
-            it.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsUserCheckable)
-            it.setCheckState(QtCore.Qt.Checked if l["on"] else QtCore.Qt.Unchecked)
-            it.setData(QtCore.Qt.UserRole, l["number"])
-            self.layer_list.addItem(it)
-        self.layer_list.blockSignals(False)
+        layers_ui.refresh(self)
 
     def refresh_sheets(self):
         """Fill the Sheets table. This reads text from every page, so it runs only while the panel is visible."""
@@ -2151,7 +2143,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
     def _layer_toggled(self, item):
         if self.cv and item.data(QtCore.Qt.UserRole) is not None:
             on = item.checkState() == QtCore.Qt.Checked
-            self._run(self.doc.set_layer, item.data(QtCore.Qt.UserRole), on, structural=True)
+            self._run(layers.set_visible, self.doc, item.data(QtCore.Qt.UserRole), on, structural=True)
 
     # ---------- properties panel ----------
     def _load_props(self):

@@ -207,6 +207,36 @@ Press **Ctrl+Z** to undo and **Ctrl+Y** to redo. OpenRevu keeps the last 30 step
 - **Format painter**: click the markup to copy from, then each markup to change.
 - **Esc** cancels a shape that you are drawing, and ends the eraser and the format painter.
 - Double-click a text box, a dimension or a Cloud+ with **Select** to edit its text.
+- A **Text box** or **Callout** is typed on the page: drag the box, type, then **Ctrl+Enter** or click elsewhere.
+  The small bar gives the selected words **bold**, *italic*, underline, strikeout, colour, size and font, and the
+  box bulleted or numbered lists, alignment, line spacing, vertical alignment and an inner margin. Other programs
+  see the words as ordinary rich text. If the words are changed outside the editor, the formatting of single
+  words is dropped. Rich text made by another program is shown, not edited.
+- **Spelling**: unknown words get a red underline in the text box editor and in the **Comment** box; right-click
+  one for suggestions, **Add to dictionary** or **Ignore**. **Edit > Check spelling…** (**F7**) walks through the
+  comments, text boxes and replies of the whole document. Words with digits (A-101, 2x4) and short capitals are
+  skipped. The spelling service of Windows or macOS is used (macOS is untested), on Linux a word list in
+  `/usr/share/dict`. Without one the window says so and nothing is checked. **Add to dictionary** keeps a list of
+  OpenRevu's own and does not change the system's.
+- **Layers** panel: tick to show a layer (saved in the file); **New**, **Rename**, **Delete** (the content stays),
+  **Up** and **Down**. **More** has: a layer inside another, **Locked**, **Printing** (as shown, always, never),
+  putting the selected markups or whole pages' content on a layer, and **Flatten layers…**, which removes what is
+  hidden and leaves no layers. Printing settings are used by OpenRevu's own printing and are stored in the PDF.
+- **Erase content** (rectangle or polygon, next to **Redact**): removes what is in the area from the page itself.
+  Lines are cut at the edge and filled shapes divided around it; a letter goes when its middle is inside; picture
+  and scan pixels are blanked. Markups, links and fields stay. Gradient fills cannot be cut, which is said. One
+  undo step; a signed PDF asks first. Undo and earlier saved copies still hold the content: use redaction and
+  save for confidential text.
+- **Edit page content** (same group): click a line of page text to change or delete it. Font, size, colour and
+  place are kept; when the PDF's font lacks a letter, a similar one is used and the window says so before you
+  accept. Click a page picture to drag it, size it by the corner, delete it (**Delete**) or replace it
+  (right-click). One line at a time; text does not reflow.
+- **Forms > Find fields automatically…**: proposes text fields, checkboxes and signature fields from
+  underscores, lines and boxes near labels on the current page. Untick what you do not want, then **Create
+  fields** (one undo step). Table cells drawn as separate lines, and scanned pages, are not recognised.
+- **Own hatch patterns** (last entry of the **Hatch** list): write line families, or **Import .pat…** (files up to
+  64 KB, 100 patterns, 16 families, 6 dashes). Patterns are kept per user; the markup stores a copy, so other
+  people see it.
 - Right-click a markup, or use the **Properties** panel, for **Hatch** (preset patterns on rectangles, ellipses and polygons), **Text format** (Helvetica, Times or Courier, bold, italic, alignment), **Bring to front**, **Send to back** and **Lock**. Which entries appear depends on the markup.
 - A locked markup cannot be moved, changed or deleted until you unlock it. A lock is not a protection: other programs and people can remove it.
 

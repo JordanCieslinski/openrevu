@@ -10,6 +10,7 @@ import re
 import pymupdf as fitz
 from PyQt5 import QtCore, QtWidgets as W
 
+from . import hatch_ui, hatches, markup_rich
 from . import markup_shapes as ms
 from ._util import undo_step
 from .markup_shapes import is_locked
@@ -31,7 +32,7 @@ STROKES = LINES | {"Square", "Circle", "Polygon", "Ink"}
 
 
 def _plain_text(m):
-    return m.kind == "FreeText" and m.d.doc.xref_get_key(m.xref, "RC")[0] == "null"
+    return m.kind == "FreeText" and not markup_rich.foreign(m.d.doc, m.xref)
 
 
 def font_size(m):
@@ -268,9 +269,11 @@ def add_context_actions(window, menu, markup, pno=None, pt=None):
     if ms.can_hatch(markup):
         sub = menu.addMenu('Hatch')
         current = (ms.hatch_of(markup) or {}).get('pattern')
-        for name in (None, *ms.HATCHES):
-            _checked(sub, name.capitalize() if name else 'None', name == current,
-                     lambda n=name: window.set_hatch(n))
+        for name in (None, *ms.HATCHES, *hatches.load()):
+            _checked(sub, 'None' if name is None else name.capitalize() if name in ms.HATCHES else name,
+                     name == current, lambda n=name: window.set_hatch(n))
+        sub.addSeparator()
+        sub.addAction('Own patterns…', lambda: hatch_ui.manage(window))
     fmt = text_formats(markup)
     if fmt:
         sub = menu.addMenu('Text format')

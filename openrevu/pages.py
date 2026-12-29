@@ -9,7 +9,7 @@ import shutil
 
 import pymupdf as fitz  # PyMuPDF
 
-from . import pdfmeasure
+from . import markup_rich, pdfmeasure
 from ._util import mutates
 
 
@@ -204,6 +204,7 @@ def _gray_strings(doc, xref):
         new = re.sub(r"#([0-9a-fA-F]{6})\b", hexa, new)
         if new != v:
             doc.xref_set_key(xref, key, fitz.get_pdf_str(new))
+    markup_rich.gray(doc, xref, _gray_value)
 
 
 def _gray_keys(doc, xref):

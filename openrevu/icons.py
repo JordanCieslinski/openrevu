@@ -74,6 +74,12 @@ _DRAWN = {   # the shape tools
 }
 
 
+_DRAWN["Erase"] = ('<path d="M3 8 V3 H8 M16 3 H21 V8 M21 16 V21 H16 M8 21 H3 V16"/><path d="M8.500 8.500 L15.500 15.500 '
+                  'M15.500 8.500 L8.500 15.500"/>')
+_DRAWN["ErasePolygon"] = ('<path d="M4 8 L11 3 L21 9 L17 21 L6 18 Z" stroke-dasharray="3 2.400"/>'
+                          '<path d="M9.500 9.500 L14.500 14.500 M14.500 9.500 L9.500 14.500"/>')
+_DRAWN["EditContent"] = ('<path d="M3 5 V4 H13 V5 M8 4 V14 M6 14 H10"/><path d="M13 20 L14 16.500 L19.500 11 '
+                         'L22 13.500 L16.500 19 Z"/>')
 _DRAWN["Lasso"] = ('<path d="M7 16.500 C3 15 2 12 3 9 C4.500 4.500 10 3 15 4 C20 5 22.500 9 20.500 12.500 '
                   'C18.500 16 12 17 8 15.500" stroke-dasharray="3 2.400"/><circle cx="7" cy="17" r="2"/>'
                   '<path d="M7 19 C7 21 5 21.500 3.500 21.500"/>')

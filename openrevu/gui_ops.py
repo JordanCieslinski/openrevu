@@ -429,26 +429,8 @@ class DocumentOps:
         slip_ui.open_slip(self)
 
     def layers_dialog(self):
-        if not self._need_doc():
-            return
-        ls = self.doc.layers()
-        if not ls:
-            return self.statusBar().showMessage("No layers in this PDF")
-        dlg = W.QDialog(self)
-        dlg.setWindowTitle("Layers")
-        lay = W.QVBoxLayout(dlg)
-        boxes = []
-        for l in ls:
-            cb = W.QCheckBox(l["text"] or f"Layer {l['number']}")
-            cb.setChecked(l["on"])
-            lay.addWidget(cb)
-            boxes.append((l["number"], cb))
-        bb = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
-        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject)
-        lay.addWidget(bb)
-        if dlg.exec_() == W.QDialog.Accepted:
-            for num, cb in boxes:
-                self._run(self.doc.set_layer, num, cb.isChecked(), structural=True)
+        if self._need_doc():
+            self.show_panel("Layers")
 
     # ---------- measure / sign ----------
     def scale_ratio(self):

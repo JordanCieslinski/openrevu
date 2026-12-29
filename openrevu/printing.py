@@ -12,6 +12,8 @@ from typing import Callable
 import pymupdf as fitz
 from PyQt5 import QtCore, QtGui, QtPrintSupport
 
+from . import layers
+
 # Pixels for one page are rendered in horizontal bands of at most this many bytes (RGB), so a plotter
 # sheet at full printer resolution never needs the whole page in memory at once.
 BAND_BYTES = 32 * 2 ** 20
@@ -136,11 +138,14 @@ def parse_range(text: str, count: int) -> list[int]:
 
 def render(doc, pno: int, zoom: float, clip: fitz.Rect, content: str = "markups") -> fitz.Pixmap:
     """RGB pixels of `clip` (page points) at `zoom`, with the chosen content."""
+    printed = layers.printed_page(doc, pno)                   # layers that print differently from the screen
     if content == "markups":
+        if printed is not None:
+            return printed.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, annots=True)
         return doc.render(pno, zoom, clip=clip, everything=True)     # hidden markups print
     if content not in CONTENT:
         raise ValueError(f"unknown print content {content!r}")
-    page = doc._page(pno)
+    page = printed if printed is not None else doc._page(pno)
     pix = fitz.Pixmap(fitz.csRGB, (clip * fitz.Matrix(zoom, zoom)).irect, False)
     pix.clear_with(255)
     device = _m.fz_new_draw_device(_m.FzMatrix(), pix.this)

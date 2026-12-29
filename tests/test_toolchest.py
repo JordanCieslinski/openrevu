@@ -325,10 +325,12 @@ def test_draw_mode_gives_a_new_markup_the_look_of_the_tool(win, tmp_path, monkey
     w.chest.items = {"t": data}
     w._arm_chest("t")
     assert w.cv.tool == tool
-    monkeypatch.setattr(W.QInputDialog, "getMultiLineText", staticmethod(lambda *a, **k: ("hello", True)))
     revision = w.doc.revision
     monkeypatch.setattr(W.QInputDialog, "getText", staticmethod(lambda *a, **k: ("hello", True)))
     draw(w.cv)
+    if tool == "Text":                                   # typed on the page
+        w.cv.text_editor.setPlainText("hello")
+        w.cv.commit_text()
     assert len(ms.without_parts(marks(w))) == 1, w.statusBar().currentMessage()
     m = ms.without_parts(marks(w))[0]
     assert m.subject == "My look"
@@ -352,9 +354,9 @@ def test_a_cancelled_text_box_adds_no_undo_step_and_the_look_ends_with_the_tool(
     _look_text(src)
     w.chest.items = {"t": dict(tool_snapshot(src.markups()[0]), mode="draw")}
     w._arm_chest("t")
-    monkeypatch.setattr(W.QInputDialog, "getMultiLineText", staticmethod(lambda *a, **k: ("", False)))
     steps = len(w.doc._undo)
     drag(w.cv, (100, 200), (220, 300))
+    w.cv.commit_text()                                   # nothing typed: nothing made
     assert len(w.doc._undo) == steps and marks(w) == []
     w.set_tool("Rectangle")
     assert w.cv.look is None

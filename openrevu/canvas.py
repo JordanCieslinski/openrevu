@@ -8,7 +8,7 @@ import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
 from . import attachments, flags
-from . import forms, links, markup_shapes, views
+from . import editcontent_ui, erase_ui, forms, links, markup_shapes, views
 from .core import UNITS, Document, Markup, Scale
 from .form_ui import FormController, paint_highlights
 from .geometry import SnapIndex, constrain, vertex_action, vertices
@@ -40,17 +40,18 @@ ZOOM_SETTLE_MS = 150
 ZOOM_MIN, ZOOM_MAX = 0.10 * 96 / 72, 8 * 96 / 72  # toolbar's 10–800% in pixels per point
 DRAG_TOOLS = {"Rectangle", "Ellipse", "Line", "Arrow", "Cloud", "Highlight", "Underline", "Strikeout",
               "Squiggly", "Calibrate", "Text", "Callout", "Redact", "RectArea", "EllipseArea", "Diameter",
-              "Stamp", "Signature", "Viewport", "Snapshot", "Image", "Link", "CopyText"}
-POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline", "Space"} | RUN_TOOLS
+              "Stamp", "Signature", "Viewport", "Snapshot", "Image", "Link", "CopyText", "Erase"}
+POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline", "Space", "ErasePolygon"} | RUN_TOOLS
 ANGLE_TOOLS = {"Angle"}
 ALL_TOOLS = ["Select", "Rectangle", "Ellipse", "Line", "Arrow", "Polyline", "Cloud", "Pen", "Highlight",
              "Underline", "Strikeout", "Squiggly", "Text", "Callout", "Note", "Flag", "Attach", "Stamp", "Signature", "Redact",
              "Calibrate", "Length", "Polyline", "Perimeter", "Area", "RectArea", "EllipseArea", "Volume",
-             "Diameter", "Angle", "Count"]
+             "Diameter", "Angle", "Count", "Erase", "ErasePolygon", "EditContent"]
 HANDLE = 8
 # tools that need a region with both a width and a height (a straight horizontal or vertical drag has no area)
 AREA_TOOLS = {"Rectangle", "Ellipse", "Cloud", "Highlight", "Underline", "Strikeout", "Squiggly", "Text", "Callout",
-              "Redact", "RectArea", "EllipseArea", "Viewport", "Snapshot", "CopyText", "Link", "Image", "Stamp", "Signature"}
+              "Redact", "RectArea", "EllipseArea", "Viewport", "Snapshot", "CopyText", "Link", "Image", "Stamp", "Signature",
+              "Erase"}
 
 
 SNAP_TOOLS = POLY_TOOLS | ANGLE_TOOLS | POINT_TOOLS | {'Sequence', 'Dimension', 'Rectangle', 'Ellipse', 'Cloud', 'Line', 'Arrow', 'Diameter',
@@ -648,6 +649,8 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         t = self.tool
         if t == "Select":
             return self._press_select(ev, pno, pt, sp)
+        if t == "EditContent":
+            return editcontent_ui.press(self, pno, pt)
         if t == "Link" and self._press_link(pno, pt, sp):
             return
         if t == "Lasso":
@@ -749,6 +752,8 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         return pts
 
     def mouseMoveEvent(self, ev):
+        if self._mode == 'content':
+            return editcontent_ui.drag(self, self._to_pdf(self._pg, self.mapToScene(ev.pos())))
         if self._mode == "pan":
             d = ev.pos() - self._last
             self._last = ev.pos()
@@ -843,6 +848,8 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
             return self._finish_points()
         if self.tool == "CutPolygon":
             return self._finish_cut_polygon()
+        if self.tool == "ErasePolygon" and self._pts and self._pg is not None:
+            return erase_ui.finish_polygon(self)
         if self.tool in POLY_TOOLS and self._pts and self._pg is not None:
             pts, pno, t, d = list(self._pts), self._pg, self.tool, self.doc
             self._reset()
@@ -874,6 +881,8 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
             self._done([pno])
 
     def mouseReleaseEvent(self, ev):
+        if self._mode == 'content':
+            return editcontent_ui.release(self, self._to_pdf(self._pg, self.mapToScene(ev.pos())))
         if self._mode in ('field-add', 'field-move', 'field-size'):
             return self._release_field(self.mapToScene(ev.pos()))
         if self._mode in ('link-move', 'link-size'):
@@ -965,17 +974,13 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         elif t == "Strikeout": d.add_strikeout(pno, r)
         elif t == "Squiggly": d.add_squiggly(pno, r)
         elif t == "Pen": d.add_freehand(pno, pts, c, w)
+        elif t == "Erase":
+            return erase_ui.erase_area(self, pno, [a, b])
         elif t == "Redact":
             d.mark_redaction(pno, r)
             self.status.emit("Redaction marked — use Document ▸ Apply redactions to remove content permanently")
         elif t in ("Text", "Callout"):
-            text, ok = W.QInputDialog.getMultiLineText(self, t, "Text:")
-            if not (ok and text):
-                return self.invalidate([pno])
-            if t == "Text":
-                d.add_text(pno, r, text, c)
-            else:
-                d.add_callout(pno, r, text, (r.x0 - 30, r.y1 + 40), c)
+            return self.new_text(pno, r, t)
         elif t == "Stamp":
             if r.width < 20:
                 r = fitz.Rect(a[0], a[1], a[0] + 160, a[1] + 48)
@@ -1113,6 +1118,7 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         return True
 
     def _reset(self):
+        self._content = None                 # the page picture chosen by the Edit page content tool
         self._mode = None
         self._clear_cue()
         self._pts, self._start, self._pg = [], None, None
@@ -1136,7 +1142,7 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
             return
         path = QtGui.QPainterPath()
         if self.tool in ("Rectangle", "Cloud", "Highlight", "Underline", "Strikeout", "Squiggly", "Text", "Callout",
-                         "Redact", "RectArea", "Stamp", "Signature") and len(sp) == 2:
+                         "Redact", "RectArea", "Stamp", "Signature", "Erase") and len(sp) == 2:
             path.addRect(QtCore.QRectF(sp[0], sp[1]).normalized())
         elif self.tool in ("Ellipse", "EllipseArea") and len(sp) == 2:
             path.addEllipse(QtCore.QRectF(sp[0], sp[1]).normalized())
@@ -1155,6 +1161,8 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
             self.tool_done.emit()
 
     def contextMenuEvent(self, ev):
+        if self.tool == "EditContent":
+            return editcontent_ui.menu(self, ev)
         sp = self.mapToScene(ev.pos())
         pno = self.page_at(sp)
         if pno is None:
@@ -1203,7 +1211,12 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         if self._wheel_zoom:
             self._zoom_to(*self._wheel_zoom)
 
+    def delete_picture(self):
+        editcontent_ui.delete(self)
+
     def keyPressEvent(self, ev):
+        if ev.key() in (QtCore.Qt.Key_Delete, QtCore.Qt.Key_Backspace) and self.tool == "EditContent" and self._content:
+            return editcontent_ui.delete(self)
         qt, key, mods = QtCore.Qt, ev.key(), ev.modifiers()
         arrows = {qt.Key_Left: (-1, 0), qt.Key_Right: (1, 0), qt.Key_Up: (0, -1), qt.Key_Down: (0, 1)}
         if key == qt.Key_Escape and self.field_mode:
@@ -1226,6 +1239,8 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
             self._finish_points()
         elif key in (qt.Key_Return, qt.Key_Enter) and self.tool == "CutPolygon":
             self._finish_cut_polygon()
+        elif key in (qt.Key_Return, qt.Key_Enter) and self.tool == "ErasePolygon" and self._pts:
+            erase_ui.finish_polygon(self)
         elif key == qt.Key_F8:
             self.set_snap_enabled(not self.snap_enabled)
         elif key == qt.Key_G and mods & qt.ControlModifier:

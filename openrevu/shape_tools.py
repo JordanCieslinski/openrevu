@@ -10,7 +10,7 @@ from math import dist
 import pymupdf as fitz
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
-from . import markup_shapes as ms
+from . import markup_rich, markup_shapes as ms, markup_text_ui, spell_ui
 from ._util import undo_step
 from .form_ui import EditorSignals, _STYLE
 
@@ -266,17 +266,34 @@ class ShapeTools:
             self.status.emit("This markup is locked. Unlock it first.")
             return True
         box = ms.cloud_part(m, "cloudbox")
-        rect, multiline = (box or m).rect, True
-        if m.kind == "Line":
+        rect, multiline, state = (box or m).rect, True, None
+        if m.kind != "Line":
+            state = markup_rich.state(m)
+        else:
             a, b = m.points()[0], m.points()[-1]
             mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
             rect, multiline = fitz.Rect(mx, my, mx, my), False
         self._open_editor({"kind": "edit", "page": m.page_no, "xref": m.xref, "rect": rect},
-                          rect, m.comment, fmt["size"], multiline=multiline)
+                          rect, m.comment, fmt["size"], multiline=multiline, state=state)
         return True
 
-    def _open_editor(self, job, rect, text, size, *, multiline=False):
-        if multiline:
+    def new_text(self, pno, rect, tool):
+        """Type the words of a new text box or callout where it goes. Nothing is written until then."""
+        size = 11 if tool == "Callout" else 12
+        self._pg = None
+        self._open_editor({"kind": "new", "tool": tool, "page": pno}, rect, "", size, multiline=True,
+                          state=self._new_state(size))
+
+    def _new_state(self, size):
+        return {"text": "", "r": [], "l": [], "sp": markup_rich.SPACING, "va": 0, "m": markup_rich.MARGIN,
+                "base": {"f": "helvetica", "b": False, "i": False, "u": False, "s": False, "z": size,
+                         "c": list(self.color), "q": 0}}
+
+    def _open_editor(self, job, rect, text, size, *, multiline=False, state=None):
+        if state is not None:
+            ed = markup_text_ui.editor(self.viewport(), state)
+            ed.setToolTip("Ctrl+Enter or click elsewhere to finish. Esc cancels.")
+        elif multiline:
             ed = W.QPlainTextEdit(self.viewport())
             ed.setPlainText(text)
             ed.setTabChangesFocus(True)
@@ -289,14 +306,23 @@ class ShapeTools:
             ed.value = ed.text
             ed.setToolTip("Enter to finish. Esc cancels.")
         ed.setObjectName("markupText")
-        ed.setStyleSheet(_STYLE)
+        if multiline:
+            spell_ui.attach(ed)
+        if state is None:
+            ed.setStyleSheet(_STYLE)
         ed.selectAll()
         job.update(generation=self.doc.generation, rect=rect, size=size, multiline=multiline)
         self.text_editor, self._text_job = ed, job
+        bar = markup_text_ui.FormatBar(self.viewport(), ed) if state is not None else None
         self._place_editor()
         ed.signals = EditorSignals(ed, multiline)
         ed.signals.commit.connect(lambda: self._editor_done(ed))
         ed.signals.cancel.connect(self._editor_cancelled)
+        if bar:
+            ed.signals.holds = bar.holds
+            for widget in (bar.size, bar.font_box, bar.align, bar.spacing, bar.valign, bar.margin):
+                widget.installEventFilter(ed.signals)
+            bar.show()
         ed.show()
         ed.setFocus()
 
@@ -307,7 +333,11 @@ class ShapeTools:
         scale = self.zoom * self.transform().m11()
         font = ed.font()
         font.setPixelSize(max(int(job["size"] * scale), 9))
-        ed.setFont(font)
+        bar = getattr(ed, "bar", None)
+        if bar is None:
+            ed.setFont(font)
+        elif ed.scale != scale or not ed.styleSheet():
+            ed.set_scale(scale)
         box = self.mapFromScene(self._srect(job["page"], job["rect"])).boundingRect()
         if job["multiline"]:
             box.setSize(box.size().expandedTo(QtCore.QSize(120, 2 * font.pixelSize() + 12)))
@@ -315,15 +345,30 @@ class ShapeTools:
             w, h = max(int(110 * scale), 90), font.pixelSize() + 10
             box = QtCore.QRect(box.center().x() - w // 2, box.center().y() - h // 2, w, h)
         ed.setGeometry(box)
+        if bar is not None:                              # above the text, else below, and always in view
+            room, size = self.viewport().size(), bar.sizeHint()
+            y = box.top() - size.height() - 4
+            if y < 0:
+                y = min(box.bottom() + 4, max(room.height() - size.height(), 0))
+            bar.setGeometry(max(min(box.left(), room.width() - size.width()), 0), y, size.width(), size.height())
 
     def _take_editor(self):
         ed, job = self.text_editor, self._text_job
         if ed is None:
             return None, None
+        bar = getattr(ed, "bar", None)
+        focused = ed.hasFocus() or bool(bar and bar.holds(W.QApplication.focusWidget()))
+        if bar:
+            bar.size.interpretText()
+            bar.margin.interpretText()
         self.text_editor = self._text_job = None
-        text, focused = ed.value(), ed.hasFocus()
+        text = ed.value()
+        job["editor"] = ed
         ed.hide()
         ed.deleteLater()
+        if bar:
+            bar.hide()
+            bar.deleteLater()
         if focused:
             self.setFocus()
         return job, text
@@ -349,8 +394,11 @@ class ShapeTools:
         self._outline, self._pts, self._pg = None, [], None
         self._clear_overlay()
         pno, d = job["page"], self.doc
+        ed = job["editor"]
+        rich = ed if getattr(ed, "bar", None) is not None else None
         if job["kind"] != "dimension" and not text.strip():
             self.status.emit("The text cannot be empty." if job["kind"] == "edit" else
+                             "No text box was added: it needs some text." if job["kind"] == "new" else
                              "No Cloud+ was added: it needs some text.")
             self._draw_selection()
             return True
@@ -358,21 +406,22 @@ class ShapeTools:
             return True                  # the document changed under the editor: there is nothing to write to
         if job["kind"] == "edit":
             m = self._markup(pno, job["xref"])
-            if m is None or text == m.comment:       # nothing to write: no undo step
+            if m is None or (not rich.changed() if rich else text == m.comment):       # nothing to write: no undo step
                 self._draw_selection()
                 return True
         generation = d.generation
         try:
-            with self._making(pno), undo_step(d):
-                if job["kind"] == "dimension":
-                    self._faded(d.add_dimension(pno, *job["pts"], text, self.color, self.width))
-                elif job["kind"] == "cloudplus":
-                    m = d.add_cloud_plus(pno, job["pts"], text, job["rect"], self.color, self.width)
-                    if self.opacity < 1:
-                        m = self._markup(pno, m.xref)
-                        m.set_opacity(self.opacity)
+            with undo_step(d):
+                if job["kind"] == "edit":
+                    if rich:
+                        markup_text_ui.commit(m, rich)
+                    else:
+                        ms.set_text(m, text)
                 else:
-                    ms.set_text(m, text)
+                    with self._making(pno):
+                        new = self._make_text(pno, job, text)
+                    if rich and rich.changed_format():          # after the look of an armed tool: this wins
+                        markup_text_ui.commit(self._markup(pno, new), rich)
         except ERRORS as e:
             self.status.emit(f"Cannot write that text: {e}")
             if d.generation != generation:
@@ -383,3 +432,20 @@ class ShapeTools:
         if job["kind"] != "edit" and not keep_tool and self.tool not in ("Select", "Pan"):
             self.tool_done.emit()
         return True
+
+    def _make_text(self, pno, job, text):
+        """The markup a finished editor stands for. Returns the xref that holds the words."""
+        d = self.doc
+        if job["kind"] == "dimension":
+            a = d.add_dimension(pno, *job["pts"], text, self.color, self.width)
+            self._faded(a)
+        elif job["kind"] == "cloudplus":
+            a = d.add_cloud_plus(pno, job["pts"], text, job["rect"], self.color, self.width)
+            if self.opacity < 1:
+                self._markup(pno, a.xref).set_opacity(self.opacity)
+        elif job["tool"] == "Callout":
+            r = job["rect"]
+            a = d.add_callout(pno, r, text, (r.x0 - 30, r.y1 + 40), self.color)
+        else:
+            a = d.add_text(pno, job["rect"], text, self.color)
+        return a.xref

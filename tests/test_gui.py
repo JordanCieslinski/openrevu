@@ -144,9 +144,10 @@ def test_calibrate_and_text_tools_dialog_paths(win, monkeypatch):
     drag(w, 0, (100, 300), (200, 300))
     assert w.doc.scale_for(0).unit == "m" and w.doc.scale_for(0).unit_per_pt == pytest.approx(0.1, rel=0.05)
     assert 1 not in w.doc.page_scales
-    monkeypatch.setattr(QtWidgets.QInputDialog, "getMultiLineText", staticmethod(lambda *a, **k: ("hello box", True)))
     w.set_tool("Text")
     drag(w, 0, (100, 400), (250, 440))
+    w.cv.text_editor.setPlainText("hello box")
+    w.cv.commit_text()
     assert any(m.kind == "FreeText" for m in w.doc.markups())
     w.set_tool("Stamp")
     click(w, 0, 300, 500)

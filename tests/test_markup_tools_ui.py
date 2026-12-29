@@ -358,10 +358,10 @@ def test_no_shortcut_is_used_twice_in_the_window(win):
 
 # ---------- editing text ----------
 def test_double_click_edits_text_box_dimension_and_cloud_plus(win, monkeypatch):
-    monkeypatch.setattr(W.QInputDialog, "getMultiLineText", staticmethod(lambda *a, **k: ("old", True)))
     win.set_tool("Text")
     drag(win, (350, 100), (500, 150))
-    monkeypatch.undo()
+    type_text(win, "old")
+    key(win.cv.text_editor, Qt.Key_Return, Qt.ControlModifier)
     make_cloud_plus(win)
     make_dimension(win, a=(100, 350), b=(300, 350))
     for point, subject, enter in (((425, 125), "Text", Qt.ControlModifier), ((200, 350), "Dimension", Qt.NoModifier),
