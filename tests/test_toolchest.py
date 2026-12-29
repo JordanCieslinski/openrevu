@@ -694,6 +694,7 @@ def test_a_saved_wall_draws_walls_of_its_height(win, tmp_path):
     win.doc.set_scale(FEET)
     win.chest.items = {"9 ft": tool}
     win._arm_chest("9 ft")
+    win.cv.set_zoom(1.0)                                         # clicks fall on whole points
     assert win.cv.tool == "WallArea"
     for p in ((100, 300), (300, 300), (300, 400)):
         click(win.cv, p)
