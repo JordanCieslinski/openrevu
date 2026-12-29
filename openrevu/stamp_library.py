@@ -269,6 +269,14 @@ def _text_art(s: Stamp, doc, pno):
 def _add_annot(pdf: fitz.Document, page: fitz.Page, rect, art: fitz.Document, opacity: float):
     """A /Stamp annotation at `rect` (annotation space) drawing `art`, upright whatever the page rotation."""
     annot = page.add_stamp_annot(rect, stamp=fitz.Pixmap(fitz.csRGB, (0, 0, 1, 1), True))
+    _set_art(pdf, page, annot, rect, art)
+    if opacity < 1:
+        annot.set_opacity(opacity)  # the annotation's own opacity, so it stays editable
+    return annot
+
+
+def _set_art(pdf: fitz.Document, page: fitz.Page, annot, rect, art: fitz.Document):
+    """Put the artwork (page 1 of `art`) into an image stamp and move it to `rect`."""
     annot.set_rect(rect)
     target = fitz._as_pdf_document(pdf)
     # Private PyMuPDF helper (pinned 1.26.5): copies a page of another PDF into a form XObject.
@@ -290,9 +298,6 @@ def _add_annot(pdf: fitz.Document, page: fitz.Page, rect, art: fitz.Document, op
     # so changing and clearing opacity keeps working like on any other markup.
     ap = int(pdf.xref_get_key(annot.xref, "AP/N")[1].split()[0])
     pdf.xref_set_key(ap, "Resources/XObject/I", f"{outer} 0 R")
-    if opacity < 1:
-        annot.set_opacity(opacity)  # the annotation's own opacity, so it stays editable
-    return annot
 
 
 class StampLibrary:

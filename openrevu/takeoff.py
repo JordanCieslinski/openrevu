@@ -2,6 +2,8 @@
 from PyQt5 import QtCore, QtWidgets as W, sip
 import pymupdf as fitz
 
+from . import spaces_ui
+from .legends_ui import new_legend
 from .quantities import reported
 from .takeoff_model import (HEADERS, SUMMARY_HEADERS, Assembly, add_legend, add_space, assemblies,
                             cost_summary, export_csv, export_xlsx,
@@ -32,6 +34,7 @@ def refresh(window):
         dirty = render_legends(window.doc)
         if dirty:
             window.cv.invalidate(dirty)
+    spaces_ui.refresh(window)
     dialog = getattr(window, '_takeoff', None)
     if dialog and dialog.isVisible():
         dialog.reload()
@@ -87,7 +90,8 @@ class Workspace(W.QDialog):
         self.scope.addItems(['Page only', 'Whole document'])
         self._tab('Spaces && legends', 'Drag a box on the drawing. The smallest space containing a measurement’s center wins. '
                   'Rename a space via Comment. Select a box to move or delete it.', self.space,
-                  _button('Draw space', self._space), self.scope, _button('Draw legend', self._legend))
+                  _button('Draw space', self._space), self.scope, _button('Draw legend', self._legend),
+                  _button('Table legend…', lambda: new_legend(self.window)))
         views = W.QHBoxLayout()
         layout.addLayout(views)
         self.view = W.QComboBox()

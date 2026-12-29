@@ -192,11 +192,14 @@ def test_fill_tool_measures_clicked_room(app, tmp_path):
     w.doc.set_scale(__import__("openrevu.core", fromlist=["Scale"]).Scale("m", 0.01))
     w.set_tool("Fill")
     click(w, 0, 250, 200)
+    assert not list(w.doc.markups()) and w.cv.fill_session.items  # a preview until Apply
+    QtTest.QTest.keyClick(w.cv, QtCore.Qt.Key_Return)
     ms = [m for m in w.doc.markups() if m.measurement()]
     assert len(ms) == 1 and ms[0].subject == "Fill Area"
     assert ms[0].measurement()[1] * 10000 == pytest.approx(294 * 194, rel=0.03)
     w.set_tool("Fill")
     click(w, 0, 500, 600)  # outside: error reported, nothing added
+    assert not w.cv.fill_session.items
     assert len([m for m in w.doc.markups() if m.measurement()]) == 1
     assert "enclosed" in w.statusBar().currentMessage()
 

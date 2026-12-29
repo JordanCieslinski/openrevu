@@ -150,7 +150,8 @@ The main toolbar stays focused on drawing. These tools appear in menus or when y
 - **Formula columns**: Add a numeric column such as `Unit price` from the Markups List header. Use `Value * [Unit price] * 1.1` for price with 10% waste. Missing inputs show `#ERR`. Formulas are read-only in Properties and included in exports.
 - **Assemblies**: Give a measured subject material and labor rates per unit. Matching rates stack when subject, measurement kind and unit all match. These are simple cost assemblies, not bills of materials. Formula columns do not change assembly rates. Waste increases material only: 100 ft² at $2 material, 10% waste and $1 labor costs $320.
 - **Cost review**: Switch from Measurements to By space or By subject. Check unpriced items before relying on the total. **Excel** creates an independent `.xlsx` with Summary, Takeoff and Rates sheets. Blue inputs include quantities and rates; formula totals update in the workbook. Assignments are fixed: do not reorder the rates. Changes do not flow back to the PDF. Re-export after editing drawings.
-- **Spaces & legends**: Draw a named rectangular space. The smallest space containing the center of a markup wins. Draw a page or document legend to show quantities and costs. Legends refresh on edits and save. Use **Export CSV** for itemized estimates.
+- **Spaces**: The **Spaces** panel on the right lists spaces nested (building, floor, room) with their areas and the markups in each. **Draw space** (click the corners, double-click to finish) or **Fill spaces** makes outlines of any shape; the name and number are read from text inside the room when there is any and stay editable. A markup belongs to the smallest space containing its center. Rectangular spaces drawn from the takeoff workspace keep working.
+- **Legends**: **Measure > Legend…** (or **Table legend…** in the workspace) places a table of subjects with symbol, count and quantity, for this page, chosen pages or the whole document. Choose subjects, columns, title and font size; right-click it and pick **Edit legend…** to change them. It updates as markups change and moves, resizes and deletes like a markup. A locked legend is not updated. The older **Draw legend** text box still shows costs. Use **Export CSV** for itemized estimates.
 - **Calibration**: When changing a scale with existing measurements, choose Recalculate, Keep values or Cancel. Recalculation updates affected quantities and labels in one undo step. Keeping values can mix calibrations. A measurement uses one scale at the mean of its vertices, not multiple partial scales. The most recently added matching viewport wins. Check boundaries and totals, especially after moving a markup or replacing a sheet.
 
 ### Local projects
@@ -227,9 +228,14 @@ Links to files and programs are never opened.
 You can also set the scale as a ratio. Use the menu **Measure > Set scale by ratio**, or the **Measurements** panel.
 The status bar always shows the scale of the current page.
 
-To measure a room, pick **Fill** and click inside the room. OpenRevu finds the walls.
-It removes columns and other solid objects from the area.
-The walls must form a closed shape. If there is a gap, OpenRevu shows an error.
+To measure rooms, pick **Fill** (F) and click inside each room. The fill is a preview with a running total; a small bar floats over the drawing (drag it to move it). Click a filled area to remove it, drag to paint several, **Undo** to step back. **Apply** or **Enter** makes the results as one undo step; **Esc** or **Cancel** makes nothing. Set the scale first.
+
+- **Close gaps up to** closes doors and breaks of that width or less (e.g. `3'6"`). **Edge offset** grows the area (`6"`) or shrinks it (`-6"`). **Skip islands under** leaves lettering and small symbols in the area; larger columns are cut out.
+- **Line** and **Box** draw temporary boundaries that only the fill sees. Click one (or right-click in any mode) to delete it. **Existing markups also bound the fill** lets your lines and shapes close rooms too.
+- **Encircle**: draw a rough outline around an object and it shrinks to what it encloses.
+- **Make** any of Area, Perimeter, Polylength, Volume, Wall area, Polygon and Space. Volume and wall area need the depth or height.
+
+If the fill would run out of a room, nothing is filled: the opening is marked in red with its width. Raise the gap or draw a Line across it. When OpenRevu is not sure it is a leak, **Fill anyway** keeps the area. If the area also takes in a smaller room through a door-sized opening, the opening is ringed in amber; openings much wider than a door are taken as part of the room without a warning. Walls are traced on pixels, so each edge is good to about a point or less on the sheet: well under 0.1% for a large room on a normal page, 1% or more for a small room on a very large sheet with hairline walls. Columns are cut out of Area and Volume, not out of Perimeter, Polylength, Wall area or the Space outline.
 
 #### Radius
 
@@ -506,7 +512,7 @@ OpenRevu does not have these functions:
 OpenRevu has these limits:
 
 - Comparison works on rendered pixels and words. It does not understand the drawing. It is slow on very large sheets.
-- The **Fill** tool needs a closed boundary. A curved wall becomes many short straight segments.
+- The **Fill** tool needs a closed boundary, or gaps narrow enough for **Close gaps**. A curved wall becomes many short straight segments. It reads the drawing as pixels, so scans with broken or grey lines may need boundaries drawn.
 - Set the size of a count mark before placing it. A placed mark cannot be resized.
 - Redaction marks cannot be copied or saved as tools. A stamp that is saved as a tool keeps its picture, so a dynamic stamp does not update its date.
 - Undo and redo retain up to 64 MiB of snapshot bytes per document in memory. Additional snapshots use private temporary files; large PDFs can still use significant disk space and transient memory. Protected documents retain encryption. Closing a tab releases the history.

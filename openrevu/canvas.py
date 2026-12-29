@@ -12,12 +12,14 @@ from .form_ui import FormController, paint_highlights
 from .geometry import SnapIndex, constrain, vertex_action, vertices
 from . import quantities
 from .count_ui import CountTool
+from .dynfill_ui import FillOps
 from .quantity_ui import RUN_TOOLS, add_run
 from .measure_shapes import CUTOUT_TOOLS, MEASURE_SHAPES, RADIUS_TOOLS, SKETCH_TOOLS, MeasureShapes
 from .tool_look import ToolLooks, depth_for
 from .selection import SelectionOps
 from .scale_prompt import confirm_boundary
 from .shape_tools import GESTURE_TOOLS, OUTLINE_TOOLS, POINT_TOOLS, ShapeTools
+from .spaces_ui import draw_space
 
 GAP = 14
 # Room above the first page and below the last one, so they can scroll clear of the floating glass capsules.
@@ -33,7 +35,7 @@ ZOOM_MIN, ZOOM_MAX = 0.10 * 96 / 72, 8 * 96 / 72  # toolbar's 10–800% in pixel
 DRAG_TOOLS = {"Rectangle", "Ellipse", "Line", "Arrow", "Cloud", "Highlight", "Underline", "Strikeout",
               "Squiggly", "Calibrate", "Text", "Callout", "Redact", "RectArea", "EllipseArea", "Diameter",
               "Stamp", "Signature", "Viewport", "Snapshot", "Image", "Link", "CopyText"}
-POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline"} | RUN_TOOLS
+POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline", "Space"} | RUN_TOOLS
 ANGLE_TOOLS = {"Angle"}
 ALL_TOOLS = ["Select", "Rectangle", "Ellipse", "Line", "Arrow", "Polyline", "Cloud", "Pen", "Highlight",
              "Underline", "Strikeout", "Squiggly", "Text", "Callout", "Note", "Stamp", "Signature", "Redact",
@@ -47,10 +49,10 @@ AREA_TOOLS = {"Rectangle", "Ellipse", "Cloud", "Highlight", "Underline", "Strike
 
 SNAP_TOOLS = POLY_TOOLS | ANGLE_TOOLS | POINT_TOOLS | {'Dimension', 'Rectangle', 'Ellipse', 'Cloud', 'Line', 'Arrow', 'Diameter',
                                          'RectArea', 'EllipseArea', 'Viewport', 'Calibrate', 'Count'} | RADIUS_TOOLS \
-    | CUTOUT_TOOLS | SKETCH_TOOLS
+    | CUTOUT_TOOLS | SKETCH_TOOLS | {'Fill'}
 
 
-class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QGraphicsView):
+class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, FillOps, W.QGraphicsView):
     snap_changed = QtCore.pyqtSignal(bool)
     status = QtCore.pyqtSignal(str)
     changed = QtCore.pyqtSignal()          # document content changed
@@ -168,6 +170,7 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
             self._draw_selection()
         self.tool_chest_item = None
         self._tool_cursor()
+        self._fill_mode(name)
 
     def _tool_cursor(self):
         shapes = {"Select": QtCore.Qt.ArrowCursor, "Pan": QtCore.Qt.OpenHandCursor, "Note": QtCore.Qt.PointingHandCursor}
@@ -654,15 +657,6 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
                 self._preview()
         elif t == "Count":
             self._count_click(pno, self._to_pdf(pno, sp), pt)
-        elif t == "Fill":
-            try:
-                with self._making(pno):
-                    a, _ = self.doc.add_fill_area(pno, pt)
-                self.status.emit(f"Fill area: {self._quantity(pno, a.xref)}")
-            except (ValueError, RuntimeError) as e:
-                self.status.emit(str(e))
-                return  # a missed click does not end the tool
-            self._done([pno])
         elif t == "Note":
             text, ok = W.QInputDialog.getText(self, "Note", "Text:")
             if ok:
@@ -801,9 +795,12 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
         if self.tool in POLY_TOOLS and self._pts and self._pg is not None:
             pts, pno, t, d = list(self._pts), self._pg, self.tool, self.doc
             self._reset()
-            need = 3 if t in ("Area", "Perimeter", "Volume") else 2
+            need = 3 if t in ("Area", "Perimeter", "Volume", "Space") else 2
             if need == 3 and pts[0] == pts[-1]:
                 pts.pop()  # clicking the first snapped vertex explicitly closes the outline
+            if t == "Space":
+                self.invalidate([pno])
+                return draw_space(self, pno, pts) if len(pts) >= need else None
             if len(pts) < need or (t != 'Polyline' and not confirm_boundary(self, d, pno, pts)):
                 return self.invalidate([pno])
             c = self.color
@@ -1376,6 +1373,7 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QG
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
+        self._paint_fill(painter)
         if not (self.highlight_fields or self.field_mode):
             return
         try:

@@ -20,7 +20,7 @@ from ._util import undo_step
 from .core import Document
 from .gui_ops import ERRORS, FIELD_LABELS, DocumentOps, FormOps, parse_pages, plain  # noqa: F401
 from .filesafety import same_file
-from . import forms, recovery, takeoff, scale_setup, markup_style, stamp_ui, views, workspaces
+from . import forms, legends, legends_ui, recovery, spaces_ui, takeoff, scale_setup, markup_style, stamp_ui, views, workspaces
 from .mcp_bridge import McpBridge
 from .page_panel import PageList, PageOpsUi
 from .print_ui import run_print
@@ -87,7 +87,8 @@ TOOL_HINTS = {
     "Eraser": "Drag over pen or highlighter lines. Esc ends.",
     "Painter": "Click the markup to copy from, then each markup to change. Esc ends.",
     "Angle": "Click three points. The second point is the vertex.",
-    "Fill": "Click inside a closed room. Columns are subtracted.",
+    "Fill": "Click in rooms to preview their area, then Apply or Enter. Esc leaves.",
+    "Space": "Click the corners of the space, then double-click to finish.",
     "Viewport": "Drag a region that has its own scale, then enter the ratio (paper inches : real length : unit).",
     "Stamp": "Click or drag on the page to place the stamp.",
     "Image": "Click or drag on the page. You choose the picture next.",
@@ -718,6 +719,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         b.clicked.connect(lambda: self._export("summary"))
         ml.addWidget(b)
         self._add_panel(self.right_tabs, mw, "Measurements", "measure")
+        spaces_ui.install(self)
         self.right_dock = self._dock("Properties and Tools", self.right_tabs, QtCore.Qt.RightDockWidgetArea)
 
         # ---- bottom: Markups List
@@ -1005,6 +1007,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         self._act(m, "Measurement summary…", self.show_summary)
         m.addSeparator()
         self._act(m, "Takeoff && estimates…", lambda: takeoff.open_workspace(self))
+        self._act(m, "Legend…", lambda: legends_ui.new_legend(self))
         self._act(m, "Find and count symbols…", lambda: start_search(self))
 
         s = mb.addMenu("&Sign")
@@ -1941,6 +1944,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         self.refresh_toc()
         self.refresh_layers()
         self.refresh_sheets()
+        spaces_ui.refresh(self)
         self._load_props()
         self._update_status_widgets()
         d = self.doc
@@ -2260,6 +2264,8 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         """Menu for a markup (or for empty page space when markup is None)."""
         menu = W.QMenu(self)
         round_menu(menu)
+        if markup is not None and legends.is_legend(markup):
+            menu.addAction("Edit legend…").triggered.connect(lambda: legends_ui.edit_legend(self, markup))
         if markup is not None and self.cv and pt is not None and not markup.is_cutout:
             cutout = self.cv.cutout_under(markup, pt)
             if cutout is not None:
@@ -2333,6 +2339,8 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
 
     def undo(self):
         if self._need_doc():
+            if self.cv.fill_undo():
+                return
             if self.doc.undo():
                 self._reload_history()
             else:
