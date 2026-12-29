@@ -73,3 +73,27 @@ Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint
 
 ## License
 AGPL-3.0, required by PyMuPDF and the original project.
+
+## OpenTakeoff: code we may reuse
+The owner asked on 29 December to pull features from https://github.com/Kentucky-ai/opentakeoff. A copy (commit 25e28c0) is in `../reference/opentakeoff`. **Nothing from it is in OpenRevu yet.** The table comes from reading file headers and imports, not from running the code.
+
+**License:** it is AGPL-3.0-**only**, OpenRevu is AGPL-3.0-or-later, so they can be combined, and the combined app is then distributed under version 3 only. Keep their copyright and SPDX headers, add their NOTICE, and note the source commit in each ported file. `THIRD-PARTY-NOTICES.md` mentions section 7 additional terms for some earlier ports: read those before copying any file it lists.
+
+**It cannot be merged whole:** it is a web app (FastAPI backend, React canvas, Tauri shell). Take single modules from `backend/`.
+
+| Feature | Where | Effort |
+|---|---|---|
+| Better revision compare: what changed, in words | `revision_classify.py`, `revision_compare.py`, `revision_explain.py` | Medium: mostly self-contained; needs shapely, OpenCV, Pillow for scans |
+| Carry markups to a re-issued sheet, re-fitted | `revision_refit.py` | Medium: self-contained; needs shapely |
+| Room outlines from walls, to compare with our room fill | `wall_network.py`, `wall_boxes.py`, `wall_cells.py`, `wall_fills.py` | Low to medium: self-contained; `wall_fills` needs shapely |
+| Split a room by finish; ceilings per room | `finish_zones.py`, `ceilings.py` | Low |
+| Find and count a symbol across a sheet | `frontend/src/lib/symbolsweep.js`, `mcp/symbols.js` | Medium: JavaScript, must be translated to Python |
+| Standard scale list | `scale_labels.py` | Low |
+| Scale warnings, sheet number and title reading, title block | `scale_warn.py`, `sheet_index.py`, `title_block.py` | Medium: tied to their storage; port the logic only |
+| Import a Bluebeam markups list (CSV/Excel; quantities, no shapes) | `bluebeam_import.py` | Medium: tied to their cost library |
+| Read schedules as tables | `reading/text_tables.py`, `reading/pdfiumtext.py` | High |
+| Built-in text recognition without Tesseract | `os_ocr.py` and `mcp/scripts/os_ocr_cli.mjs` | High: needs Node and model files |
+
+**Leave out:** the Kentucky AI marketplace models (doors, walls, windows, plan indexer): they are paid, hosted, and send drawings to an outside service. Estimating, proposals, bid board and accounting are a different product; ask the owner before adding any.
+
+**Suggested order**, after the new main screen is approved: symbol count, sheet names and scale warnings, revision compare with carry-forward, then a comparison of their room outlines with our room fill on real drawings, keeping whichever is more accurate.
