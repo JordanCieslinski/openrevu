@@ -13,6 +13,7 @@ import tempfile
 
 from PyQt5 import QtCore, QtNetwork, QtWidgets as W
 
+from ._util import replace_file
 from .mcp_server import MAX_REPLY, MAX_REQUEST, connection_file, read_connection
 from .mcp_tools import Pending, Refused, Tools
 from .recovery import pid_alive
@@ -130,7 +131,7 @@ class McpBridge(QtCore.QObject):
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")     # created 0600
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump({"port": server.serverPort(), "token": token, "pid": os.getpid()}, f)
-            os.replace(tmp, path)
+            replace_file(tmp, path)
         except OSError as e:
             if tmp and os.path.exists(tmp):
                 os.unlink(tmp)

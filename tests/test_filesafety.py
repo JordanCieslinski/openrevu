@@ -181,3 +181,33 @@ def test_gui_external_delete_save_as_also_needs_consent(app, pdf, monkeypatch):
     win.save()
     assert len(Document(pdf).markups()) == 1 and not win.doc.modified
     win.close()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='only Windows locks files this way')
+def test_a_brief_lock_does_not_fail_a_save(pdf, monkeypatch):
+    d = Document(pdf)
+    d.add_rect(0, (5, 5, 30, 40))
+    replace, tries = os.replace, []
+
+    def busy_twice(*args):
+        tries.append(args)
+        if len(tries) < 3:
+            raise PermissionError('scanned')
+        return replace(*args)
+    monkeypatch.setattr(os, 'replace', busy_twice)
+    d.save()
+    assert len(tries) == 3 and len(Document(pdf).markups()) == 1
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='only Windows locks files this way')
+def test_a_change_during_a_brief_lock_is_not_overwritten(pdf, monkeypatch):
+    d = Document(pdf)
+    d.add_rect(0, (5, 5, 30, 40))
+
+    def busy(*args):
+        pdf.write_bytes(b'external write')
+        raise PermissionError('scanned')
+    monkeypatch.setattr(os, 'replace', busy)
+    with pytest.raises(FileChangedError, match='during saving'):
+        d.save()
+    assert pdf.read_bytes() == b'external write'

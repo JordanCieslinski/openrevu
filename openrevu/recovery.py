@@ -12,6 +12,8 @@ import tempfile
 import time
 import uuid
 
+from ._util import replace_file
+
 
 def recovery_dir() -> str:
     """The folder for snapshots. OPENREVU_RECOVERY_DIR overrides it (used by the tests)."""
@@ -71,7 +73,7 @@ def write(doc_id: str, data: bytes, original_path: str | None, title: str, encry
                 f.flush()
                 os.fsync(f.fileno())
                 f.close()
-                os.replace(tmp, path)
+                replace_file(tmp, path)
             finally:
                 if not f.closed:
                     f.close()

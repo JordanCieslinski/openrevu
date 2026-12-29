@@ -1,4 +1,6 @@
 import functools
+import os
+import time
 from contextlib import contextmanager
 
 
@@ -39,3 +41,17 @@ def mutates(fn):
         with undo_step(self):
             return fn(self, *a, **kw)
     return wrapper
+
+
+def replace_file(src, dst, check=None):
+    """os.replace that waits up to a second for a lock to go. On Windows a virus scanner or a sync program can hold
+    a file for a moment just after it was written. `check` runs before each attempt and may raise."""
+    for delay in (.02, .05, .1, .2, .3, .33, None):
+        if check:
+            check()
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if os.name != "nt" or delay is None:
+                raise
+            time.sleep(delay)

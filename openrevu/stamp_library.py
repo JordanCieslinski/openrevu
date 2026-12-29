@@ -23,7 +23,7 @@ from html import escape
 import pymupdf as fitz
 import pymupdf.mupdf as mupdf
 
-from ._util import undo_step
+from ._util import replace_file, undo_step
 
 SET_SUFFIX = ".orstamps"
 BORDERS = ("none", "rectangle", "rounded")
@@ -163,7 +163,7 @@ def _write_atomic(path: str, data: bytes) -> None:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -490,7 +490,7 @@ class StampLibrary:
                 z.writestr("stamps.json", manifest)
                 for name, data in assets.items():
                     z.writestr("assets/" + name, data)
-            os.replace(tmp, path)
+            replace_file(tmp, path)
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)

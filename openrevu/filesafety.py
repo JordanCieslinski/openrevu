@@ -5,6 +5,8 @@ import re
 from contextlib import contextmanager
 from tempfile import mkstemp
 
+from ._util import replace_file
+
 
 class PasswordRequired(PermissionError):
     """A PDF password is needed, as distinct from OS access denied."""
@@ -75,10 +77,13 @@ def staged_save(path, origin, baseline, force, credential_notice=''):
     try:
         os.close(fd)
         yield tmp
-        latest, signed = disk_version(target)
-        if latest != version:
-            raise FileChangedError(target, latest, 'The file changed during saving.', signed)
-        os.replace(tmp, target)
+
+        def unchanged():
+            latest, signed = disk_version(target)
+            if latest != version:
+                raise FileChangedError(target, latest, 'The file changed during saving.', signed)
+
+        replace_file(tmp, target, unchanged)
     except BaseException:
         try:
             os.unlink(tmp)

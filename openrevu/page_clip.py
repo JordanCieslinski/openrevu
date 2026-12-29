@@ -17,7 +17,7 @@ from uuid import uuid4
 import pymupdf as fitz
 
 from . import pdfmeasure
-from ._util import undo_step
+from ._util import replace_file, undo_step
 from .core import Document
 from .filesafety import same_file
 from .selection import GROUP_KEY
@@ -418,7 +418,7 @@ def _write(clip: PageClip, path: str) -> None:
         with fitz.open(tmp) as check:
             if (clip.password and not check.authenticate(clip.password)) or len(check) != clip.count:
                 raise OSError("the new file could not be verified")
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)

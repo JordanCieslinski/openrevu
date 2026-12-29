@@ -1,6 +1,7 @@
 """Publish the overlay atomically only after successful comparison."""
 import os
 from tempfile import TemporaryDirectory
+from ._util import replace_file
 from .background import run_job
 
 
@@ -28,5 +29,5 @@ def run_compare(window, old, new, destination, **options):
         path = os.path.join(folder, 'overlay.pdf')
         result = run_job(window, 'Compare', _worker, old, new, path, options)
         if result is not None:
-            os.replace(path, destination)
+            replace_file(path, destination)
         return result
