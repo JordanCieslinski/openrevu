@@ -28,29 +28,31 @@ read, and some only as summaries, so this list can miss features or details.
 | Line styles and line ends | Yes | Right-click menu |
 | Group, align, distribute, edit vertices | Yes | |
 | Bring to front, send to back, lock | Yes | Order is among the markups of one page |
-| Copy highlights, stamps and measurements | Partly | One markup at a time. Also saved to the Tool Chest |
-| Edit several markups at once, paste in place | Next | Move, align and delete work on several; properties and status do not |
+| Copy highlights, stamps and measurements | Yes | One or several, also saved to the Tool Chest |
+| Edit several markups at once, paste in place | Yes | Takeoff properties are edited one markup at a time in the panel, several from the right-click menu |
 | Rotate markups, multiply and offset, sequences | Next | |
 | Images, snapshot, links | Partly | Links can be added and followed, not edited or deleted. Image from camera or scanner: Later |
-| Flip, lasso select, spelling check | Later | |
+| Flip | Yes | Highlights cannot be flipped, and text only moves |
+| Lasso select | Next | |
+| Spelling check | Later | |
 
 ## Markups List
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| List, text search, status, replies, custom columns | Partly | Text, number and choice columns; formulas do + - * / |
-| Filter by column, hide markups, choose and reorder columns | Next | |
-| Custom statuses, more column types | Next | Five fixed statuses today |
-| Import and export markups between files | Next | |
-| Summary report | Partly | CSV, Excel and PDF, without a choice of columns, order or filter |
+| List, text search, status, replies, custom columns | Yes | Text, number, choice, checkmark and date columns; formulas have rounding, min, max and if |
+| Filter, sort, group, hide markups, choose and reorder columns | Yes | Hidden markups still print; the print window says so |
+| Custom statuses | Yes | Stored in the PDF |
+| Import and export markups between files | Yes | OpenRevu's own file keeps everything. XFDF leaves out measurements and stamps, and is not checked against Revu |
+| Summary report | Yes | PDF, Excel, CSV and XML, with chosen columns, order, groups and pictures |
 
 ## Tool Chest
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Saved tools, .btx import | Partly | One flat list |
-| Tool sets: create, order, share, scale to the drawing | Next | |
-| Use a saved tool to draw, recent tools, number keys | Next | A saved tool is placed as a copy today |
+| Saved tools, .btx import | Yes | .btx import is not checked against a file from Revu |
+| Tool sets: create, order, share, scale to the drawing | Yes | A saved callout keeps only its text box |
+| Use a saved tool to draw, recent tools, number keys | Yes | Stamps and grouped tools are placed as copies only |
 
 ## Forms
 
@@ -76,7 +78,7 @@ read, and some only as summaries, so this list can miss features or details.
 | Split view | Yes | Two editable panes, side by side or top and bottom, with their own tabs; synced pan and zoom keeps a page offset |
 | Sync pan and zoom | Yes | |
 | More than two splits, detached windows | Later | Revu allows 16 |
-| Side-by-side pages, full screen, presentation | Later | |
+| Side-by-side pages, full screen, presentation | Yes | Not yet tried on a Mac display |
 
 ## Stamps and signatures
 
@@ -85,16 +87,17 @@ read, and some only as summaries, so this list can miss features or details.
 | Stamps, dynamic stamp, visual signature | Yes | |
 | Custom stamps | Yes | Sign > Manage stamps, and the stamp list |
 | Digital signing and checking | Partly | No certifying signature |
-| Apply a stamp to many pages or files | Later | |
+| Apply a stamp to many pages | Yes | To many files: Later |
 
 ## Measuring and takeoff
 
 | Feature | State | Notes |
 | --- | --- | --- |
 | Calibrate, presets, ratio, page scales, viewports | Yes | |
-| Length, perimeter, area, volume, diameter, angle, count | Partly | One unit per scale, depth only while drawing, fixed count symbol. Next: units per quantity, wall area, slope, rise and drop |
+| Length, polylength, perimeter, area, volume, diameter, angle | Yes | Units for each quantity, depth edited later, wall area with openings, slope, rise and drop. Volume of a sloped area is plan area times depth |
+| Count | Yes | Eight symbols, size, colour, remove by clicking, resume. A stamp as the symbol: Later |
 | Room fill | Partly | One click makes one area and needs a closed outline. Revu's Dynamic Fill has temporary boundaries and makes other measurements too |
-| Count matching symbols | Partly | Same size and direction only |
+| Count matching symbols | Yes | Also turned by quarter turns, mirrored, or within a region |
 | Radius (center and three-point), cutout tools, sketch to scale | Yes | Cutouts can be deleted, not moved on their own |
 | Rates, Excel export | Yes | The workbook is independent, with no live link |
 | Legends, spaces | Partly | A legend is a text box; spaces are rectangles |
@@ -108,7 +111,7 @@ read, and some only as summaries, so this list can miss features or details.
 | Page panel: cut, copy, paste, extract, replace, drag to reorder | Yes | Right-click a thumbnail |
 | Printing | Yes | Preview, fit, actual size or percent, grayscale, page ranges and selected pages |
 | Headers, footers, watermarks, Bates numbers | Yes | |
-| Flatten | Partly | Whole document, undo only until closed. Next: chosen pages, and unflatten |
+| Flatten and unflatten | Yes | All or some pages, kinds or the selection. Form fields cannot be unflattened |
 | Grayscale | Yes | Document > Grayscale. Hatched areas get a gray overlay, and scanned pages can grow |
 | Redaction, OCR, compression, PDF/A | Yes | OCR and PDF/A need extra programs |
 | Encryption | Partly | A password to open, no limits on printing or editing |
