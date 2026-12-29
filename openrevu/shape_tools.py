@@ -78,7 +78,7 @@ class ShapeTools:
     def _place(self, pno, make):
         """Create a markup as one undo step and finish the tool."""
         try:
-            with undo_step(self.doc):
+            with self._making(pno), undo_step(self.doc):
                 make()
         except ERRORS as e:
             self.status.emit(f"Cannot place that markup: {e}")
@@ -363,7 +363,7 @@ class ShapeTools:
                 return True
         generation = d.generation
         try:
-            with undo_step(d):
+            with self._making(pno), undo_step(d):
                 if job["kind"] == "dimension":
                     self._faded(d.add_dimension(pno, *job["pts"], text, self.color, self.width))
                 elif job["kind"] == "cloudplus":

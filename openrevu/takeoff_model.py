@@ -5,7 +5,7 @@ import ast
 import base64
 import csv
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP, ROUND_UP
 from functools import lru_cache
 import json
 import math
@@ -21,6 +21,24 @@ from .core import BASE_COLUMNS, _xget
 
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
         ast.Div: operator.truediv, ast.USub: operator.neg, ast.UAdd: operator.pos}
+_COMPARE = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le,
+            ast.Gt: operator.gt, ast.GtE: operator.ge}
+
+
+def _round(rounding):
+    def fn(value, places=0):
+        if places != int(places) or not -12 <= places <= 12:
+            raise ValueError('Round to between -12 and 12 places')
+        # decimal text first: 2.675 rounds to 2.68, as in a spreadsheet
+        step = Decimal(1).scaleb(-int(places))
+        return float(Decimal(repr(value)).quantize(step, rounding=rounding))
+    return fn
+
+
+# name: (function, fewest arguments, most arguments)
+_FUNCTIONS = {'round': (_round(ROUND_HALF_UP), 1, 2), 'roundup': (_round(ROUND_UP), 1, 2),
+              'rounddown': (_round(ROUND_DOWN), 1, 2), 'min': (min, 1, 32), 'max': (max, 1, 32),
+              'abs': (abs, 1, 1), 'if': (None, 3, 3)}
 
 
 def _number(value):
@@ -43,19 +61,36 @@ def _parse(expr):
         refs[name] = m[1]
         return name
 
+    text = re.sub(r'\[([^\[\]]+)\]', reference, expr)
+    # spreadsheet spelling: = and <> compare, and if( is a function although Python reserves the word
+    text = re.sub(r'(?<![<>=!])=(?!=)', '==', text.replace('<>', '!='))
+    text = re.sub(r'\bif\s*\(', '__if(', text, flags=re.IGNORECASE)
     try:
-        tree = ast.parse(re.sub(r'\[([^\[\]]+)\]', reference, expr), mode='eval').body
-    except (SyntaxError, ValueError):
+        tree = ast.parse(text, mode='eval').body
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         raise ValueError('Invalid formula syntax') from None
-    names = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            node.id = refs.get(node.id, node.id)
-            names.add(node.id)
+    names, calls = set(), set()
+    for node in ast.walk(tree):         # parents come before their children
+        if isinstance(node, ast.Call):
+            fname = node.func.id.lower().replace('__if', 'if') if isinstance(node.func, ast.Name) else ''
+            spec = _FUNCTIONS.get(fname)
+            if not spec or node.keywords or not spec[1] <= len(node.args) <= spec[2] \
+                    or any(isinstance(a, ast.Starred) for a in node.args):
+                raise ValueError('Functions are round, roundup, rounddown, min, max, if and abs; '
+                                 'check the number of values given')
+            node.func.id = fname
+            calls.add(id(node.func))
+        elif isinstance(node, ast.Name):
+            if id(node) not in calls:
+                node.id = refs.get(node.id, node.id)
+                names.add(node.id)
         elif isinstance(node, ast.Constant) and type(node.value) in (float, int):
             _number(node.value)
-        elif type(node) not in (*_OPS, ast.Load, ast.BinOp, ast.UnaryOp):
-            raise ValueError('Use numbers, column names, parentheses and + − * / only')
+        elif isinstance(node, ast.Compare):
+            if len(node.ops) != 1 or type(node.ops[0]) not in _COMPARE:
+                raise ValueError('Compare two values at a time with = <> < <= > >=')
+        elif type(node) not in (*_OPS, *_COMPARE, ast.Load, ast.BinOp, ast.UnaryOp):
+            raise ValueError('Use numbers, column names, functions, comparisons and + − * / only')
     return tree, names
 
 
@@ -64,6 +99,13 @@ def _calculate(node, lookup):
         return float(node.value)
     if isinstance(node, ast.Name):
         return lookup(node.id)
+    if isinstance(node, ast.Compare):
+        left, right = _calculate(node.left, lookup), _calculate(node.comparators[0], lookup)
+        return float(_COMPARE[type(node.ops[0])](left, right))
+    if isinstance(node, ast.Call):
+        if node.func.id == 'if':        # only the branch that is taken is evaluated
+            return _calculate(node.args[1 if _calculate(node.args[0], lookup) else 2], lookup)
+        return _number(_FUNCTIONS[node.func.id][0](*[_calculate(a, lookup) for a in node.args]))
     fn = _OPS[type(node.op)]
     if isinstance(node, ast.UnaryOp):
         return fn(_calculate(node.operand, lookup))
@@ -86,8 +128,8 @@ def set_formula(doc, name, expr):
         if key in stack or len(stack) >= 32:
             raise ValueError('Circular or excessively deep formula')
         col = columns.get(key)
-        if not col or col['type'] not in ('formula', 'number'):
-            raise ValueError(f'{key}: use Value or a numeric column')
+        if not col or not (col['type'] in ('formula', 'number', 'check') or col.get('values')):
+            raise ValueError(f'{key}: use Value, a number or checkmark column, or choices with numbers')
         if col['type'] == 'formula':
             for ref in _parse(col['formula'])[1]:
                 check(ref, stack | {key})
@@ -101,7 +143,11 @@ def set_formula(doc, name, expr):
 def values(markup, custom=None):
     """Markups List hook. Pass raw custom values if calling inside Markup.custom()."""
     data = dict(markup.custom() if custom is None else custom)
-    formulas = {c['name']: c.get('formula', '') for c in markup.d.columns if c['type'] == 'formula'}
+    columns = {c['name']: c for c in markup.d.columns}
+    for name, col in columns.items():
+        if 'default' in col:
+            data.setdefault(name, col['default'])
+    formulas = {n: c.get('formula', '') for n, c in columns.items() if c['type'] == 'formula'}
     if not formulas:
         return data
     measurement = quantities.reported(markup)
@@ -112,6 +158,11 @@ def values(markup, custom=None):
         if key == 'Value':
             return _number(measurement[1] if measurement else None)
         if key not in formulas:
+            col = columns.get(key, {})
+            if col.get('type') == 'check':
+                return float(data.get(key) == 'Yes')
+            if col.get('type') == 'choice':
+                return _number(col.get('values', {})[data[key]])
             return _number(data[key])
         if key in pending or len(pending) >= 32:
             raise ValueError('Circular formula')

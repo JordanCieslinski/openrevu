@@ -9,7 +9,7 @@ import secrets
 import uuid
 
 from ._util import undo_step
-from .core import Markup, STATUSES, _xget
+from .core import Markup, _xget
 
 _KEY = 'OR_ReviewID'
 _LIMIT = 800_000
@@ -27,7 +27,7 @@ def _check_shape(doc, d):
     _check(type(d['page']) is int and 0 <= d['page'] < doc.page_count)
     kind = d['kind']
     _check(kind in ('Square', 'Circle', 'Line', 'PolyLine', 'Polygon', 'Text', 'FreeText', 'Ink'))
-    _check(d['status'] in STATUSES and type(d['arrow']) is bool)
+    _check(isinstance(d['status'], str) and len(d['status']) <= 60 and type(d['arrow']) is bool)
     _check(type(d['replies']) is list and len(d['replies']) <= 100)
     for reply in d['replies']:
         _check(type(reply) is list and len(reply) == 2)
@@ -84,7 +84,7 @@ def _insert(doc, key, data):
     a.set_info(title=data['author'])
     doc.doc.xref_set_key(a.xref, _KEY, f'({key})')
     m = Markup(a, p, doc._page(p), doc)
-    m.set_status(data['status'])
+    m.set_status(data['status'], any_name=True)
     for author, comment in data['replies']:
         doc.add_reply(m, comment).set_info(title=author)
     return _describe(m)

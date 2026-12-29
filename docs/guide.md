@@ -315,14 +315,24 @@ Transport uses ephemeral X25519, pairing-code authentication and ChaCha20-Poly13
 
 ### Review
 
-- Set a status: Accepted, Rejected, Cancelled, Completed, or Reviewed
+- Set a status: Accepted, Rejected, Cancelled, Completed, Reviewed, or your own. **Markups > Manage statuses**
+  (above the list) adds, renames, colours, reorders and removes them. The list is stored in the PDF.
 - Add replies to a markup
-- Sort and filter the **Markups List**
-- Add your own columns to the list (text, number, or choice). Edit the values in the **Properties** panel.
-  Right-click the list header to add or remove a column.
+- Select several markups (Ctrl- or Shift-click in the list or on the page) and change them together in
+  **Properties**. A field that differs shows "(mixed)"; only what you change is changed. Locked markups are
+  skipped and reported. **Edit > Paste in place** (Ctrl+Shift+V) pastes at the original position.
+- **Markups List**: right-click a column header to filter, sort, group, show, hide or move columns. The **Filters**
+  menu saves and applies named filter sets. **View** groups and sorts, and hides markups on screen only (all, or
+  those the filter leaves out); saving and printing always keep them. Number columns are totalled under the list.
+- Add your own columns: text, number, choice (`Paint=1.5` gives a choice a number for formulas), checkmark, date,
+  or formula. Each can have a default. Formulas have `round`, `roundup`, `rounddown`, `min`, `max`, `abs` and `if`.
+- **Markups > Export markups** and **Import markups**: the OpenRevu format (`.ormk`) keeps everything except that
+  a measurement is measured again with the page scale of the receiving document. XFDF is for other programs and
+  does not keep measurement data, custom values, labels, checkmarks, layers, groups, hatches or stamp pictures.
 - Export the list to a CSV file
-- Make a **Markup Summary**: a PDF report with a picture, comment, replies, status, measurement,
-  and custom values for each markup (**File > Export Markup Summary**)
+- **Markups > Summary report**: choose columns, order, sorting and grouping, and save as PDF (with or without
+  pictures), CSV, Excel or XML, or add the report to the end of the PDF
+- **File > Export Markup Summary** makes the fixed PDF report as before
 
 ### Measure
 
@@ -342,7 +352,16 @@ Transport uses ephemeral X25519, pairing-code authentication and ChaCha20-Poly13
 
 ### Tool Chest
 
-Right-click a markup and select **Add to Tool Chest**. Shapes, text boxes, highlights, stamps and measurements can be saved, with their hatching and text format. Place it later from **My Tools**. Measurement presets use the destination scale, retain compatible custom fields and preserve physical volume depth. Presets are stored in a local JSON file.
+The **Tool Chest** panel holds your own tool sets above the built-in tools. Click a set to fold it.
+
+- **Add a tool:** right-click a markup, choose **Add to Tool Chest…** and pick a set, or a new one. With several markups selected they become one grouped tool. **My Tools** holds the tools saved by earlier versions.
+- **Sets:** the **Sets** button, or a right-click on a set, creates, renames, deletes, moves and hides sets, shows a set as a grid, and imports or exports it. Drag tools within and between sets (hold **Ctrl** to copy). Right-click a tool to rename, move, copy or remove it.
+- **Two modes:** a tool either places an exact copy (the copy mark) or draws a new markup with its look: color, fill, width, opacity, line style, hatch, font, subject, custom fields, depth and kind of measurement (the pen mark). Click the mark or double-click the tool to switch. Grouped tools and stamps can only be copied.
+- **Recent Tools** fills itself with the last 12 looks you used. Turn it off in the **Sets** menu.
+- **Keys 1–9** pick the first nine tools of the set marked **1–9** (**Pick with keys 1–9** in the set's menu) when the page has the focus.
+- **Drawing scale:** give a set a scale and its placed copies are resized to the scale of the page. Measurements are computed again from the new shape.
+- **Search** looks through every set by name and subject. Point at a tool to see both.
+- **Set files** (`.ortools`) hold one set. An imported file is checked, and the tools that cannot be read are listed with the reason.
 
 ### Sheets
 
@@ -437,7 +456,7 @@ still loses its selectable text, the report says so. Use level 2b in that case.
 
 ### Tool Chest from Bluebeam
 
-**File > Import Bluebeam tool set (.btx)** adds the tools of a Bluebeam tool set to **My Tools**.
+**File > Import Bluebeam tool set (.btx)** adds the tools of a Bluebeam tool set as a set of its own.
 OpenRevu reads shapes, lines, arrows, clouds, pens, text boxes, callouts, and notes.
 It lists the tools that it cannot read (for example stamps), with the reason.
 

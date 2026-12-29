@@ -46,20 +46,31 @@ def _wrap(text: str, width: float, size: float = 9, style: str = "") -> list[str
 
 
 def markup_summary_pdf(doc, path: str, include_images: bool = True, statuses=None, title: str | None = None,
-                       encryption: dict | None = None) -> int:
-    """Write the report. statuses: only list markups with these statuses ("" means no status). Returns the count."""
-    items = [m for m in without_parts(doc.markups()) if statuses is None or m.status in statuses]
-    items.sort(key=lambda m: (m.page_no, m.rect.y0, m.rect.x0))
+                       encryption: dict | None = None, entries: list | None = None) -> int:
+    """Write the report. statuses: only list markups with these statuses ("" means no status). Returns the count.
+
+    entries: the report builder's own order and text, as [(heading or None, markup or None, [(style, text)])];
+    an entry without a markup is a line such as a subtotal."""
+    if entries is None:
+        items = [m for m in without_parts(doc.markups()) if statuses is None or m.status in statuses]
+        items.sort(key=lambda m: (m.page_no, m.rect.y0, m.rect.x0))
+    else:
+        items = [m for _, m, _ in entries if m is not None]
     out = fitz.open()
     name = title or (doc.path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] if doc.path else "Untitled")
-    state = {"page": None, "y": 0}
+    state = {"page": None, "shape": None, "y": 0}
+
+    def flush():                    # the entries of a page are written in one go: far faster than line by line
+        if state["shape"] is not None:
+            state["shape"].commit()
 
     def new_page():
+        flush()
         pg = out.new_page(width=PAGE_W, height=PAGE_H)
         pg.insert_text((MARGIN, 28), f"Markup Summary — {name}", fontsize=9, color=(0.35, 0.35, 0.35))
         pg.insert_text((PAGE_W - MARGIN - 80, 28), f"Page {len(out)}", fontsize=9, color=(0.35, 0.35, 0.35))
         pg.draw_line((MARGIN, 34), (PAGE_W - MARGIN, 34), color=(0.8, 0.8, 0.8), width=0.6)
-        state["page"], state["y"] = pg, 56
+        state["page"], state["shape"], state["y"] = pg, pg.new_shape(), 56
         return pg
 
     pg = new_page()
@@ -78,8 +89,7 @@ def markup_summary_pdf(doc, path: str, include_images: bool = True, statuses=Non
         pg.insert_text((MARGIN, state["y"]), "There are no markups.", fontsize=11)
     text_x = MARGIN + (IMG_W + 12 if include_images else 0)
     text_w = PAGE_W - MARGIN - text_x
-    last_page = None
-    for m in items:
+    def describe(m):
         info = []
         head = f"{m.subject or m.kind}  ·  {m.kind}  ·  {m.author}  ·  {_date(m.date)}".strip(" ·")
         info.append(("b", head))
@@ -98,42 +108,52 @@ def markup_summary_pdf(doc, path: str, include_images: bool = True, statuses=Non
             v = fields.get(col["name"])
             if v is not None:
                 info.append(("", f"{col['name']}: {v:g}" if isinstance(v, float) else f"{col['name']}: {v}"))
+        return info
+
+    def page_title(m):
+        sheet = doc.sheet_info(m.page_no)["number"]
+        return f"Page {m.page_no + 1}" + (f"  ({sheet})" if sheet else "")
+
+    last = None
+    for title, m, info in entries if entries is not None else ((page_title(m), m, describe(m)) for m in items):
+        pictured = include_images and m is not None
         lines = [(style, ln) for style, t in info for ln in _wrap(t, text_w, 9, style)]
-        heading = m.page_no != last_page
+        heading = title is not None and title != last
         heading_h = 24 if heading else 0
         limit = PAGE_H - 50
         # an entry needs room for its heading and picture (or at least three lines) before it starts on this page
-        first_need = heading_h + (IMG_H if include_images else LINE * min(3, len(lines))) + 12
+        first_need = heading_h + (IMG_H if pictured else LINE * min(3, len(lines))) + 12
         if state["y"] + first_need > limit:
             new_page()
         if heading:
-            sheet = doc.sheet_info(m.page_no)["number"]
-            state["page"].insert_text((MARGIN, state["y"] + 14), f"Page {m.page_no + 1}" + (f"  ({sheet})" if sheet else ""),
-                                      fontsize=12, fontname="hebo")
+            state["page"].insert_text((MARGIN, state["y"] + 14), title, fontsize=12, fontname="hebo")
             state["y"] += heading_h
-            last_page = m.page_no
+            last = title
         first = True
         rest = lines
         while True:
             fit = max(1, int((limit - state["y"] - 12) // LINE))
             chunk, rest = rest[:fit], rest[fit:]            # a long entry continues on the next page, nothing is cut off
             y0 = state["y"]
-            h = max(IMG_H if (include_images and first) else 0, len(chunk) * LINE) + 12
-            if include_images and first:
+            h = max(IMG_H if (pictured and first) else 0, len(chunk) * LINE) + 12
+            if pictured and first:
                 clip = (m.rect + (-30, -30, 30, 30)) & doc.doc[m.page_no].rect
                 if not clip.is_empty:
-                    pix = doc.render(m.page_no, 1.3, clip=clip)
+                    pix = doc.render(m.page_no, 1.3, clip=clip, everything=True)
                     box = fitz.Rect(MARGIN, y0, MARGIN + IMG_W, y0 + IMG_H)
                     state["page"].insert_image(box, pixmap=pix, keep_proportion=True)
-                    state["page"].draw_rect(box, color=(0.8, 0.8, 0.8), width=0.5)
+                    state["shape"].draw_rect(box)
+                    state["shape"].finish(color=(0.8, 0.8, 0.8), width=0.5)
             for k, (style, ln) in enumerate(chunk):
-                state["page"].insert_text((text_x, y0 + 9 + k * LINE), ln, fontsize=9, fontname=FONT_NAMES[style])
+                state["shape"].insert_text((text_x, y0 + 9 + k * LINE), ln, fontsize=9, fontname=FONT_NAMES[style])
             state["y"] = y0 + h
-            state["page"].draw_line((MARGIN, state["y"] - 4), (PAGE_W - MARGIN, state["y"] - 4), color=(0.9, 0.9, 0.9), width=0.4)
+            state["shape"].draw_line((MARGIN, state["y"] - 4), (PAGE_W - MARGIN, state["y"] - 4))
+            state["shape"].finish(color=(0.9, 0.9, 0.9), width=0.4)
             first = False
             if not rest:
                 break
             new_page()
+    flush()
     out.save(path, garbage=3, deflate=True, **(encryption or {}))
     out.close()
     return len(items)

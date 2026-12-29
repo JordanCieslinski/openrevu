@@ -3,7 +3,6 @@ from collections import defaultdict
 from itertools import combinations
 from math import cos, dist, floor, hypot, isfinite, pi, sin, sqrt, tau
 
-from . import markup_shapes
 
 
 def project(pt, a, b):
@@ -198,6 +197,7 @@ def vertex_action(m, pt, radius):
     measurement = m.measurement()
     if not pts or m.kind == 'Line' or (measurement and measurement[0] == 'angle'):
         return
+    from . import markup_shapes            # it imports this module
     if (markup_shapes.read(m.d.doc, m.xref) or {}).get('t') == 'arc':
         return                                   # an arc is exactly three points
     closed = m.kind == 'Polygon'

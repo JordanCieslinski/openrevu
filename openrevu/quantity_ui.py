@@ -223,7 +223,9 @@ def context_actions(window, menu, markup):
     sub = menu.addMenu("Measurement")
 
     def change(**changes):
-        window._prop(lambda m: q.set_properties(m, **changes))
+        kinds = q.DIMS if changes.keys() <= {"units", "precision", "label"} else q.EDITABLE
+        window._prop(lambda m: q.set_properties(m, **changes),
+                     applies=lambda m: (m.measurement() or ("",))[0] in kinds)
 
     def ask(title, key, current, convert):
         text, ok = W.QInputDialog.getText(window, title, f"{title}:", text=current)

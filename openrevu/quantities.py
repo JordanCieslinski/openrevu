@@ -387,6 +387,12 @@ def extra_columns(markups, d=None):
     return sorted(seen, key=lambda h: (order.index(seen[h][0]), h)), found
 
 
+def heading_order(cid) -> tuple:
+    """Sorts column ids of extra_columns headings ("q:Wall area (ft²)") in the order of DIMS."""
+    name = cid[2:].rsplit(" (", 1)[0].lower()
+    return (list(DIMS).index(name) if name in DIMS else len(DIMS), cid)
+
+
 def column_text(value) -> str:
     return "" if value in (None, "") else f"{value:.2f}"
 

@@ -126,11 +126,23 @@ def _custom_formula(expr, refs):
     """Compile the same restricted expression tree as the PDF model, never raw user text."""
     ops = {ast.Add: '+', ast.Sub: '-', ast.Mult: '*', ast.Div: '/', ast.USub: '-', ast.UAdd: '+'}
 
+    compare = {ast.Eq: '=', ast.NotEq: '<>', ast.Lt: '<', ast.LtE: '<=', ast.Gt: '>', ast.GtE: '>='}
+    conditional = False
+
     def emit(node):
+        nonlocal conditional
         if isinstance(node, ast.Constant):
             return str(float(node.value))
         if isinstance(node, ast.Name):
             return refs[node.id]
+        if isinstance(node, ast.Compare):
+            return f'(({emit(node.left)}{compare[type(node.ops[0])]}{emit(node.comparators[0])})*1)'
+        if isinstance(node, ast.Call):
+            name, args = node.func.id, [emit(a) for a in node.args]
+            conditional = conditional or name == 'if'
+            if name.startswith('round') and len(args) == 1:
+                args.append('0')
+            return f'{name.upper()}({",".join(args)})'
         left = '' if isinstance(node, ast.UnaryOp) else emit(node.left)
         right = emit(node.operand if isinstance(node, ast.UnaryOp) else node.right)
         return f'({left}{ops[type(node.op)]}{right})'
@@ -138,7 +150,7 @@ def _custom_formula(expr, refs):
     try:
         tree, names = _parse(expr)
         arithmetic = emit(tree)
-        if names:
+        if names and not conditional:          # if() may use a blank cell in the branch it does not take
             cells = ','.join(refs[name] for name in sorted(names))
             arithmetic = f'IF(COUNT({cells})={len(names)},{arithmetic},"#ERR")'
         return f'IFERROR({arithmetic},"#ERR")'
@@ -163,8 +175,19 @@ def _details(priced, columns, ranges, ids):
             formula = f'ROUND(F{i}*{inner},2)'
             cells.append(_Cell(cost, _COST, formula))
         cells.append(_Cell(row[9], _COST, f'ROUND(H{i}+I{i},2)'))
-        refs = {c['name']: f'{_col(j)}{i}' for j, c in enumerate(columns, 11)
-                if c['type'] in ('number', 'formula')}
+        refs = {}
+        for j, c in enumerate(columns, 11):
+            cell = f'{_col(j)}{i}'
+            if c['type'] in ('number', 'formula'):
+                refs[c['name']] = cell
+            elif c['type'] == 'check':
+                refs[c['name']] = f'IF({cell}="Yes",1,0)'
+            elif c.get('values'):
+                expr = '""'
+                for choice, number in c['values'].items():
+                    text = choice.replace('"', '""')
+                    expr = f'IF({cell}="{text}",{float(number)},{expr})'
+                refs[c['name']] = expr
         refs['Value'] = f'F{i}'
         for c, value in zip(columns, row[10:]):
             if c['type'] == 'formula':
