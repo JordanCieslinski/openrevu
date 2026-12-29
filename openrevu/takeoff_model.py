@@ -461,9 +461,16 @@ def _box_signature(r, rotation):
     return f'/{r.width:.1f}_{r.height:.1f}_{rotation}'
 
 
+def _has_legend(pdf, key):
+    return any(_xget(pdf, x, name) for p in range(len(pdf)) for x, kind, _ in pdf.page_annot_xrefs(p)
+               for name in {fitz.PDF_ANNOT_FREE_TEXT: ('OR_Legend',), fitz.PDF_ANNOT_STAMP: (key,)}.get(kind, ()))
+
+
 def render_legends(doc, markups=None):
     """Refresh derived PDF appearances in place, without a new undo step. Return dirty pages."""
     from . import legends
+    if markups is None and not _has_legend(doc.doc, legends.KEY):
+        return set()                                 # most files: do not read every markup after each edit
     items = list(doc.markups() if markups is None else markups)
     dirty = legends.render(doc, items)
     data = None
