@@ -314,7 +314,11 @@ class SheetsTable(W.QTableWidget):
     _full = None
 
     def resizeEvent(self, ev):
+        self._share()                    # first: Qt chooses the scroll bars from the widths it finds
         super().resizeEvent(ev)
+        self.updateGeometries()
+
+    def _share(self):
         if self.horizontalHeader().sectionResizeMode(self.DISCIPLINE) != W.QHeaderView.Interactive:
             return
         room = self.viewport().width() - 80 - sum(self.columnWidth(c) for c in range(self.columnCount())
@@ -641,6 +645,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, S
         shw = W.QWidget()
         shl = W.QVBoxLayout(shw)
         self.sheets_table = SheetsTable(0, 5)
+        self.sheets_table.setMinimumWidth(250)              # narrower, the columns cannot fit
         self.sheets_table.setHorizontalHeaderLabels(["Page", "Sheet", "Title", "Discipline", "Rev"])
         self.sheets_table.verticalHeader().hide()
         self._plain_table(self.sheets_table, stretch=2)

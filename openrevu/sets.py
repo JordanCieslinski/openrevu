@@ -34,8 +34,9 @@ class Set:
     files: list = field(default_factory=list)
 
     def add(self, path, category="") -> bool:
+        given = path
         path = os.path.normpath(os.path.abspath(path))
-        if not path.lower().endswith(".pdf") or _elsewhere(path, self.path):
+        if not path.lower().endswith(".pdf") or _elsewhere(given, self.path) or _elsewhere(path, self.path):
             raise ValueError("only PDF files on this computer can be in a set")
         if any(os.path.normcase(e.path) == os.path.normcase(path) for e in self.files):
             return False

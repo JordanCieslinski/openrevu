@@ -50,7 +50,7 @@ def test_change_store_and_reload_through_real_settings(tmp_path, qt_lifetime):
     prefs.mem, prefs.q = None, QtCore.QSettings(str(tmp_path / "s.ini"), QtCore.QSettings.IniFormat)
     w = Main(prefs=prefs)
     keys = w.shortcuts.current()
-    keys["Tools/Rectangle"], keys["Tools/Ellipse"], keys["File/Save"] = ["Q"], [], ["Ctrl+Alt+S"]
+    keys["Tools/Rectangle"], keys["Tools/Ellipse"], keys["File/Save"] = ["Q"], [], ["Ctrl+Alt+J"]
     w.shortcuts.store(keys)
     prefs.q.sync()
     again = Prefs()
