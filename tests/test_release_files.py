@@ -51,3 +51,22 @@ def test_version_and_selftest_flags_work_without_a_window(tmp_path):
     assert v.returncode == 0 and v.stdout.strip().startswith("OpenRevu ")
     t = subprocess.run([sys.executable, "-m", "openrevu", "--selftest"], capture_output=True, text=True, env=env, cwd=ROOT, timeout=120)
     assert t.returncode == 0 and "self-test passed: window, markup, save, reopen" in t.stdout
+
+
+def test_quick_spec_and_launcher():
+    spec = (ROOT / "packaging" / "openrevu-quick.spec").read_text()
+    compile(spec, "openrevu-quick.spec", "exec")
+    assert 'excludes=["PyQt5"' in spec and '"qml"' in spec and "org.openrevu.OpenRevu.quick" in spec
+    launcher = (ROOT / "packaging" / "run_openrevu_quick.py").read_text()
+    assert launcher.index("multiprocessing.freeze_support()") < launcher.index("from openrevu")
+    assert "PySide6" not in launcher.split("freeze_support()")[0].split('"""')[-1]
+
+
+def test_quick_workflow_is_valid():
+    yaml = pytest.importorskip("yaml")
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "quick.yml").read_text())
+    triggers = wf.get("on") or wf.get(True)
+    assert triggers["push"]["branches"] == ["feature/quick"] and "workflow_dispatch" in triggers
+    assert wf["permissions"] == {"contents": "read"}
+    steps = " ".join(str(s.get("run", "")) for s in wf["jobs"]["macos"]["steps"])
+    assert "openrevu-quick.spec" in steps and "--selftest" in steps and "codesign" in steps

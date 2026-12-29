@@ -1,0 +1,75 @@
+name: quick
+
+# Builds the Qt Quick interface (PySide6) as a macOS app, to try beside the classic one. release.yml is for the classic app.
+# The classic app's packages are left out on purpose: pip install of the project would bring in PyQt5.
+on:
+  push:
+    branches: [feature/quick]
+    paths: ["openrevu/**", "packaging/*quick*", "tests/quick/**", ".github/workflows/quick.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy "cryptography>=42" pyinstaller pytest
+      # A failure does not stop the build: the last step turns the run red.
+      - name: Tests
+        id: tests
+        continue-on-error: true
+        timeout-minutes: 10
+        env: { QT_QPA_PLATFORM: offscreen, OPENREVU_NO_SETTINGS: "1" }
+        run: python -m pytest tests/quick
+      - run: pyinstaller --noconfirm packaging/openrevu-quick.spec
+      - name: Check and pack the app
+        run: |
+          codesign --verify --deep --strict --verbose=2 "dist/OpenRevu Quick.app"
+          v=$(python -c "import openrevu; print(openrevu.__version__)")
+          zip="OpenRevu-Quick-$v-macOS-$(uname -m).zip"
+          ditto -c -k --keepParent "dist/OpenRevu Quick.app" "$zip"
+          echo "ZIP=$zip" >> "$GITHUB_ENV"
+      - name: Self-test the unzipped app
+        timeout-minutes: 8
+        run: |
+          mkdir -p pictures
+          ditto -x -k "$ZIP" "$RUNNER_TEMP/unpacked"
+          exe="$RUNNER_TEMP/unpacked/OpenRevu Quick.app/Contents/MacOS/OpenRevu Quick"
+          QT_QPA_PLATFORM=offscreen "$exe" --selftest
+          "$exe" --selftest "$PWD/pictures/selftest.png"
+      - name: Open a PDF with the app, as Finder would
+        timeout-minutes: 5
+        run: |
+          app="$RUNNER_TEMP/unpacked/OpenRevu Quick.app"
+          python -c "import sys, pymupdf as f; d = f.open(); p = d.new_page(); p.insert_text((72, 100), 'OpenRevu Quick sample', fontsize=24); p.draw_rect((72, 150, 400, 400), fill=(.2, .5, .8)); d.save(sys.argv[1])" "$RUNNER_TEMP/sample.pdf"
+          open -n -a "$app" "$RUNNER_TEMP/sample.pdf"
+          sleep 25
+          screencapture -x pictures/screen.png || echo "::warning::no screenshot"
+          ps -axww -o pid=,command= | grep -F "OpenRevu Quick.app/Contents/MacOS/" | grep -v grep > processes.txt || true
+          cat processes.txt
+          # the render and resource tracker processes run the same file: their command lines say multiprocessing
+          pid=$(grep -v multiprocessing processes.txt | awk '{print $1}' || true)
+          if [ -z "$pid" ]; then echo "::error::the app is no longer running"; exit 1; fi
+          grep -q -- "--multiprocessing-fork" processes.txt || echo "::warning::no render process seen"
+          kill $pid
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenRevu-Quick-macOS
+          path: ${{ env.ZIP }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: OpenRevu-Quick-pictures
+          path: pictures/
+          if-no-files-found: warn
+      - name: Report failed tests
+        if: always() && steps.tests.outcome == 'failure'
+        run: |
+          echo "::error::tests/quick failed, see the Tests step"
+          exit 1

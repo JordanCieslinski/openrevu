@@ -48,3 +48,19 @@ Linux and Windows installers don't launch the program or enable autostart. They
 refuse existing version folders and shortcuts. To uninstall or retry a failed
 install, inspect and remove only that version's files and shortcut. Do not
 bypass platform warnings or protections for unsigned builds.
+
+## Qt Quick interface (macOS)
+
+The new interface is built separately, beside the classic app: **OpenRevu Quick.app**
+(`org.openrevu.OpenRevu.quick`). In a Python 3.12 environment without PyQt5:
+
+```sh
+pip install pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy "cryptography>=42" pyinstaller
+pyinstaller --noconfirm packaging/openrevu-quick.spec
+```
+
+Do not `pip install` the project there: its base dependencies include PyQt5. `--selftest [picture.png]`
+checks a build, including the render process. The `quick` workflow builds it on macOS when `feature/quick`
+is pushed; its `OpenRevu-Quick-macOS` artifact holds the app ZIP. "Run workflow" in the Actions tab appears
+only once the workflow file is on the default branch. The app is only signed ad hoc, so macOS will probably
+refuse it the first time: allow it in System Settings > Privacy & Security > Open Anyway.
