@@ -141,7 +141,7 @@ The main toolbar stays focused on drawing. These tools appear in menus or when y
 | Group or align | **Ctrl+G** groups on the page; **Ctrl+Shift+G** ungroups. Right-click a selection for alignment and distribution. Properties refer to the primary markup. |
 | Reshape | Select a line or polygon and drag a vertex. Alt-click a segment to insert a vertex or a handle to remove one where supported. |
 | Split view | **Ctrl+2** splits side by side, **Ctrl+H** top and bottom (**Ctrl+Shift+H** on a Mac); **F6** opens or closes the split. See [Split view](#split-view). |
-| Count repeated symbols | **Measure → Find and count symbols**. Box one symbol, choose pages and sensitivity, review candidates and apply the checked counts in one undo step. Use symbols of the same size and orientation. |
+| Count repeated symbols | **Measure → Find and count symbols**. Box one symbol, choose pages and sensitivity, review candidates and apply the checked counts in one undo step. Use symbols of the same size. Turned (90° steps) and mirrored symbols are found when ticked, and the search can be limited to a region you drag. |
 | Estimate quantities | **Measure → Takeoff & estimates**, also available from the Measurements panel. |
 | Organize projects | **File → Projects & revisions** opens or creates a local `.orproj` catalog. |
 
@@ -254,6 +254,15 @@ Lengths can be `12'`, `12'-6"`, `6 1/2"`, `12ft 6in`, `3.5m`, `350cm`, `800mm` o
 
 ![Measurement summary](measurement-summary.png)
 
+#### Quantities, units and properties
+
+- **Measure > Units and precision** sets the units for length, area and volume, the number of decimals and SF/SY/CF/CY names for the document. A measurement can have its own units. Changing units never changes what was measured, and totals do not add different units together.
+- Select a measurement to set depth or height, slope (`6:12`, `25%` or `30°`), rise, drop, openings, one or two wall sides, the quantity that is totalled, and what its label shows. The same settings are under **Measurement** in the right-click menu.
+- A sloped area or length is the plan quantity times the square root of 1 + slope². Rise and drop are added to a length. Perimeter is not sloped.
+- Wall area is (length or perimeter x height, less openings) x sides. Volume is plan area x depth. Openings larger than the wall are refused.
+- **Polylength** measures an open run. **Wall area** measures a run and multiplies it by the height in the toolbar.
+- With the **Count** tool, pick a symbol, size and colour in the toolbar. Click a mark to remove it. Right-click a count and choose **Resume count** to add to it.
+
 ## Features
 
 ### View
@@ -306,14 +315,24 @@ Transport uses ephemeral X25519, pairing-code authentication and ChaCha20-Poly13
 
 ### Review
 
-- Set a status: Accepted, Rejected, Cancelled, Completed, or Reviewed
+- Set a status: Accepted, Rejected, Cancelled, Completed, Reviewed, or your own. **Markups > Manage statuses**
+  (above the list) adds, renames, colours, reorders and removes them. The list is stored in the PDF.
 - Add replies to a markup
-- Sort and filter the **Markups List**
-- Add your own columns to the list (text, number, or choice). Edit the values in the **Properties** panel.
-  Right-click the list header to add or remove a column.
+- Select several markups (Ctrl- or Shift-click in the list or on the page) and change them together in
+  **Properties**. A field that differs shows "(mixed)"; only what you change is changed. Locked markups are
+  skipped and reported. **Edit > Paste in place** (Ctrl+Shift+V) pastes at the original position.
+- **Markups List**: right-click a column header to filter, sort, group, show, hide or move columns. The **Filters**
+  menu saves and applies named filter sets. **View** groups and sorts, and hides markups on screen only (all, or
+  those the filter leaves out); saving and printing always keep them. Number columns are totalled under the list.
+- Add your own columns: text, number, choice (`Paint=1.5` gives a choice a number for formulas), checkmark, date,
+  or formula. Each can have a default. Formulas have `round`, `roundup`, `rounddown`, `min`, `max`, `abs` and `if`.
+- **Markups > Export markups** and **Import markups**: the OpenRevu format (`.ormk`) keeps everything except that
+  a measurement is measured again with the page scale of the receiving document. XFDF is for other programs and
+  does not keep measurement data, custom values, labels, checkmarks, layers, groups, hatches or stamp pictures.
 - Export the list to a CSV file
-- Make a **Markup Summary**: a PDF report with a picture, comment, replies, status, measurement,
-  and custom values for each markup (**File > Export Markup Summary**)
+- **Markups > Summary report**: choose columns, order, sorting and grouping, and save as PDF (with or without
+  pictures), CSV, Excel or XML, or add the report to the end of the PDF
+- **File > Export Markup Summary** makes the fixed PDF report as before
 
 ### Measure
 
@@ -488,7 +507,7 @@ OpenRevu has these limits:
 
 - Comparison works on rendered pixels and words. It does not understand the drawing. It is slow on very large sheets.
 - The **Fill** tool needs a closed boundary. A curved wall becomes many short straight segments.
-- A count marker has a fixed size. You cannot resize it.
+- Set the size of a count mark before placing it. A placed mark cannot be resized.
 - Redaction marks cannot be copied or saved as tools. A stamp that is saved as a tool keeps its picture, so a dynamic stamp does not update its date.
 - Undo and redo retain up to 64 MiB of snapshot bytes per document in memory. Additional snapshots use private temporary files; large PDFs can still use significant disk space and transient memory. Protected documents retain encryption. Closing a tab releases the history.
 - Signature checks use only the certificates that you supply. OpenRevu does not use the system trust store.

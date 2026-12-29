@@ -442,7 +442,8 @@ def test_header_menu_lists_add_and_remove(win):
         w._header_menu(QtCore.QPoint(5, 5))
     finally:
         G.W.QMenu.exec_ = orig
-    assert called["actions"] == ["Add column…", "Formula columns…", "Remove column"]
+    assert set(["Add column…", "Formula columns…", "Remove column"]) <= set(called["actions"])
+    assert any(a.startswith("Filter by ") for a in called["actions"])      # the column under the pointer
 
 
 def test_split_view_and_tab_lifetime(win, app, tmp_path):

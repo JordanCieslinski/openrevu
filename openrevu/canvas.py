@@ -10,6 +10,9 @@ from . import forms, markup_shapes, views
 from .core import UNITS, Document, Markup, Scale
 from .form_ui import FormController, paint_highlights
 from .geometry import SnapIndex, constrain, vertex_action, vertices
+from . import quantities
+from .count_ui import CountTool
+from .quantity_ui import RUN_TOOLS, add_run
 from .measure_shapes import CUTOUT_TOOLS, MEASURE_SHAPES, RADIUS_TOOLS, SKETCH_TOOLS, MeasureShapes
 from .tool_look import ToolLooks, depth_for
 from .selection import SelectionOps
@@ -30,7 +33,7 @@ ZOOM_MIN, ZOOM_MAX = 0.10 * 96 / 72, 8 * 96 / 72  # toolbar's 10–800% in pixel
 DRAG_TOOLS = {"Rectangle", "Ellipse", "Line", "Arrow", "Cloud", "Highlight", "Underline", "Strikeout",
               "Squiggly", "Calibrate", "Text", "Callout", "Redact", "RectArea", "EllipseArea", "Diameter",
               "Stamp", "Signature", "Viewport", "Snapshot", "Image", "Link", "CopyText"}
-POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline"}
+POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline"} | RUN_TOOLS
 ANGLE_TOOLS = {"Angle"}
 ALL_TOOLS = ["Select", "Rectangle", "Ellipse", "Line", "Arrow", "Polyline", "Cloud", "Pen", "Highlight",
              "Underline", "Strikeout", "Squiggly", "Text", "Callout", "Note", "Stamp", "Signature", "Redact",
@@ -47,7 +50,7 @@ SNAP_TOOLS = POLY_TOOLS | ANGLE_TOOLS | POINT_TOOLS | {'Dimension', 'Rectangle',
     | CUTOUT_TOOLS | SKETCH_TOOLS
 
 
-class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, W.QGraphicsView):
+class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QGraphicsView):
     snap_changed = QtCore.pyqtSignal(bool)
     status = QtCore.pyqtSignal(str)
     changed = QtCore.pyqtSignal()          # document content changed
@@ -589,6 +592,10 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, W.QGraphicsView
             label.setPos(9, -22)
         return pt
 
+    def _quantity(self, pno, xref):
+        """A measurement as the document shows it, for the status bar."""
+        return quantities.text(self._markup(pno, xref))
+
     # ---------- mouse ----------
     def mousePressEvent(self, ev):
         self._settle_wheel_zoom()
@@ -646,14 +653,12 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, W.QGraphicsView
             else:
                 self._preview()
         elif t == "Count":
-            with self._making(pno):
-                self.doc.add_count(pno, pt, group=self.count_group or "Count")
-            self._done([pno])
+            self._count_click(pno, self._to_pdf(pno, sp), pt)
         elif t == "Fill":
             try:
                 with self._making(pno):
-                    _, v = self.doc.add_fill_area(pno, pt)
-                self.status.emit(f"Fill area: {v:.3f} {self.doc.scale_at(pno, [pt]).unit}²")
+                    a, _ = self.doc.add_fill_area(pno, pt)
+                self.status.emit(f"Fill area: {self._quantity(pno, a.xref)}")
             except (ValueError, RuntimeError) as e:
                 self.status.emit(str(e))
                 return  # a missed click does not end the tool
@@ -803,18 +808,21 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, W.QGraphicsView
                 return self.invalidate([pno])
             c = self.color
             with self._making(pno):
-                if t == "Length":
-                    _, v = d.add_length(pno, pts); msg = f"Length: {v:.3f} {d.scale_at(pno, pts).unit}"
-                elif t == "Polyline":
-                    d.add_polyline(pno, pts, c, self.width); msg = "Polyline added"
+                depth = depth_for(self.look, d.scale_at(pno, pts).unit, self.depth)
+                if t == "Polyline":
+                    d.add_polyline(pno, pts, c, self.width)
+                elif t == "Length":
+                    xref = d.add_length(pno, pts)[0].xref
+                elif t in RUN_TOOLS:
+                    xref = add_run(d, t, pno, pts, depth).xref
                 elif t == "Perimeter":
-                    _, v = d.add_perimeter(pno, pts); msg = f"Perimeter: {v:.3f} {d.scale_at(pno, pts).unit}"
+                    xref = d.add_perimeter(pno, pts)[0].xref
                 elif t == "Area":
-                    _, v = d.add_area(pno, pts); msg = f"Area: {v:.3f} {d.scale_at(pno, pts).unit}²"
+                    xref = d.add_area(pno, pts)[0].xref
                 else:
-                    depth = depth_for(self.look, d.scale_at(pno, pts).unit, self.depth)
-                    _, v = d.add_area(pno, pts, depth=depth); msg = f"Volume: {v:.3f} {d.scale_at(pno, pts).unit}³"
-            self.status.emit(msg)
+                    xref = d.add_area(pno, pts, depth=depth)[0].xref
+            name = {"WallArea": "Wall area"}.get(t, t)
+            self.status.emit("Polyline added" if t == "Polyline" else f"{name}: {self._quantity(pno, xref)}")
             self._done([pno])
 
     def mouseReleaseEvent(self, ev):
@@ -922,9 +930,9 @@ class Canvas(ToolLooks, SelectionOps, ShapeTools, MeasureShapes, W.QGraphicsView
             if r.width < 20:
                 r = fitz.Rect(a[0], a[1], a[0] + 180, a[1] + 54)
             d.add_signature_text(pno, r)
-        elif t == "RectArea": _, v = d.add_rect_area(pno, r); self.status.emit(f"Area: {v:.3f}")
-        elif t == "EllipseArea": _, v = d.add_ellipse_area(pno, r); self.status.emit(f"Area: {v:.3f}")
-        elif t == "Diameter": _, v = d.add_diameter(pno, a, b); self.status.emit(f"Diameter: {v:.3f}")
+        elif t == "RectArea": xref = d.add_rect_area(pno, r)[0].xref; self.status.emit(f"Area: {self._quantity(pno, xref)}")
+        elif t == "EllipseArea": xref = d.add_ellipse_area(pno, r)[0].xref; self.status.emit(f"Area: {self._quantity(pno, xref)}")
+        elif t == "Diameter": xref = d.add_diameter(pno, a, b)[0].xref; self.status.emit(f"Diameter: {self._quantity(pno, xref)}")
         elif t == "Snapshot":
             pix = d.render(pno, 2.0, clip=r)
             img = QtGui.QImage(pix.samples, pix.width, pix.height, pix.stride, QtGui.QImage.Format_RGB888).copy()

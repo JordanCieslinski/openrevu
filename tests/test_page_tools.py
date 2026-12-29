@@ -51,6 +51,12 @@ def pixels(d, pno=0):
     return d.doc[pno].get_pixmap(dpi=72)
 
 
+def reopened(d, pno=0):
+    """The page drawn from a new copy: MuPDF scales an image it has decoded for a larger view a little differently."""
+    with fitz.open("pdf", d.doc.tobytes()) as copy:
+        return copy[pno].get_pixmap(dpi=72)
+
+
 def differing(a, b, tolerance=8):
     assert (a.width, a.height) == (b.width, b.height)
     x, y = a.samples, b.samples
@@ -432,7 +438,7 @@ def action(w, *path):
 
 def test_flatten_and_unflatten_from_the_menus(window, monkeypatch):
     w = window(make())
-    count, pix = len(w.doc.markups()), pixels(w.doc)
+    count, pix = len(w.doc.markups()), reopened(w.doc)
 
     def accept(dialog):
         dialog.recoverable.setChecked(True)
@@ -444,7 +450,7 @@ def test_flatten_and_unflatten_from_the_menus(window, monkeypatch):
     assert not w.doc.markups() and "Flattened" in w.statusBar().currentMessage()
     monkeypatch.setattr(page_tools_ui.UnflattenDialog, "exec_", lambda self: W.QDialog.Accepted)
     action(w, "Document", "Unflatten…").trigger()
-    assert len(w.doc.markups()) == count and differing(pix, pixels(w.doc), 0) == 0
+    assert len(w.doc.markups()) == count and differing(pix, reopened(w.doc), 0) == 0
 
     w.cv.select(next(m for m in w.doc.markups() if m.comment == "secretnote"))
     menu = w.build_context_menu(w.cv.selected, 0, (0, 0))

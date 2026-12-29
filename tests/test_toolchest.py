@@ -675,3 +675,55 @@ def test_custom_fields_go_with_a_drawn_markup(win, tmp_path):
     assert [m.custom().get("Trade") for m in marks(w)[2:]] == ["Doors", "Doors"]
     w.undo()
     assert len(marks(w)) == 3
+
+
+# ---------- takeoff properties and count symbols ----------
+def test_a_saved_wall_draws_walls_of_its_height(win, tmp_path):
+    from openrevu import quantities
+    src = Document(blank(tmp_path, "src.pdf"))
+    src.set_scale(FEET)
+    src.add_length(0, [(100, 100), (200, 100)], subject="Block wall")
+    quantities.set_properties(src.markups()[0], depth_in=108, openings_sq_in=20 * 144, sides=2, main="wall area",
+                              units={"area": "yd"})
+    tool = dict(tool_snapshot(src.markups()[0]), mode="draw")
+    assert tool_look.canvas_tool(tool) == "WallArea"
+    path = str(tmp_path / "walls.ortools")
+    tool_files.export_set(path, "Walls", {"9 ft": tool})
+    tool = tool_files.import_tools(path)[2]["9 ft"]              # through a file, too
+
+    win.doc.set_scale(FEET)
+    win.chest.items = {"9 ft": tool}
+    win._arm_chest("9 ft")
+    assert win.cv.tool == "WallArea"
+    for p in ((100, 300), (300, 300), (300, 400)):
+        click(win.cv, p)
+    click(win.cv, (300, 400), dbl=True)
+    m, = marks(win)
+    kind, value, unit = quantities.reported(m)
+    assert (m.subject, kind, unit) == ("Block wall", "wall area", "yd")
+    assert value == pytest.approx(30 * 9 * 2 / 9, rel=0.01)       # 20 + 10 ft long, no openings copied
+    win.doc.undo()
+    assert not marks(win)
+
+    placed = place_tool(win.doc, 0, (100, 100), dict(tool, mode="copy"))[0]
+    assert quantities.reported(placed)[1] == pytest.approx((10 * 9 - 20) * 2 / 9)     # a copy keeps them
+
+
+@pytest.mark.parametrize("symbol", ["triangle", "number"])
+def test_a_saved_count_symbol_is_drawn_again(win, tmp_path, symbol):
+    from openrevu import counting
+    src = Document(blank(tmp_path, "src.pdf"))
+    src.add_count(0, (100, 100), color=(0, 0.5, 0), group="Valves", symbol=symbol, size=20)
+    tool = dict(tool_snapshot(src.markups()[0]), mode="draw")
+    win.chest.items = {"t": tool}
+    win._arm_chest("t")
+    click(win.cv, (200, 200))
+    click(win.cv, (300, 200))
+    made = marks(win)
+    assert [m.subject for m in made] == ["Valves"] * 2 and counting.total(win.doc, "Valves") == 2
+    specs = [counting.spec(m) for m in made]
+    assert [(s["symbol"], s["size"]) for s in specs] == [(symbol, 20)] * 2
+    assert [s["number"] for s in specs] == ([1, 2] if symbol == "number" else [0, 0])
+    assert tuple(round(v, 1) for v in made[0].annot.colors["fill" if symbol != "number" else "stroke"]) == (0, 0.5, 0)
+    click(win.cv, (300, 200))                                   # a click on a mark still takes it away
+    assert len(marks(win)) == 1

@@ -6,7 +6,8 @@ import re
 from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .takeoff_model import HEADERS, SUMMARY_HEADERS, Assembly, _parse, cost_summary, unit_text
+from . import quantities
+from .takeoff_model import HEADERS, SUMMARY_HEADERS, Assembly, _parse, cost_summary
 
 
 _MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -112,10 +113,11 @@ def _workbook(path, sheets):
                       '<Default Extension="xml" ContentType="application/xml"/>' + overrides + '</Types>')
 
 
-def _rates(rates):
+def _rates(rates, names=False):
     yield _header(['Assembly', 'Subject', 'Kind', 'Unit', 'Material / unit', 'Waste', 'Labor / unit', 'Incl. waste / unit'])
     for i, a in enumerate(rates, 2):
-        yield [a.name, a.subject, a.kind, unit_text(a.kind, a.unit), _Cell(a.material, _RATE),
+        unit = quantities.unit_text(a.kind, a.unit, names)
+        yield [a.name, a.subject, a.kind, unit, _Cell(a.material, _RATE),
                _Cell(a.waste_pct / 100, _PERCENT), _Cell(a.labor, _RATE),
                _Cell(float(a.adjusted_material), _NORMAL, f'E{i}*(1+F{i})')]
 
@@ -124,11 +126,23 @@ def _custom_formula(expr, refs):
     """Compile the same restricted expression tree as the PDF model, never raw user text."""
     ops = {ast.Add: '+', ast.Sub: '-', ast.Mult: '*', ast.Div: '/', ast.USub: '-', ast.UAdd: '+'}
 
+    compare = {ast.Eq: '=', ast.NotEq: '<>', ast.Lt: '<', ast.LtE: '<=', ast.Gt: '>', ast.GtE: '>='}
+    conditional = False
+
     def emit(node):
+        nonlocal conditional
         if isinstance(node, ast.Constant):
             return str(float(node.value))
         if isinstance(node, ast.Name):
             return refs[node.id]
+        if isinstance(node, ast.Compare):
+            return f'(({emit(node.left)}{compare[type(node.ops[0])]}{emit(node.comparators[0])})*1)'
+        if isinstance(node, ast.Call):
+            name, args = node.func.id, [emit(a) for a in node.args]
+            conditional = conditional or name == 'if'
+            if name.startswith('round') and len(args) == 1:
+                args.append('0')
+            return f'{name.upper()}({",".join(args)})'
         left = '' if isinstance(node, ast.UnaryOp) else emit(node.left)
         right = emit(node.operand if isinstance(node, ast.UnaryOp) else node.right)
         return f'({left}{ops[type(node.op)]}{right})'
@@ -136,7 +150,7 @@ def _custom_formula(expr, refs):
     try:
         tree, names = _parse(expr)
         arithmetic = emit(tree)
-        if names:
+        if names and not conditional:          # if() may use a blank cell in the branch it does not take
             cells = ','.join(refs[name] for name in sorted(names))
             arithmetic = f'IF(COUNT({cells})={len(names)},{arithmetic},"#ERR")'
         return f'IFERROR({arithmetic},"#ERR")'
@@ -146,18 +160,34 @@ def _custom_formula(expr, refs):
 
 def _details(priced, columns, ranges, ids):
     yield _header(HEADERS + [c['name'] for c in columns] + ['Space ID', 'Subject ID'])
-    for i, (target, row) in enumerate(priced, 2):
+    for i, (links, row) in enumerate(priced, 2):
         cells = row[:7]
         cells[5] = _Cell(row[5], _INPUT)
-        first, last = ranges[target]
         if not cells[6]:
             cells[6] = '(No assembly)'
         for col, cost in zip('HG', row[7:9]):
-            formula = f'ROUND(F{i}*SUM(Rates!${col}${first}:${col}${last}),2)'
+            sums = []
+            for target, factor in links:
+                first, last = ranges[target]
+                total = f'SUM(Rates!${col}${first}:${col}${last})'
+                sums.append(total if factor == 1 else f'{factor!r}*{total}')
+            inner = sums[0] if len(sums) == 1 else '(' + '+'.join(sums) + ')'
+            formula = f'ROUND(F{i}*{inner},2)'
             cells.append(_Cell(cost, _COST, formula))
         cells.append(_Cell(row[9], _COST, f'ROUND(H{i}+I{i},2)'))
-        refs = {c['name']: f'{_col(j)}{i}' for j, c in enumerate(columns, 11)
-                if c['type'] in ('number', 'formula')}
+        refs = {}
+        for j, c in enumerate(columns, 11):
+            cell = f'{_col(j)}{i}'
+            if c['type'] in ('number', 'formula'):
+                refs[c['name']] = cell
+            elif c['type'] == 'check':
+                refs[c['name']] = f'IF({cell}="Yes",1,0)'
+            elif c.get('values'):
+                expr = '""'
+                for choice, number in c['values'].items():
+                    text = choice.replace('"', '""')
+                    expr = f'IF({cell}="{text}",{float(number)},{expr})'
+                refs[c['name']] = expr
         refs['Value'] = f'F{i}'
         for c, value in zip(columns, row[10:]):
             if c['type'] == 'formula':
@@ -186,15 +216,16 @@ def _summary(data, summaries, id_columns):
             yield [label or '(Unassigned)', n, missing, *costs]
 
 
-def write_estimate(path, rates, columns, priced):
+def write_estimate(path, rates, columns, priced, names=False):
     # Keep matching rates contiguous so stacked assemblies need only one bounded range.
     groups = {}
     for rate in rates:
         groups.setdefault(rate.target, []).append(rate)
     # Even a drawing with no pricing yet should be ready to estimate in Excel.
-    for target, _ in priced:
-        if target not in groups:
-            groups[target] = [Assembly('(No assembly)', *target, 0, 0)]
+    for links, _ in priced:
+        for target, _factor in links:
+            if target not in groups:
+                groups[target] = [Assembly('(No assembly)', *target, 0, 0)]
     rates, ranges = [], {}
     for target, group in groups.items():
         start = len(rates) + 2
@@ -211,5 +242,5 @@ def write_estimate(path, rates, columns, priced):
         ('Summary', [32, 12, 17, 18, 18, 18], _summary(data, summaries, id_columns)),
         ('Takeoff', [9, 22, 24, 15, 10, 16, 30, 16, 16, 16] + [18] * len(columns) + [0, 0],
          _details(priced, columns, ranges, ids)),
-        ('Rates', [28, 24, 15, 10, 18, 13, 17, 21], _rates(rates)),
+        ('Rates', [28, 24, 15, 10, 18, 13, 17, 21], _rates(rates, names)),
     ])

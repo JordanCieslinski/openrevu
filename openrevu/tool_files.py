@@ -30,7 +30,7 @@ KINDS = {"Square", "Circle", "Line", "PolyLine", "Polygon", "Ink", "FreeText", "
          "StrikeOut", "Squiggly", "Stamp", "Group"}
 KEYS = {"kind", "subject", "comment", "rect", "opacity", "stroke", "fill", "width", "vertices", "arrow", "shape",
         "quads", "art", "rotation", "size", "inset", "dashes", "ends", "measurement", "label", "cutouts", "custom",
-        "column_types", "depth", "unit", "edge", "mode", "parts"}
+        "column_types", "depth", "unit", "edge", "mode", "parts", "symbol", "number", "qty"}
 
 
 def export_set(path: str, name: str, tools: dict, scale: dict | None = None) -> None:

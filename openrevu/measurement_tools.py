@@ -5,12 +5,13 @@ import math
 
 import pymupdf as fitz
 
+from . import counting, quantities
 from ._util import undo_step
 from .core import Markup, PARENT_KEY, DEPTH_KEY, RADIUS_LINE, UNITS, _xget
 
 
 _GEOMETRY = {
-    'count': ('Circle',),
+    'count': ('Circle', 'Polygon'),
     'length': ('Line', 'PolyLine'),
     'perimeter': ('Polygon',),
     'area': ('Polygon', 'Circle'),
@@ -39,7 +40,12 @@ def _validate(d):
         if not (_numbers([value], 1) if column_type == 'number' else isinstance(value, str)):
             raise ValueError(f'Invalid preset value for {name}')
     pts = d['vertices']
-    if shape == 'Circle':
+    if kind == 'count':
+        if d.get('symbol', 'circle') not in counting.SYMBOLS or not _numbers([d.get('size', counting.SIZE)], 1):
+            raise ValueError('Invalid count symbol')
+    if kind == 'count' and shape == 'Polygon':
+        pass
+    elif shape == 'Circle':
         if not _numbers(d['inset'], 4) or _inner_rect(d).is_empty:
             raise ValueError('Invalid circle bounds')
     elif (not isinstance(pts, list) or not all(_numbers(p, 2) for p in pts)
@@ -78,6 +84,12 @@ def describe(markup):
     if not measure or measure[0] not in _GEOMETRY:
         raise ValueError('Unsupported Tool Chest markup')
     d = markup.to_dict()
+    if measure[0] == 'count':
+        d.update(counting.spec(markup), vertices=d.get('vertices') or [],
+                 rect=list(markup.rect))
+    qty = quantities.props(markup)
+    if qty:
+        d['qty'] = qty
     custom = markup.custom()
     if not isinstance(custom, dict):
         raise ValueError('Invalid custom fields')
@@ -114,7 +126,9 @@ def place_measurement(doc, pno, at, d):
         if d['kind'] == 'Circle':
             r = _inner_rect(d) + (dx, dy, dx, dy)
         if kind == 'count':
-            a = doc.add_count(pno, (r.tl + r.br) / 2, color=kw['color'], group=d['subject'])
+            box = fitz.Rect(d['rect']) + (dx, dy, dx, dy)
+            a = doc.add_count(pno, (box.tl + box.br) / 2, color=kw['color'], group=d['subject'],
+                              symbol=d.get('symbol', 'circle'), size=d.get('size'))
         elif kind == 'diameter':
             y = (r.y0 + r.y1) / 2
             a, _ = doc.add_diameter(pno, (r.x0, y), (r.x1, y), **kw)
@@ -150,13 +164,21 @@ def place_measurement(doc, pno, at, d):
             a.update()
         if kind == 'radius':
             Markup(a, pno, doc._page(pno), doc)._draw_radius()
-        m = Markup(a, pno, doc._page(pno), doc)
-        # Don't create columns, coerce between schemas or inject obsolete choices.
-        for col in doc.columns:
-            name = col['name']
-            if d['column_types'].get(name) != col['type']:
-                continue
-            value = d['custom'][name]
-            if col['type'] != 'choice' or value in col['choices']:
-                m.set_custom(name, value)
+        qty = quantities.clean(d.get('qty'))
+        if qty:
+            doc.doc.xref_set_key(a.xref, quantities.KEY, quantities._encode(qty))
+            Markup(a, pno, doc._page(pno), doc)._relabel(kind)
+        _set_custom(doc, pno, a, d)
         return a
+
+
+def _set_custom(doc, pno, a, d):
+    m = Markup(a, pno, doc._page(pno), doc)
+    # Don't create columns, coerce between schemas or inject obsolete choices.
+    for col in doc.columns:
+        name = col['name']
+        if d['column_types'].get(name) != col['type']:
+            continue
+        value = d['custom'][name]
+        if col['type'] != 'choice' or value in col['choices']:
+            m.set_custom(name, value)

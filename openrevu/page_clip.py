@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import pymupdf as fitz
 
-from . import pdfmeasure
+from . import markup_meta, pdfmeasure
 from ._util import replace_file, undo_step
 from .core import Document
 from .filesafety import same_file
@@ -229,6 +229,10 @@ def paste(doc: Document, at: int, clip: PageClip | None = None) -> list[int]:
                 doc.page_scales[at + p] = scales.get(p, default)
             doc.viewports.extend((at + p, r, sc) for q, r, sc in details if q == p)
         doc.columns.extend(c for c in columns if all(c["name"] != o["name"] for o in doc.columns))
+        extra = [x for x in markup_meta.read_statuses(src) or ()
+                 if x[0].lower() not in {n.lower() for n, _ in markup_meta.statuses(doc)}]
+        if extra:
+            doc.status_list = markup_meta.statuses(doc) + extra
         if labels or new_labels:
             old = labels or [str(i + 1) for i in range(n)]
             _set_labels(doc.doc, old[:at] + (new_labels or [""] * k) + old[at:])

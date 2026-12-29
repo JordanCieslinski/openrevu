@@ -11,7 +11,7 @@ from math import cos, dist, radians, sin
 import pymupdf as fitz
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
-from . import geometry, markup_shapes as ms, scale_setup
+from . import geometry, markup_shapes as ms, quantities, scale_setup
 from .core import parse_length
 from .form_ui import _STYLE
 
@@ -164,7 +164,7 @@ class MeasureShapes:
         except ERRORS as e:
             self.status.emit(str(e))
             return self.invalidate([pno])
-        self.status.emit(f"Radius: {self.doc.fmt(*self._markup(pno, xref).measurement())}")
+        self.status.emit(f"Radius: {quantities.text(self._markup(pno, xref))}")
         self._done([pno])
 
     # ---------- cut-outs ----------
@@ -201,7 +201,7 @@ class MeasureShapes:
             self.status.emit(f"Cannot cut that out: {e}")
             return self.invalidate([pno])
         m = self._markup(pno, xref)
-        self.status.emit(f"Cutout added: {self.doc.fmt(*m.measurement())} left")
+        self.status.emit(f"Cutout added: {quantities.text(m)} left")
         if self.selection:
             self.selection = (m,)
         self._done([pno])

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import csv
+import datetime
 import getpass
 import json
 import math
@@ -16,7 +18,7 @@ from typing import BinaryIO
 import pymupdf as fitz  # PyMuPDF
 
 from ._util import mutates as _mutates, undo_step
-from . import markup_shapes, pdfmeasure, geometry
+from . import markup_meta, markup_shapes, pdfmeasure, geometry
 from .filesafety import FileChangedError, PasswordRequired, fingerprint, staged_save
 from .pages import PageOps
 from .sheets import SheetOps
@@ -30,7 +32,7 @@ RECT_TYPES = {"Square", "Circle", "FreeText", "Text", "Stamp"}
 TEXT_MARKUP_TYPES = {"Highlight", "Underline", "StrikeOut", "Squiggly"}  # move-only (quad points)
 DEPTH_KEY = "OR_Depth"
 CUSTOM_KEY = "OR_Custom"
-COLUMN_TYPES = ("text", "number", "choice")
+COLUMN_TYPES = ("text", "number", "choice", "check", "date")
 BASE_COLUMNS = ("Page", "Subject", "Type", "Author", "Status", "Comment", "Value")
 RECREATABLE_KINDS = {"Square", "Circle", "Line", "PolyLine", "Polygon", "Ink", "FreeText", "Text"}  # can be copied / saved as tools
 RESIZABLE_MEASURES = {"length", "perimeter", "area", "volume", "diameter", "radius", "angle"}
@@ -295,18 +297,7 @@ class Markup:
         col = next((c for c in self.d.columns if c["name"] == name), None)
         if col is None:
             raise KeyError(f"no custom column named {name!r}")
-        if value in (None, ""):
-            value = None
-        elif col["type"] == "number":
-            try:
-                value = float(value)
-            except (TypeError, ValueError):
-                raise ValueError(f"{name!r} needs a number, not {value!r}") from None
-        elif col["type"] == "choice":
-            if value not in col["choices"]:
-                raise ValueError(f"{value!r} is not one of {col['choices']}")
-        else:
-            value = str(value)
+        value = column_value(col, value)
         self._edit()
         vals = {k: v for k, v in self.custom().items() if k != name}
         if value is not None:
@@ -457,14 +448,12 @@ class Markup:
             self.annot.update()
             markup_shapes.sync_text(self)
 
-    def set_status(self, s):
-        if s not in STATUSES:
+    def set_status(self, s, *, any_name=False):
+        """`any_name` takes a status that this document does not list (from a peer or an imported file)."""
+        if s not in STATUSES and s not in markup_meta.status_names(self.d) and not any_name:
             raise ValueError(f"unknown status {s!r}")
         self.d.checkpoint()  # review status is not an edit of a locked markup
-        if s:
-            self.d.doc.xref_set_key(self.xref, STATUS_KEY, f"({s})")
-        else:
-            self.d.doc.xref_set_key(self.xref, STATUS_KEY, "null")
+        markup_meta.set_string(self.d.doc, self.xref, STATUS_KEY, s)
 
     def reshape(self, points):
         """Replace the vertices (visual coordinates) of a line, polyline or polygon markup."""
@@ -572,10 +561,9 @@ class Markup:
             return
         for c in labels:
             self._page.delete_annot(c)
-        text = self.d.fmt(kind, val, unit)
-        text = {"diameter": "Ø ", "radius": "R "}.get(kind, "") + text
+        from .quantities import label_text
         color = tuple(self.annot.colors.get("stroke") or (0, 0.4, 1))   # the label has the colour of its markup
-        self.d._label(self.page_no, self._label_center(kind), text, color, self)
+        self.d._label(self.page_no, self._label_center(kind), label_text(self), color, self)
 
     def _relabel(self, kind):
         """Redraw the label from the stored value. The value itself is never changed."""
@@ -749,7 +737,8 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         self._link_doc, self._link_rev = None, -1
         self.viewports: list = []
         self.unit_style, self.fraction = "decimal", 16
-        self.columns: list = []   # custom Markups List columns: {"name", "type", "choices"}
+        self.columns: list = []   # custom Markups List columns: {"name", "type", "choices"[, "values", "default"]}
+        self.hidden = None        # markup_meta.HideView while markups are hidden on screen
         self._undo: list[bytes | BinaryIO] = []
         self._redo: list[bytes | BinaryIO] = []
         weakref.finalize(self, self._release_history, self._undo, self._redo)
@@ -919,6 +908,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         self._vp_state = None
         (default, pages, self.viewports, self.unit_style, self.fraction, self.columns,
          self.default_scale_explicit) = self._read_scales(self.doc)
+        self.status_list = markup_meta.read_statuses(self.doc, TAG)
         return default, pages
 
     @staticmethod
@@ -975,15 +965,21 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
                 "pages": {str(remap(k)): v.to_dict() for k, v in self.page_scales.items() if keep is None or k in keep},
                 "viewports": [{"page": remap(p), "rect": list(r), "scale": sc.to_dict()} for p, r, sc in self.viewports
                               if keep is None or p in keep],
-                "style": self.unit_style, "fraction": self.fraction, "columns": self.columns}
+                "style": self.unit_style, "fraction": self.fraction, "columns": self.columns,
+                **({} if self.status_list is None else {"statuses": self.status_list})}
 
     def _write_settings(self, target: fitz.Document, pages=None):
         """Store the settings in the keywords of `target` (this document, or a new file made from some of its pages)."""
         md = dict(target.metadata or {})
         kw = [p for p in (md.get("keywords") or "").split(";") if p and not p.startswith(TAG + "-scale")]
-        kw.append(f"{TAG}-scales={json.dumps(self._settings_blob(pages))}")
+        # the keywords are split at semicolons, so none may stand in a name
+        blob = json.dumps(self._settings_blob(pages)).replace(";", "\\u003b")
+        kw.append(f"{TAG}-scales={blob}")
         md["keywords"] = ";".join(kw)
         target.set_metadata(md)
+        if target is not self.doc:
+            from .quantities import copy_document_units
+            copy_document_units(self.doc, target)
         # Undo checkpoints also write settings. Don't reload every page on each pen stroke.
         state = repr((len(target), self.default_scale, self.default_scale_explicit, self.page_scales, self.viewports))
         if target is self.doc and self._vp_state == state:
@@ -1017,7 +1013,8 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     def fmt(self, kind: str, val: float, unit: str) -> str:
         """Format a measurement with this document's unit style."""
-        return format_value(kind, val, unit, self.unit_style, self.fraction)
+        from .quantities import fmt
+        return fmt(self, kind, val, unit)
 
     @_mutates
     def set_unit_style(self, style: str = "decimal", fraction: int = 16) -> int:
@@ -1036,8 +1033,8 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         return n
 
     @_mutates
-    def add_column(self, name: str, type: str = "text", choices=()):
-        """Add a custom column to the Markups List (text, number, or choice)."""
+    def add_column(self, name: str, type: str = "text", choices=(), default=""):
+        """Add a custom column to the Markups List. A choice may carry a number: "Paint=1.5"."""
         name = (name or "").strip()
         if not name:
             raise ValueError("the column needs a name")
@@ -1045,10 +1042,15 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
             raise ValueError(f"a column named {name!r} already exists")
         if type not in COLUMN_TYPES:
             raise ValueError(f"the column type must be one of {COLUMN_TYPES}")
-        choices = [c.strip() for c in choices if c.strip()]
-        if type == "choice" and not choices:
-            raise ValueError("a choice column needs at least one choice")
-        self.columns.append({"name": name, "type": type, "choices": choices if type == "choice" else []})
+        self.columns.append(make_column(name, type, choices, default))
+
+    @_mutates
+    def set_column(self, name: str, choices=(), default=""):
+        """Change the choices and the default value of a custom column. Stored values stay."""
+        col = next((c for c in self.columns if c["name"] == name), None)
+        if col is None or col["type"] == "formula":
+            raise KeyError(name)
+        self.columns = [make_column(name, col["type"], choices, default) if c is col else c for c in self.columns]
 
     @_mutates
     def remove_column(self, name: str):
@@ -1065,12 +1067,13 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     def column_totals(self, name: str) -> dict:
         """Sum of a number column, per subject: {subject: total}."""
+        from .takeoff_model import values
         col = next((c for c in self.columns if c["name"] == name), None)
         if col is None or col["type"] != "number":
             raise ValueError(f"{name!r} is not a number column")
         out: dict = {}
         for m in self.markups():
-            v = m.custom().get(name)
+            v = values(m).get(name)
             if v is not None:
                 out[m.subject] = out.get(m.subject, 0.0) + v
         return out
@@ -1185,7 +1188,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         a.set_colors(stroke=color, fill=fill)
         a.set_border(width=width)
         a.set_opacity(opacity)
-        a.set_info(title=self.author, subject=subject, content=content)
+        a.set_info(title=self.author, **_now(), subject=subject, content=content)
         a.update()
         if measure:
             self.doc.xref_set_key(a.xref, MEASURE_KEY, f"({measure})")
@@ -1228,7 +1231,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         quads = [fitz.Rect(w[:4]).quad for w in words] or [ru.quad]
         a = getattr(page, f"add_{kind}_annot")(quads=quads)
         a.set_colors(stroke=color)
-        a.set_info(title=self.author, subject=kind.title())
+        a.set_info(title=self.author, **_now(), subject=kind.title())
         a.update()
         return a
 
@@ -1252,7 +1255,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
     def add_text(self, pno, rect, text, color=(1, 0, 0), fontsize=12, fill=(1, 1, 1)):
         a = self._page(pno).add_freetext_annot(self._ru(pno, rect), text, fontsize=fontsize, text_color=color, fill_color=fill,
                                                rotate=self._page(pno).rotation)
-        a.set_info(title=self.author, subject="Text")
+        a.set_info(title=self.author, **_now(), subject="Text")
         a.update()
         return a
 
@@ -1261,7 +1264,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         """Text box with a leader line to `tip` (a callout)."""
         a = self._page(pno).add_freetext_annot(self._ru(pno, rect), text, fontsize=fontsize, text_color=color, fill_color=(1, 1, 1),
                                                rotate=self._page(pno).rotation)
-        a.set_info(title=self.author, subject="Callout")
+        a.set_info(title=self.author, **_now(), subject="Callout")
         a.update()
         r = fitz.Rect(rect)
         c = fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
@@ -1271,7 +1274,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
     @_mutates
     def add_note(self, pno, point, text):
         a = self._page(pno).add_text_annot(self._tu(pno, point), text)
-        a.set_info(title=self.author, subject="Note", content=text)
+        a.set_info(title=self.author, **_now(), subject="Note", content=text)
         a.update()
         return a
 
@@ -1280,7 +1283,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         pg = markup._page
         r = markup.annot.rect
         a = pg.add_text_annot((r.x1, r.y0), text)
-        a.set_info(title=self.author, subject="Reply", content=text)
+        a.set_info(title=self.author, **_now(), subject="Reply", content=text)
         a.update()
         self.doc.xref_set_key(a.xref, "IRT", f"{markup.xref} 0 R")
         return a
@@ -1300,14 +1303,14 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
             sp.insert_textbox(fitz.Rect(8, h * 0.66, w - 8, h - 4), lines[1], fontsize=18, color=color, align=1)
         sp.set_rotation((360 - self._page(pno).rotation) % 360)  # pre-rotate so it displays upright on rotated pages
         a = self._page(pno).add_stamp_annot(self._ru(pno, r), stamp=sp.get_pixmap(dpi=144))
-        a.set_info(title=self.author, subject="Stamp", content=text)
+        a.set_info(title=self.author, **_now(), subject="Stamp", content=text)
         a.update()
         return a
 
     @_mutates
     def add_image_stamp(self, pno, rect, image_path, subject="Image"):
         a = self._page(pno).add_stamp_annot(self._ru(pno, rect), stamp=image_path)
-        a.set_info(title=self.author, subject=subject)
+        a.set_info(title=self.author, **_now(), subject=subject)
         a.update()
         return a
 
@@ -1345,7 +1348,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
             a.set_colors(stroke=col, fill=fill)
             a.set_border(width=d.get("width", 1))
             a.set_opacity(d.get("opacity", 1))
-        a.set_info(title=self.author, subject=d.get("subject", ""), content=d.get("comment", ""))
+        a.set_info(title=self.author, **_now(), subject=d.get("subject", ""), content=d.get("comment", ""))
         a.update()
         if "shape" in d:
             markup_shapes.restore(self, pno, a, d, offset)
@@ -1354,12 +1357,18 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     # --- measurements (takeoff) ---
     def _label(self, pno, center, text, color, parent):
-        w = 6.2 * len(text) + 8
-        r = fitz.Rect(center[0] - w / 2, center[1] - 8, center[0] + w / 2, center[1] + 8)
+        lines = text.split("\n")
+        w, h = 6.2 * max(map(len, lines)) + 8, 8 + 6 * (len(lines) - 1)
+        r = fitz.Rect(center[0] - w / 2, center[1] - h, center[0] + w / 2, center[1] + h)
         a = self._page(pno).add_freetext_annot(self._ru(pno, r), text, fontsize=10, text_color=color, fill_color=(1, 1, 1))
-        a.set_info(title=self.author, subject="Label")
+        a.set_info(title=self.author, **_now(), subject="Label")
         a.update()
         self.doc.xref_set_key(a.xref, PARENT_KEY, f"{parent.xref} 0 R")
+
+    def _label_for(self, pno, center, annot, color):
+        """Label a new measurement with its value as the document shows it."""
+        from .quantities import label_text
+        self._label(pno, center, label_text(Markup(annot, pno, self._page(pno), self)), color, annot)
 
     @staticmethod
     def _centroid(pts):
@@ -1377,7 +1386,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         pdfmeasure.mark_measurement(self.doc, a.xref, a.type[1], 'length', sc.unit, sc.unit_per_pt)
         if label:
             mid = pts[len(pts) // 2] if len(pts) > 2 else self._centroid(pts)
-            self._label(pno, mid, self.fmt("length", v, sc.unit), color, a)
+            self._label_for(pno, mid, a, color)
         return a, v
 
     @_mutates
@@ -1388,7 +1397,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         a = self._page(pno).add_polygon_annot(self._tus(pno, pts))
         self._finish(a, color, 1.5, subject, measure=f"perimeter:{v:.10g}:{sc.unit}")
         if label:
-            self._label(pno, self._centroid(pts), self.fmt("perimeter", v, sc.unit), color, a)
+            self._label_for(pno, self._centroid(pts), a, color)
         return a, v
 
     @_mutates
@@ -1399,11 +1408,11 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         v = sc.area(pts) - sum(sc.area(c) for c in cutouts)
         if v < 0:
             raise ValueError("cutouts exceed the area")
-        kind, unit, txt = "area", sc.unit, f"{v:.2f} {sc.unit}²"
+        kind, unit = "area", sc.unit
         if depth is not None:
             if not math.isfinite(depth) or depth <= 0:
                 raise ValueError("depth must be positive")
-            v, kind, txt = v * depth, "volume", f"{v * depth:.2f} {sc.unit}³"
+            v, kind = v * depth, "volume"
         a = self._page(pno).add_polygon_annot(self._tus(pno, pts))
         self._finish(a, color, 1.5, subject, fill=color, opacity=0.25, measure=f"{kind}:{v:.10g}:{unit}")
         if depth is not None:
@@ -1413,7 +1422,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         for c in cutouts:
             self._cutout_annot(pno, c, a.xref)
         if label:
-            self._label(pno, self._centroid(pts), txt, color, a)
+            self._label_for(pno, self._centroid(pts), a, color)
         return a, v
 
     def _cutout_annot(self, pno, pts, parent):
@@ -1503,7 +1512,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         m = Markup(a, pno, self._page(pno), self)
         m._draw_radius()
         if label:
-            self._label(pno, m._label_center("radius"), "R " + self.fmt("radius", v, unit), m.annot.colors["stroke"], a)
+            self._label_for(pno, m._label_center("radius"), a, m.annot.colors["stroke"])
         return a
 
     def region_polygon(self, pno, point, max_px=4000, threshold=200):
@@ -1547,7 +1556,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         for c in cutouts:
             self._cutout_annot(pno, c, a.xref)
         if label:
-            self._label(pno, self._centroid([tuple(r.tl), tuple(r.br)]), f"{v:.2f} {sc.unit}²", color, a)
+            self._label_for(pno, self._centroid([tuple(r.tl), tuple(r.br)]), a, color)
         return a, v
 
     @_mutates
@@ -1560,7 +1569,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         a = self._page(pno).add_circle_annot(self._ru(pno, fitz.Rect(c[0] - rad, c[1] - rad, c[0] + rad, c[1] + rad)))
         self._finish(a, color, 1.5, subject, measure=f"diameter:{v:.10g}:{sc.unit}")
         if label:
-            self._label(pno, c, "Ø " + self.fmt("diameter", v, sc.unit), color, a)
+            self._label_for(pno, c, a, color)
         return a, v
 
     @_mutates
@@ -1573,18 +1582,16 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         return a, deg
 
     @_mutates
-    def add_count(self, pno, point, color=(0.8, 0, 0.8), group="Count"):
-        r = fitz.Rect(point[0] - 5, point[1] - 5, point[0] + 5, point[1] + 5)
-        a = self._page(pno).add_circle_annot(self._ru(pno, r))
-        self._finish(a, color, 1.5, group, fill=color, measure="count:1:ea")
-        return a
+    def add_count(self, pno, point, color=(0.8, 0, 0.8), group="Count", symbol="circle", size=None):
+        from .counting import add_mark
+        return add_mark(self, pno, point, color, group, symbol, size)
 
     # --- querying / editing ---
     def markups(self, include_children=False, *, page_no=None):
         out = []
         pages = enumerate(self.doc) if page_no is None else [(page_no, self._page(page_no))]
         for pno, page in pages:
-            for a in page.annots() or []:
+            for a in markup_meta.page_annots(page):
                 if a.type[1] in ("Popup", "Link", "Widget"):
                     continue
                 if not include_children and (_xget(self.doc, a.xref, PARENT_KEY) or _xget(self.doc, a.xref, "IRT")):
@@ -1597,6 +1604,9 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         pt = fitz.Point(point)
         hits = [m for m in self.markups(page_no=pno) if (m.rect + (-tol, -tol, tol, tol)).contains(pt)]
         hits = [m for m in hits if markup_shapes.near_dimension(m, point, tol)]
+        if self.hidden:
+            unseen = self.hidden.xrefs(pno)
+            hits = [m for m in hits if m.xref not in unseen]
         # Space boundaries often enclose the whole drawing. Prefer the markup inside.
         for m in reversed(hits):
             if not _xget(self.doc, m.xref, 'OR_Space'):
@@ -1627,18 +1637,20 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     def takeoff(self, markups=None):
         """{(kind, unit): total} over all measurement markups."""
+        from .quantities import reported
         totals: dict = {}
         for m in self.markups() if markups is None else markups:
-            r = m.measurement()
+            r = reported(m)
             if r:
                 totals[(r[0], r[2])] = totals.get((r[0], r[2]), 0.0) + r[1]
         return totals
 
     def takeoff_by_subject(self, markups=None):
         """{(subject, kind, unit): (count_of_items, total)} — a measurement summary."""
+        from .quantities import reported
         out: dict = {}
         for m in self.markups() if markups is None else markups:
-            r = m.measurement()
+            r = reported(m)
             if r:
                 n, t = out.get((m.subject, r[0], r[2]), (0, 0.0))
                 out[(m.subject, r[0], r[2])] = (n + 1, t + r[1])
@@ -1646,17 +1658,21 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     def export_csv(self, path):
         from .takeoff_model import unit_text, values
+        from .quantities import column_text, extra_columns, reported
         with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
+            items = markup_shapes.without_parts(self.markups())
+            extra, found = extra_columns(items, self)
             w.writerow(["page", "type", "subject", "author", "status", "comment", "replies", "measure", "value", "unit"]
-                       + [c["name"] for c in self.columns])
-            for m in markup_shapes.without_parts(self.markups()):
-                r = m.measurement()
+                       + [c["name"] for c in self.columns] + extra)
+            for m in items:
+                r = reported(m)
+                more = found.get((m.page_no, m.xref), {})
                 cv = values(m)
                 w.writerow([m.page_no + 1, m.kind, m.subject, m.author, m.status, m.comment,
                             " | ".join(f"{a}: {t}" for a, t in m.replies()),
-                            r[0] if r else "", f"{r[1]:.4f}" if r else "", unit_text(r[0], r[2]) if r else ""]
-                           + [cv.get(c["name"], "") for c in self.columns])
+                            r[0] if r else "", f"{r[1]:.4f}" if r else "", unit_text(r[0], r[2], self) if r else ""]
+                           + [cv.get(c["name"], "") for c in self.columns] + [column_text(more.get(h)) for h in extra])
 
     def export_summary_csv(self, path):
         from .takeoff_model import unit_text
@@ -1664,10 +1680,12 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
             w = csv.writer(f)
             w.writerow(["subject", "measure", "items", "total", "unit"])
             for (s, k, u), (n, t) in sorted(self.takeoff_by_subject().items()):
-                w.writerow([s, k, n, f"{t:.4f}", unit_text(k, u)])
+                w.writerow([s, k, n, f"{t:.4f}", unit_text(k, u, self)])
 
-    def render(self, pno, zoom=1.0, clip=None) -> fitz.Pixmap:
-        return self._page(pno).get_pixmap(matrix=fitz.Matrix(zoom, zoom), annots=True, clip=clip)
+    def render(self, pno, zoom=1.0, clip=None, *, everything=False) -> fitz.Pixmap:
+        """Draw a page. Hidden markups are left out unless `everything` is set."""
+        with self.hidden.applied(pno) if self.hidden and not everything else contextlib.nullcontext():
+            return self._page(pno).get_pixmap(matrix=fitz.Matrix(zoom, zoom), annots=True, clip=clip)
 
     def save(self, path=None, *, force=False, **opts):
         """Atomically save, preserving encryption. Changed, missing or signed targets raise
@@ -1717,7 +1735,66 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         self._prior_scales = None
 
 
+def make_column(name: str, type: str, choices=(), default="") -> dict:
+    """A custom column record. Raises ValueError for unusable choices or default."""
+    col = {"name": name, "type": type, "choices": []}
+    if type == "choice":
+        numbers = {}
+        for c in choices:
+            label, sep, number = c.strip().rpartition("=")
+            try:
+                value = float(number) if sep and label.strip() else None
+            except ValueError:
+                value = None
+            label = label.strip() if value is not None and math.isfinite(value) else c.strip()
+            if label and label not in col["choices"]:
+                col["choices"].append(label)
+                if value is not None and math.isfinite(value):
+                    numbers[label] = value
+        if not col["choices"]:
+            raise ValueError("a choice column needs at least one choice")
+        if numbers:
+            col["values"] = numbers
+    default = column_value(col, default.strip() if isinstance(default, str) else default)
+    if default is not None:
+        col["default"] = default
+    return col
+
+
+def column_value(col: dict, value):
+    """`value` as stored for this column, None when empty. Raises ValueError when it does not fit."""
+    name, kind = col["name"], col["type"]
+    if value in (None, ""):
+        return None
+    if kind == "number":
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name!r} needs a number, not {value!r}") from None
+    elif kind == "choice":
+        if value not in col["choices"]:
+            raise ValueError(f"{value!r} is not one of {col['choices']}")
+    elif kind == "check":
+        word = str(value).strip().lower()
+        if word not in ("yes", "no", "true", "false", "1", "0"):
+            raise ValueError(f"{name!r} is a checkmark: use Yes or No")
+        value = "Yes" if word in ("yes", "true", "1") else "No"
+    elif kind == "date":
+        try:
+            value = datetime.date.fromisoformat(str(value).strip()).isoformat()
+        except ValueError:
+            raise ValueError(f"{name!r} needs a date as YYYY-MM-DD, not {value!r}") from None
+    else:
+        value = str(value)
+    return value
+
+
+def _now() -> dict:
+    """Creation and change dates for a new markup."""
+    stamp = fitz.get_pdf_now()
+    return {"creationDate": stamp, "modDate": stamp}
+
+
 def _today() -> str:
-    import datetime
     return datetime.date.today().isoformat()
 

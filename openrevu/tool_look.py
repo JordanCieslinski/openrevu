@@ -10,7 +10,7 @@ from contextlib import contextmanager
 import pymupdf as fitz
 from PyQt5 import QtWidgets
 
-from . import markup_shapes as ms
+from . import markup_shapes as ms, quantities
 from ._util import undo_step
 from .core import PARENT_KEY, UNITS, Document, Markup, Scale, _xget
 
@@ -39,6 +39,11 @@ def canvas_tool(data) -> str | None:
             return "EllipseArea" if kind == "Circle" else "Area"
         if measure == "radius":
             return "Radius" if kind == "Circle" else "Radius3"
+        qty = data.get("qty")
+        if measure == "length" and isinstance(qty, dict) and qty.get("main") == "wall area":
+            return "WallArea"
+        if measure == "length" and kind == "PolyLine":
+            return "Polylength"
         return _MEASURE_TOOLS.get(measure)
     if _shape_type(data) in _SHAPE_TOOLS:
         return _SHAPE_TOOLS[_shape_type(data)]
@@ -58,7 +63,7 @@ def look_key(data) -> str:
     """Equal for two tools that differ only in where and how large they are."""
     if data.get("parts"):
         return json.dumps([look_key(p) for p in data["parts"]])
-    geometry = ("rect", "vertices", "quads", "edge", "cutouts", "inset", "shape", "mode")
+    geometry = ("rect", "vertices", "quads", "edge", "cutouts", "inset", "shape", "mode", "number")
     look = {k: v for k, v in data.items() if k not in geometry}
     shape = data.get("shape")
     if isinstance(shape, dict):
@@ -123,6 +128,10 @@ def apply(doc, pno, xrefs, data):
         measured = _find(doc, pno, x)
         value = measured.measurement()
         if value and "measurement" in data:
+            qty = quantities.clean(data.get("qty"))
+            qty.pop("openings_sq_in", None)          # openings belong to the one wall they were counted on
+            if qty and value[0] == data["measurement"]:
+                doc.doc.xref_set_key(x, quantities.KEY, quantities._encode(qty))
             if not data.get("label", True):
                 for child in measured._children_markups():
                     if child.subject == "Label":
@@ -172,6 +181,9 @@ def depth_for(data, unit, default):
     """The depth of a volume tool in the units of the page it is drawn on."""
     if data and data.get("measurement") == "volume":
         return data["depth"] * UNITS[unit] / UNITS[data["unit"]]
+    height = quantities.clean((data or {}).get("qty")).get("depth_in")
+    if height and canvas_tool(data) == "WallArea":
+        return height * UNITS[unit]
     return default
 
 

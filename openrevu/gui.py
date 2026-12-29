@@ -14,9 +14,10 @@ from . import __version__
 from .glass import BUTTON, GlassOverlay, RailBar, add_glass_action, pref_on, round_menu  # noqa: F401  (add_glass_action re-exported)
 from .appearance import HistoryCanvas as Canvas, install, prepare, tool_icon
 from .icons import MEASURE_TOOLS
+from . import markup_meta as meta
 from . import markup_shapes as ms
 from ._util import undo_step
-from .core import STATUSES, Document
+from .core import Document
 from .gui_ops import ERRORS, FIELD_LABELS, DocumentOps, FormOps, parse_pages, plain  # noqa: F401
 from .filesafety import same_file
 from . import forms, recovery, takeoff, scale_setup, markup_style, stamp_ui, views, workspaces
@@ -25,10 +26,15 @@ from .page_panel import PageList, PageOpsUi
 from .print_ui import run_print
 from .stamp_library import StampLibrary
 from .split_view import SplitView
+from .list_ui import ListActions
+from .markup_edit import MarkupEdit
+from .markup_rows import custom_text
+from .markups_list import MarkupsPanel
 from .projects import open_project
 from .peer_ui import open_review
 from .visual_search import start_search
-from .toolchest import ToolChest, snapshot
+from . import count_ui, quantities, quantity_ui
+from .toolchest import ToolChest
 from .chest_ui import ChestOps
 
 # tool groups shown as drop-down buttons (each remembers the last tool you used)
@@ -38,7 +44,8 @@ TOOL_GROUPS = {
     "Text & Review": ["Text", "Callout", "Note", "Highlight", "Highlighter", "Underline", "Strikeout", "Squiggly"],
     "Stamp & Sign": ["Stamp", "Signature", "Redact"],
     "Insert": ["Image", "Snapshot", "CopyText", "Link"],
-    "Measure": ["Calibrate", "Length", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
+    "Measure": ["Calibrate", "Length", "Polylength", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
+                "WallArea",
                 "Diameter", "Radius", "Radius3", "Angle", "Count", "CutPolygon", "CutRect", "CutEllipse",
                 "SketchRect", "SketchEllipse", "SketchLine", "SketchPolygon", "Viewport"],
 }
@@ -47,7 +54,7 @@ LABELS = {"CopyText": "Copy text", "RectArea": "Rectangle area", "EllipseArea": 
           "PolyCloud": "Cloud polygon", "CloudPlus": "Cloud+", "Highlighter": "Freehand highlighter",
           "Painter": "Format painter", "Radius": "Radius (centre, edge)", "Radius3": "Radius (three points)",
           "CutPolygon": "Cutout polygon", "CutRect": "Cutout rectangle", "CutEllipse": "Cutout ellipse",
-          "SketchRect": "Sketch rectangle to scale", "SketchEllipse": "Sketch ellipse to scale",
+          "SketchRect": "Sketch rectangle to scale", "WallArea": "Wall area", "SketchEllipse": "Sketch ellipse to scale",
           "SketchLine": "Sketch line to scale", "SketchPolygon": "Sketch polygon to scale"}
 SHORTCUTS = {"Select": "V", "Pan": "H", "Rectangle": "R", "Ellipse": "E", "Line": "L", "Arrow": "A",
              "Polyline": "Y", "Cloud": "C", "Pen": "P", "Text": "T", "Callout": "O", "Note": "N",
@@ -66,6 +73,8 @@ TOOL_HINTS = {
     "Calibrate": "Drag across a dimension that you know, then enter its real length.",
     "Length": "Click each point. Double-click to finish.",
     "Perimeter": "Click each corner. Double-click to finish.",
+    "Polylength": "Click each point of an open run. Double-click to finish.",
+    "WallArea": "Click along the wall. Double-click to finish. The height is the Height value.",
     "Area": "Click each corner. Double-click to finish.",
     "Volume": "Click each corner. Double-click to finish. The volume uses the Depth value.",
     "Polyline": "Click each point. Double-click to finish.",
@@ -86,7 +95,7 @@ TOOL_HINTS = {
     "Link": "Drag a region. Then enter a web address or a page number.",
     "CopyText": "Drag over text. OpenRevu copies it to the clipboard.",
     "Redact": "Drag an area. Then use Document > Apply redactions to remove the content.",
-    "Count": "Click each item to count. Set the group name in the toolbar.",
+    "Count": "Click each item to count; click a mark to remove it. Group, symbol and colour are in the toolbar.",
     "Radius": "Click the centre, then a point on the circle.",
     "Radius3": "Click three points along a curve, in order.",
     "CutPolygon": "Inside an area or volume, click each corner of the hole. Double-click or press Enter.",
@@ -106,15 +115,6 @@ QTreeWidget::item { padding: 3px 0; }
 def native_key(seq: str) -> str:
     """A shortcut as this platform writes it (Command symbols on macOS)."""
     return QtGui.QKeySequence(seq).toString(QtGui.QKeySequence.NativeText)
-
-
-def custom_text(v) -> str:
-    """A custom column value as text that reads back to the same value (1234567 is not shown as 1.23457e+06)."""
-    if v is None or v == "":
-        return ""
-    if isinstance(v, float):
-        return str(int(v)) if v.is_integer() and abs(v) < 1e15 else repr(v)
-    return str(v)
 
 
 class Prefs:
@@ -290,7 +290,7 @@ class ThumbList(PageList):
         super().resizeEvent(ev)
 
 
-class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
+class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWindow):
     active_canvas_changed = QtCore.pyqtSignal()     # Main.cv is another canvas, or none
 
     def __init__(self, path=None, prefs=None):
@@ -308,7 +308,6 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         self.mcp = McpBridge(self)                 # off until the user turns it on, at every start
         self.color = (1.0, 0.0, 0.0)
         self.fill_color = None
-        self._rows: list = []
         self._hits: list = []
         self._hits_doc = None                      # the document the search results are in
         self._busy = False
@@ -661,7 +660,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         self.p_subject = W.QLineEdit()
         self.p_comment = W.QPlainTextEdit(maximumHeight=80)
         self.p_status = W.QComboBox()
-        self.p_status.addItems([s or "(none)" for s in STATUSES])
+        self.p_status.addItems(["(none)"] + [n for n, _ in meta.DEFAULT_STATUSES])
         self.p_replies = W.QListWidget(maximumHeight=110)
         self.p_reply = W.QLineEdit(placeholderText="Write a reply, then press Enter")
         self.p_info = W.QLabel("Select a markup to see its properties.")
@@ -671,15 +670,20 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         self.p_custom_form = W.QFormLayout()          # one editor for each custom column
         self.p_custom_editors: dict = {}
         self._cols_sig = None
-        for lbl, w in (("Subject", self.p_subject), ("Comment", self.p_comment), ("Status", self.p_status)):
+        self.p_label = W.QLineEdit(placeholderText="")
+        for lbl, w in (("Subject", self.p_subject), ("Comment", self.p_comment), ("Status", self.p_status),
+                       ("Label", self.p_label)):
             pl.addRow(lbl, w)
         pl.addRow(self.p_custom_form)
         for lbl, w in (("Replies", self.p_replies), ("", self.p_reply)):
             pl.addRow(lbl, w)
         self._build_shape_props(pl)
-        self.p_subject.editingFinished.connect(lambda: self._prop(lambda m: m.set_subject(self.p_subject.text())))
+        self.measure_props = quantity_ui.MeasureProps(self)
+        pl.insertRow(pl.getWidgetPosition(self.p_replies)[0], self.measure_props)
+        self.p_subject.editingFinished.connect(self._commit_subject)
+        self.p_label.editingFinished.connect(self._commit_label)
         self.p_comment.installEventFilter(self)
-        self.p_status.activated.connect(lambda i: self._prop(lambda m: m.set_status(STATUSES[i])))
+        self.p_status.activated.connect(self._pick_status)
         self.p_reply.returnPressed.connect(self._add_reply)
         self._add_panel(self.right_tabs, pw, "Properties", "properties")
 
@@ -717,42 +721,18 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         self.right_dock = self._dock("Properties and Tools", self.right_tabs, QtCore.Qt.RightDockWidgetArea)
 
         # ---- bottom: Markups List
-        mkw = W.QWidget()
-        mkl = W.QVBoxLayout(mkw)
-        mkl.setContentsMargins(8, 4, 8, 4)
-        mkl.setSpacing(4)
-        frow = W.QHBoxLayout()
-        self.mk_filter = W.QLineEdit(placeholderText="Filter markups…")
-        self.mk_status = W.QComboBox()
-        self.mk_status.addItems(["Any status"] + [s or "(none)" for s in STATUSES])
-        self.totals = W.QLabel()
-        frow.addWidget(self.mk_filter, 2)
-        frow.addWidget(self.mk_status)
-        frow.addWidget(self.totals, 3)
-        mkl.addLayout(frow)
-        self.mk_table = W.QTableWidget(0, 7, selectionBehavior=W.QAbstractItemView.SelectRows,
-                                       editTriggers=W.QAbstractItemView.NoEditTriggers, sortingEnabled=True)
-        self.mk_table.setHorizontalHeaderLabels(["Page", "Subject", "Type", "Author", "Status", "Comment", "Value"])
-        self.mk_table.horizontalHeader().setStretchLastSection(True)
-        self.mk_table.verticalHeader().hide()
-        self.mk_table.verticalHeader().setDefaultSectionSize(22)
-        self.mk_table.horizontalHeader().setSectionResizeMode(W.QHeaderView.Interactive)   # the user can widen a column
-        self.mk_table.setWordWrap(False)
-        self.mk_table.setShowGrid(False)
-        self._align_headers(self.mk_table, (6,))
-        self.mk_table.setTextElideMode(QtCore.Qt.ElideRight)
-        self.mk_table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.mk = MarkupsPanel(self)
+        self.mk_filter, self.mk_status, self.totals = self.mk.filter, self.mk.status, self.mk.totals
+        self.mk_table = self.mk.table
         self.mk_table.customContextMenuRequested.connect(self._table_menu)
         self.mk_table.itemSelectionChanged.connect(self._table_select)
         hh = self.mk_table.horizontalHeader()
-        hh.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         hh.customContextMenuRequested.connect(self._header_menu)
-        hh.setToolTip("Right-click to add or remove a column")
         self._filter_timer = QtCore.QTimer(self, singleShot=True, interval=150)
-        self._filter_timer.timeout.connect(self.refresh_markups)
+        self._filter_timer.timeout.connect(self.mk.apply)
         self.mk_filter.textChanged.connect(self._filter_changed)
-        self.mk_status.currentIndexChanged.connect(self.refresh_markups)
-        mkl.addWidget(self.mk_table)
+        self.mk_status.currentIndexChanged.connect(lambda _i: self.mk.apply())
+        mkw = self.mk
         self.d_markups = self._dock("Markups List", mkw, QtCore.Qt.BottomDockWidgetArea)
         self.resizeDocks([self.left_dock, self.right_dock], [230, 290], QtCore.Qt.Horizontal)
         self.resizeDocks([self.d_markups], [160], QtCore.Qt.Vertical)      # about three rows
@@ -833,8 +813,10 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
                 at += 1
         self._shape_shown = wanted
 
-    def _load_shape_props(self, m):
+    def _load_shape_props(self, m, units=()):
         try:
+            if len(units) > 1:
+                return self._load_shape_many(units)
             hatch = m is not None and ms.can_hatch(m)
             fmt = m is not None and markup_style.text_formats(m)
             wanted = [self.p_hatch] if hatch else []
@@ -865,36 +847,10 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         def apply(m):
             old = ms.hatch_of(m) or {}
             ms.set_hatch(m, pattern, **{k: old[k] for k in ("color", "spacing", "width") if pattern and k in old})
-        self._prop(apply)
+        self._prop(apply, applies=ms.can_hatch)
 
     def format_selection(self, **kw):
-        self._prop(lambda m: ms.format_text(m, **kw))
-
-    def reorder_selection(self, front):
-        if not (self.cv and self.cv.selection and self.commit_form()):
-            return
-        keys = [(m.page_no, m.xref) for m in self.cv.selection]
-        try:
-            (ms.bring_to_front if front else ms.send_to_back)(self.doc, self.cv.selection)
-        except ERRORS as e:
-            self.statusBar().showMessage(str(e))
-        self.cv.reselect(keys)                  # reordering reloads the document: old handles are stale
-        self._after_change()
-
-    def lock_selection(self, locked):
-        if not (self.cv and self.cv.selection and self.commit_form()):
-            return
-        items = self.cv.selection
-        try:
-            with undo_step(self.doc):
-                for m in items:
-                    ms.set_locked(m, locked)
-        except ERRORS as e:
-            self.statusBar().showMessage(str(e))
-            return self.cv.reload()
-        self.cv.invalidate([items[0].page_no])
-        self._after_change()
-        self.statusBar().showMessage("Locked." if locked else "Unlocked.")
+        self._prop(lambda m: ms.format_text(m, **kw), applies=markup_style.text_formats)
 
     def start_painter(self):
         """Format painter; the selected markup, if there is one, is the one to copy from."""
@@ -967,8 +923,10 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         self._act(e, "Cut markup", self.cut_markup, "Ctrl+X")
         self._act(e, "Copy markup", self.copy_markup, "Ctrl+C", tool_icon("copy"))
         self._act(e, "Paste markup", self.paste_markup, "Ctrl+V")
+        self._act(e, "Paste in place", self.paste_in_place, "Ctrl+Shift+V")
         self._act(e, "Duplicate markup", self.duplicate_selected, "Ctrl+D", tool_icon("duplicate"))
         self._act(e, "Delete markup", self.delete_selected, "Delete", tool_icon("delete"))
+        self._act(e, "Select all on page\tCtrl+A", self.select_all_on_page)        # the drawing handles the key
         self._act(e, "Format painter", self.start_painter, icon=tool_icon("Painter"))
         self._act(e, "Flip horizontally", lambda: self.cv and self.cv.flip_selection(True))
         self._act(e, "Flip vertically", lambda: self.cv and self.cv.flip_selection(False))
@@ -1041,6 +999,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
                 self._act(sub, LABELS[n], lambda n=n: self.set_tool(n), icon=tool_icon(n))
         self.act_arch = self._act(m, "Show feet and inches (12' 6 1/2\")", self.toggle_arch_units)
         self.act_arch.setCheckable(True)
+        self._act(m, "Units and precision…", lambda: quantity_ui.units_dialog(self))
         self._act(m, "Manage scales…", self.show_scales)
         self._act(m, 'Remove viewport…', self.remove_viewport)
         self._act(m, "Measurement summary…", self.show_summary)
@@ -1234,6 +1193,8 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         self.opt_widgets = {"Stamp": [pt.addWidget(self.opt_stamp_lbl), pt.addWidget(self.w_stamp)],
                             "Count": [pt.addWidget(self.opt_group_lbl), pt.addWidget(self.w_group)],
                             "Volume": [pt.addWidget(self.w_depth)]}
+        self.opt_widgets["WallArea"] = self.opt_widgets["Volume"]
+        self.opt_widgets["Count"] += count_ui.build_toolbar(self, pt)
         self.w_stamp.currentTextChanged.connect(self._stamp_changed)
         self.w_stamp.currentIndexChanged.connect(self._stamp_changed)
         self.w_stamp.activated.connect(self._stamp_activated)
@@ -1319,9 +1280,11 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
 
     def _show_tool_options(self, tool: str):
         self.opt_separator.setVisible(tool in self.opt_widgets)
-        for key, acts in self.opt_widgets.items():
+        shown = self.opt_widgets.get(tool, [])
+        for acts in self.opt_widgets.values():
             for a in acts:
-                a.setVisible(key == tool)
+                a.setVisible(a in shown)
+        self.w_depth.setPrefix("Height " if tool == "WallArea" else "Depth ")
 
     def _each_canvas(self, attr, value):
         for w in self.canvases():
@@ -1340,6 +1303,11 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
 
     # ---------- status bar ----------
     def _build_statusbar(self):
+        self.hidden_note = W.QPushButton(flat=True)
+        self.hidden_note.setToolTip("Some markups are hidden on screen. Saving and printing keep them. Click to show all.")
+        self.hidden_note.clicked.connect(lambda: self.mk.set_hide("show"))
+        self.hidden_note.hide()
+        self.statusBar().addPermanentWidget(self.hidden_note)
         sb = self.statusBar()
         sb.setSizeGripEnabled(False)
         self.lbl_claude = W.QLabel()                    # only there while the connection is on
@@ -1456,7 +1424,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         cv.status.connect(self.statusBar().showMessage)
         cv.snap_changed.connect(self.act_snap.setChecked)
         cv.changed.connect(self._after_change)
-        cv.selection_changed.connect(self._load_props)
+        cv.selection_changed.connect(self._selection_changed)
         cv.page_changed.connect(lambda _i, c=cv: self._canvas_moved(c))
         cv.zoom_changed.connect(lambda _z, c=cv: self._canvas_moved(c))
         cv.repainted.connect(lambda pages, c=cv: self._mirror(c, pages, False))
@@ -1475,6 +1443,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         cv.stamp_library, cv.custom_stamp = self.stamp_library, self._custom_stamp
         cv.color, cv.fill, cv.width, cv.opacity = self.color, self.fill_color, self.w_width.value(), self.w_opacity.value()
         cv.stamp_text, cv.count_group, cv.depth = self._stamp_text, self.w_group.text(), self.w_depth.value()
+        count_ui.apply_to(self, cv)
         cv.set_tool(next((n for n, a in self.tool_actions.items() if a.isChecked()), "Select"))
         cv.look = self.cv.look if self.cv else None      # a new tab is drawn on with the same look
         cv.made.connect(lambda pno, xrefs, c=cv: self._tool_made(c, pno, xrefs))
@@ -1982,87 +1951,35 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         if text and self.mk_filter.hasFocus():
             self._filter_timer.start()
         else:
-            self.refresh_markups()
+            self.mk.apply()
 
     def refresh_markups(self):
         self._filter_timer.stop()
-        self._rows = []
-        t = self.mk_table
-        t.setSortingEnabled(False)
-        t.setRowCount(0)
         self.meas_table.setRowCount(0)
         d = self.doc
-        cols = d.columns if d else []
-        markups = list(d.markups()) if d else []
-        spaces = takeoff.spaces(d, markups) if d else {}
-        headers = ["Page", "Subject", "Type", "Author", "Status", "Comment", "Value"] + [c["name"] for c in cols]
-        if spaces:
-            headers.append('Space')
-        t.setColumnCount(len(headers))
-        t.setHorizontalHeaderLabels(headers)
-        self._align_headers(t, (6,))
+        self.mk.refresh()
+        totals, groups = {}, {}
         if d:
-            q, st = self.mk_filter.text().lower(), self.mk_status.currentIndex()
-            totals, groups = {}, {}
-            for m in ms.without_parts(markups):
-                r = m.measurement()
+            for row in self.mk.rows:
+                m, r = row.m, row.measure
                 if r:
                     kind, value, unit = r
                     totals[kind, unit] = totals.get((kind, unit), 0) + value
                     key = m.subject, kind, unit
                     n, subtotal = groups.get(key, (0, 0))
                     groups[key] = n + 1, subtotal + value
-                status = m.status
-                if st and STATUSES[st - 1] != status:
-                    continue
-                val = d.fmt(*r) if r else ""
-                cv = takeoff.values(m)
-                row = [str(m.page_no + 1), m.subject, m.kind, m.author, status, m.comment, val] \
-                    + [custom_text(cv.get(c["name"])) for c in cols]
-                if spaces:
-                    row.append(takeoff.space_for(m, spaces))
-                if q and q not in " ".join(row).lower():
-                    continue
-                i = t.rowCount()
-                t.insertRow(i)
-                for c, txt in enumerate(row):
-                    it = W.QTableWidgetItem(txt)
-                    it.setToolTip(txt)                 # the full text, when the column is too narrow
-                    if c == 6:
-                        it.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-                    if c == 0:
-                        it.setData(QtCore.Qt.UserRole, len(self._rows))
-                        it.setData(QtCore.Qt.DisplayRole, int(txt))
-                    t.setItem(i, c, it)
-                self._rows.append(m)
             for k, ((subj, kind, unit), (n, tot)) in enumerate(sorted(groups.items())):
                 self.meas_table.insertRow(k)
-                for c, v in enumerate((subj, str(n), d.fmt(kind, tot, unit).split(" ")[0], takeoff.unit_text(kind, unit))):
+                for c, v in enumerate((subj, str(n), quantities.number(d, kind, tot, unit),
+                                       takeoff.unit_text(kind, unit, d))):
                     item = W.QTableWidgetItem(v)
                     item.setToolTip(v)
                     if c in (1, 2):
                         item.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
                     self.meas_table.setItem(k, c, item)
-        t.setSortingEnabled(True)
-        if not getattr(self, "_mk_widths_set", False):
-            for col, width in enumerate((60, 140, 90, 90, 90, 260, 100)):
-                t.setColumnWidth(col, width)
-            self._mk_widths_set = True
         self._has_measures = bool(d) and bool(totals)
         self._rebuild_custom_fields()
-        if d:
-            lines = [f"{k.title()}: {d.fmt(k, v, u)}" for (k, u), v in sorted(totals.items())]
-            self.totals.setText("Totals — " + ("; ".join(lines) if lines else "no measurements yet"))
-        else:
-            self.totals.setText("")
-
-    def _table_select(self):
-        rows = self.mk_table.selectionModel().selectedRows()
-        if rows and self.cv:
-            idx = self.mk_table.item(rows[0].row(), 0).data(QtCore.Qt.UserRole)
-            m = self._rows[idx]
-            self.cv.select(m)
-            self.cv.goto_page(m.page_no, max(0, m.rect.y0 - 80))
+        self._show_hidden_state()
 
     def refresh_thumbs(self):
         self.thumbs.clear()
@@ -2196,20 +2113,35 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
 
     # ---------- properties panel ----------
     def _load_props(self):
-        m = self._selected()
-        panel = (self.p_subject, self.p_comment, self.p_status, self.p_reply)
+        units = self.units()
+        m = units[0] if units else None
+        many = len(units) > 1
+        if self.doc:
+            names = ["(none)"] + [n for n, _ in meta.statuses(self.doc)]
+            if names != [self.p_status.itemText(i) for i in range(self.p_status.count())]:
+                self.p_status.clear()
+                self.p_status.addItems(names)
+        panel = (self.p_subject, self.p_comment, self.p_status, self.p_label, self.p_reply)
         for w in panel + (self.w_width, self.w_opacity):
             w.blockSignals(True)
         self._busy = True
         for w in panel:
             w.setEnabled(m is not None)
         self.p_replies.clear()
-        if m is not None:
+        self.p_replies.setEnabled(not many)
+        self._clear_mixed()
+        if many:
+            self.p_reply.setEnabled(False)
+            self._load_many(units)
+        elif m is not None:
             try:
-                self.p_info.setText(f"{m.kind} on page {m.page_no + 1}" + (f"\n{self.doc.fmt(*m.measurement())}" if m.measurement() else ""))
+                self.p_info.setText(f"{m.kind} on page {m.page_no + 1}" + (f"\n{quantities.text(m)}" if m.measurement() else ""))
                 self.p_subject.setText(m.subject)
                 self.p_comment.setPlainText(m.comment)
-                self.p_status.setCurrentIndex(STATUSES.index(m.status) if m.status in STATUSES else 0)
+                if m.status and self.p_status.findText(m.status) < 0:
+                    self.p_status.addItem(m.status)        # a status that the document no longer lists
+                self.p_status.setCurrentIndex(max(0, self.p_status.findText(m.status)) if m.status else 0)
+                self.p_label.setText(meta.label(m))
                 colors = m.annot.colors
                 if colors.get("stroke"):
                     self._paint_swatch(self.btn_stroke, tuple(colors["stroke"]))
@@ -2229,33 +2161,37 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
                 pass
         else:
             for _col, ed in self.p_custom_editors.values():
+                ed.setCurrentIndex(0) if isinstance(ed, W.QComboBox) else ed.clear()
                 ed.setEnabled(False)
             self.p_info.setText("Select a markup to see its properties.")
             self.p_subject.clear()
+            self.p_label.clear()
             self.p_comment.clear()
             self._paint_swatch(self.btn_stroke, self.color)
             self._paint_swatch(self.btn_fill, self.fill_color)
             self.w_width.setValue(self.cv.width if self.cv else 1.5)
             self.w_opacity.setValue(self.cv.opacity if self.cv else 1.0)
-        self._load_shape_props(m)
+        self._load_shape_props(m, units)
+        self.measure_props.load(None if many else m)
         self._busy = False
         for w in panel + (self.w_width, self.w_opacity):
             w.blockSignals(False)
 
-    def _prop(self, fn, only_if_changed=False):
-        m = self._selected()
-        if m is None:
-            return
-        if only_if_changed and self.p_comment.toPlainText() == m.comment:
-            return
-        try:
-            fn(m)
-        except ERRORS as e:
-            self.statusBar().showMessage(str(e))
-            return self._load_props()          # put the stored value back into the field that was refused
-        self.cv.invalidate([m.page_no])
-        self._after_change()
-        return True
+    def _commit_subject(self):
+        text, units = self.p_subject.text(), self.units()
+        if self.p_subject.isModified() if len(units) > 1 else units and text != units[0].subject:
+            self._prop(lambda m: m.set_subject(text))
+
+    def _commit_label(self):
+        text, units = self.p_label.text(), self.units()
+        if self.p_label.isModified() if len(units) > 1 else units and text != meta.label(units[0]):
+            self._prop(lambda m: meta.set_label(m, text))
+
+    def _pick_status(self, i):
+        name = self.p_status.itemText(i)
+        if name != "(mixed)":
+            status = "" if i == 0 else name
+            self._prop(lambda m: m.set_status(status), locked_ok=True)
 
     def _rebuild_custom_fields(self):
         """One editor per custom column in the Properties panel. Rebuilt only when the columns change."""
@@ -2272,8 +2208,12 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
                 ed = W.QComboBox()
                 ed.addItems([""] + col["choices"])
                 ed.activated.connect(lambda _i, n=col["name"], e=ed: self._commit_custom(n, e.currentText()))
+            elif col["type"] == "check":
+                ed = W.QComboBox()
+                ed.addItems(["", "Yes", "No"])
+                ed.activated.connect(lambda _i, n=col["name"], e=ed: self._commit_custom(n, e.currentText()))
             else:
-                ed = W.QLineEdit(placeholderText="number" if col["type"] == "number" else "")
+                ed = W.QLineEdit(placeholderText={"number": "number", "date": "YYYY-MM-DD"}.get(col["type"], ""))
                 if col['type'] == 'formula':
                     ed.setReadOnly(True)
                 else:
@@ -2284,34 +2224,16 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
 
     def _commit_custom(self, name, text):
         """Save a custom value, but only if it changed. (editingFinished also fires when the field just loses focus.)"""
-        m = self._selected()
-        if m is None or text.strip() == custom_text(m.custom().get(name)):
+        units = self.units()
+        col, editor = self.p_custom_editors[name]
+        if not units or text == "(mixed)":
+            return
+        if len(units) > 1:
+            if isinstance(editor, W.QLineEdit) and not editor.isModified():
+                return
+        elif text.strip() == custom_text(takeoff.values(units[0]).get(name)):
             return
         self._prop(lambda mk: mk.set_custom(name, text))
-
-    def _header_menu(self, pos):
-        if not self._need_doc():
-            return
-        menu = W.QMenu(self)
-        menu.addAction(tool_icon("add"), "Add column…").triggered.connect(self.add_column_dialog)
-        menu.addAction('Formula columns…', lambda: takeoff.open_workspace(self).tabs.setCurrentIndex(0))
-        if self.doc.columns:
-            rm = menu.addMenu(tool_icon("delete"), "Remove column")
-            for c in self.doc.columns:
-                rm.addAction(c["name"]).triggered.connect(lambda _=False, n=c["name"]: self.remove_column(n))
-        menu.exec_(self.mk_table.horizontalHeader().mapToGlobal(pos))
-
-    def add_column_dialog(self):
-        if not self._need_doc():
-            return
-        v = self._form_dialog("Add a column", [("Name", ""), ("Type (text, number, choice)", "text"), ("Choices (separate with commas)", "")])
-        if v and self._run(self.doc.add_column, v["Name"], v["Type (text, number, choice)"].strip().lower(),
-                           v["Choices (separate with commas)"].split(",")) is not None:
-            self.refresh_markups()
-
-    def remove_column(self, name):
-        if self._need_doc() and self._run(self.doc.remove_column, name) is not None:
-            self.refresh_markups()
 
     def export_summary_pdf(self):
         if not self._need_doc():
@@ -2355,21 +2277,27 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
             return menu
         self.cv.add_selection_actions(menu, pt)
         markup_style.add_context_actions(self, menu, markup, pno, pt)
+        quantity_ui.context_actions(self, menu, markup)
+        count_ui.context_actions(self, menu, markup)
         menu.addAction(tool_icon("properties"), "Properties").triggered.connect(lambda: self.show_panel("Properties"))
         menu.addSeparator()
         menu.addAction(tool_icon("copy"), "Copy").triggered.connect(self.copy_markup)
-        menu.addAction(tool_icon("duplicate"), "Duplicate").triggered.connect(lambda: (self.copy_markup(), self.paste_markup()))
+        menu.addAction(tool_icon("duplicate"), "Duplicate").triggered.connect(self.duplicate_selected)
         menu.addAction(tool_icon("delete"), "Delete").triggered.connect(self.delete_selected)
         menu.addAction("Flatten selected…").triggered.connect(lambda _=False: self.flatten(selected=True))
         menu.addSeparator()
         sm = menu.addMenu("Set status")
         round_menu(sm)
-        for s in STATUSES:
+        units = self.units() or [markup]
+        current = {m.status for m in units}
+        for s in meta.status_names(self.doc):
             a = sm.addAction(s or "(none)")
             a.setCheckable(True)
-            a.setChecked(markup.status == s)
-            a.triggered.connect(lambda _=False, st=s: self._prop(lambda m: m.set_status(st)))
-        menu.addAction(tool_icon("reply"), "Reply…").triggered.connect(self._reply_dialog)
+            a.setChecked(current == {s})
+            a.triggered.connect(lambda _=False, st=s: self._prop(lambda m: m.set_status(st), locked_ok=True))
+        reply = menu.addAction(tool_icon("reply"), "Reply…")
+        reply.triggered.connect(self._reply_dialog)
+        reply.setEnabled(len(units) == 1)
         menu.addSeparator()
         self.add_chest_menu(menu)
         return menu
@@ -2378,11 +2306,11 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
         self.build_context_menu(markup, pno, pt).exec_(gpos)
 
     def _table_menu(self, pos):
-        rows = self.mk_table.selectionModel().selectedRows()
         row = self.mk_table.rowAt(pos.y())
         if row < 0 or not self.cv:
             return
-        self.mk_table.selectRow(row)
+        if not self.mk_table.selectionModel().isRowSelected(row, QtCore.QModelIndex()):
+            self.mk_table.selectRow(row)          # a right click inside the selection keeps all of it
         m = self._selected()
         if m is not None:
             self.build_context_menu(m).exec_(self.mk_table.viewport().mapToGlobal(pos))
@@ -2416,46 +2344,6 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, W.QMainWindow):
                 self._reload_history()
             else:
                 self.statusBar().showMessage("Nothing to redo.")
-
-    def copy_markup(self) -> bool:
-        m = self._selected()
-        if m is None:
-            return False
-        try:
-            self.clipboard = snapshot(m)
-        except (*ERRORS, TypeError, OverflowError):
-            self.statusBar().showMessage(f"A {m.subject or m.kind} markup cannot be copied. Place a new one instead.")
-            return False
-        return True
-
-    def cut_markup(self):
-        if self.cv and len(self.cv.selection) > 1 and not self.cv.single_markup():
-            return self.statusBar().showMessage("Select a single markup to cut.")
-        if self.cv and self.cv.selected and ms.is_locked(self.cv.selected):
-            return self.statusBar().showMessage(markup_style.LOCKED)
-        if self.copy_markup():                  # nothing is removed that could not be copied
-            self.cv.delete_selection()
-
-    def duplicate_selected(self):
-        if self.cv and self.cv.field_mode:
-            return self.duplicate_field()
-        if self.copy_markup():
-            self.paste_markup()
-
-    def paste_markup(self, pno=None, pt=None):
-        """Paste the copied markup: at a clicked point if given, otherwise offset slightly on the current page."""
-        if not (self._need_doc() and self.clipboard):
-            return
-        page = self.cv.current_page() if pno is None else pno
-        off = (12, 12) if pt is None else (pt[0] - self.clipboard["rect"][0], pt[1] - self.clipboard["rect"][1])
-        self._run(ms.paste_markup, self.doc, page, self.clipboard, off, msg="Pasted")
-
-    def delete_selected(self):
-        if self.cv and self.cv.field_mode:
-            if self.cv.picked_field() is not None:
-                self.delete_field()
-        elif self.cv:
-            self.cv.delete_selection()
 
     # ---------- bookmarks / tool chest / search ----------
     def add_bookmark(self):

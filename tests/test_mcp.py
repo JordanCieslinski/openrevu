@@ -256,6 +256,11 @@ def test_other_measurements_and_validation(win, bridge, plan):
     assert out["results"][0]["value"] == 102 and out["results"][0]["unit"] == "ft³"
     out = call("fill_area", page=1, items=[{"subject": "Fill", "point": [500, 370]}])
     assert 100 < out["results"][0]["value"] < 190
+    flat = out["results"][0]["value"]
+    out = call("fill_area", page=1, items=[{"subject": "Filled", "point": [500, 370], "height": 8, "slope": "9:12"}])
+    row = out["results"][0]
+    assert row["value"] == pytest.approx(flat * 1.25, abs=.01)
+    assert row["quantities"]["wall area"]["value"] == pytest.approx(row["quantities"]["perimeter"]["value"] * 8, abs=.01)
     before = len(win.doc.markups())
     bow = [[100, 100], [200, 200], [200, 100], [100, 200]]
     ok = {"subject": "ok", "points": corners(100, 100, 200, 200)}
@@ -485,7 +490,7 @@ def test_end_to_end_over_stdio(win, tmp_path):
     assert "never" in instructions and "set_scale" in instructions
     assert tools["render_page"].annotations.read_only_hint and tools["delete_markups"].annotations.destructive_hint
     assert not tools["measure_area"].annotations.destructive_hint
-    assert not any("save" == n or n == "save_document" for n in tools) and len(tools) == 29
+    assert not any("save" == n or n == "save_document" for n in tools) and len(tools) == 31
     assert "cutouts" in json.dumps(tools["measure_area"].input_schema)
 
     assert bridge.start()
@@ -516,3 +521,41 @@ def test_end_to_end_over_stdio(win, tmp_path):
 
 def test_scale_is_known_for_the_sample():
     assert Document(str(PLAN)).default_scale == Scale.from_ratio(.25, 1, "ft")
+
+
+def test_quantities_units_and_symbols(win, bridge, tmp_path):
+    """12 pt = 1 ft, so the rooms below are 10 ft x 10 ft."""
+    d = Document()
+    d.doc.new_page(width=612, height=792)
+    d.set_scale(Scale("ft", 1 / 12))
+    path = str(tmp_path / "quantities.pdf")
+    d.save(path)
+    win.open(path)
+    out = call("measure_length", page=1, items=[{"subject": "Wall", "points": [[100, 100], [220, 100]], "height": 8,
+                                                 "openings": 20, "wall_sides": 2, "total_as": "wall area"}])
+    row = out["results"][0]
+    assert (row["kind"], row["value"], row["unit"]) == ("wall area", 120.0, "ft²")     # (10 x 8 - 20) x 2
+    assert row["quantities"]["length"] == {"value": 10.0, "unit": "ft"}
+    out = call("measure_area", page=1, items=[{"subject": "Roof", "points": corners(100, 200, 220, 320),
+                                              "slope": "9:12"}])
+    roof = out["results"][0]
+    assert roof["value"] == 125.0 and roof["quantities"]["plan area"]["value"] == 100.0
+    changed = call("set_measurement", markup_id=roof["id"], depth=1, total_as="volume", volume_unit="CY")
+    assert (changed["measure"], changed["unit"], changed["value"]) == ("volume", "yd³", round(100 / 27, 4))
+    assert call("set_units", area="sy", estimator_names=True)["units"] == {"area": "yd", "names": True}
+    groups = {g["subject"]: g for g in call("takeoff_summary")["groups"]}
+    assert (groups["Wall"]["kind"], groups["Wall"]["quantity"], groups["Wall"]["unit"]) == \
+        ("wall area", round(120 / 9, 4), "SY")
+    refused("set_measurement", "larger than the wall", markup_id=out["results"][0]["id"], height=1, openings=1000)
+    refused("measure_area", "slope", page=1,
+            items=[{"subject": "x", "points": corners(1, 1, 50, 50), "depth": 1, "slope": "1:12"}])
+    refused("set_units", "not an area unit", area="CY")
+    refused("set_measurement", "not a volume unit", markup_id=roof["id"], volume_unit="SY")
+    refused("set_assembly", "not an area unit", name="a", subject="Roof", kind="area", unit="CY", material=1)
+    refused("set_measurement", "unit", markup_id=roof["id"], length_unit="cubits")
+    refused("set_units", "unit", length="cubits")
+    assert call("set_assembly", name="ea", subject="Lamp", kind="count", unit="ea", material=2)["assemblies"]
+    assert call("set_assembly", name="bend", subject="x", kind="angle", unit="deg", material=2)["assemblies"]
+    assert call("place_counts", page=1, points=[[300, 300]], group="Lamp", symbol="star", size=16)["placed"] == 1
+    mark = call("list_markups", subject="Lamp")["markups"][0]
+    assert mark["kind"] == "Polygon" and mark["measure"] == "count" and mark["value"] == 1
