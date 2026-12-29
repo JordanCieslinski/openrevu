@@ -5,7 +5,7 @@ import argparse
 import sys
 
 from .core import Document
-from .pages import compare_pdfs
+from .pages import compare_pdfs, parse_pages
 
 
 def _doc(a):
@@ -29,6 +29,8 @@ def main(argv=None) -> int:
     add("split", "split into N-page files", (("output",), {}), (("--every",), {"type": int, "default": 1}))
     add("watermark", "text watermark", out, (("--text",), {"required": True}))
     add("flatten", "bake annotations into page content", out)
+    add("grayscale", "convert to gray (stays vector)", out, (("--pages",), {"default": None, "help": "e.g. 1-3,5 (default: all)"}),
+        (("--keep-markup-colour",), {"action": "store_true"}))
     add("optimize", "compress", out)
     add("redact", "permanently redact text matches", out, (("--text",), {"required": True}))
     add("ocr", "add text layer (needs tesseract)", out, (("--lang",), {"default": "eng"}))
@@ -66,6 +68,9 @@ def main(argv=None) -> int:
             d.watermark(a.text); d.save(a.output)
         elif a.cmd == "flatten":
             d.flatten(); d.save(a.output)
+        elif a.cmd == "grayscale":
+            pages = None if a.pages is None else parse_pages(a.pages, d.page_count)
+            print(f"{d.grayscale(pages, not a.keep_markup_colour)} page(s) converted"); d.save(a.output)
         elif a.cmd == "optimize":
             print("%d -> %d bytes" % d.optimize(a.output))
         elif a.cmd == "redact":

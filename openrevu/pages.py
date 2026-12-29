@@ -3,12 +3,239 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 import shutil
 
 import pymupdf as fitz  # PyMuPDF
 
 from . import pdfmeasure
 from ._util import mutates
+
+
+def parse_pages(text: str, n: int) -> list[int]:
+    """'1-3,5' -> [0,1,2,4] (1-based input, validated against n)."""
+    out: list[int] = []
+    for part in text.replace(" ", "").split(","):
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            lo, hi = int(a), int(b)
+        else:
+            lo = hi = int(part)
+        if not 1 <= lo <= hi <= n:
+            raise ValueError(f"page range {part!r} outside 1-{n}")
+        out += range(lo - 1, hi)
+    if not out:
+        raise ValueError("no pages given")
+    return list(dict.fromkeys(out))
+
+
+# ---- grayscale: low-level PDF object helpers ----
+_REF = re.compile(r"\b(\d+) (\d+) R\b")
+_NUM = r"(-?(?:\d+\.?\d*|\.\d+))"
+_PLAIN_FONTS = ("/Type0", "/Type1", "/MMType1", "/TrueType", "/CIDFontType0", "/CIDFontType2")
+
+
+def _refs(src):
+    return [int(m[1]) for m in _REF.finditer(src)]
+
+
+def _leaf(doc, x):
+    """Objects recolouring never edits in place (so they are neither searched nor copied)."""
+    sub, kind = doc.xref_get_key(x, "Subtype")[1], doc.xref_get_key(x, "Type")[1]
+    return sub == "/Image" or sub in _PLAIN_FONTS or kind in ("/Page", "/Pages", "/OCG", "/OCMD")
+
+
+def _has_tiling(doc, src, clean):
+    """True if a tiling pattern is reachable from this PDF source text. `clean` caches objects already searched."""
+    seen, todo = set(), _refs(src)
+    while todo:
+        x = todo.pop()
+        if x in seen or x in clean:
+            continue
+        seen.add(x)
+        if not _leaf(doc, x):
+            if doc.xref_get_key(x, "PatternType")[1] == "1":
+                return True
+            todo += _refs(doc.xref_object(x, compressed=True))
+    clean |= seen
+    return False
+
+
+def _private(doc, src, memo):
+    """Deep-copy every editable object referenced in `src`; return the source pointing at the copies."""
+    def clone(m):
+        x = int(m[1])
+        if x not in memo:
+            if _leaf(doc, x):
+                return m[0]
+            new = memo[x] = doc.get_new_xref()
+            doc.update_object(new, "<<>>")
+            # not Document.xref_copy: it strips the parentheses from string values such as /LastModified
+            doc.update_object(new, doc.xref_object(x, compressed=True))
+            if doc.xref_is_stream(x):
+                doc.update_stream(new, doc.xref_stream_raw(x), new=True, compress=False)
+                for k in ("Filter", "DecodeParms"):               # update_stream drops them
+                    t, v = doc.xref_get_key(x, k)
+                    if t != "null":
+                        doc.xref_set_key(new, k, v)
+            keys = doc.xref_get_keys(new)
+            for k in keys:
+                t, v = doc.xref_get_key(new, k)
+                if t in ("xref", "array", "dict"):
+                    nv = _private(doc, v, memo)
+                    if nv != v:
+                        doc.xref_set_key(new, k, nv)
+            if not keys:                                          # an array or other non-dictionary object
+                doc.update_object(new, _private(doc, doc.xref_object(x, compressed=True), memo))
+        return f"{memo[x]} 0 R"
+    return _REF.sub(clone, src)
+
+
+def _resolved(doc, xref, key):
+    """PDF source of a dictionary entry, following one indirect reference."""
+    t, v = doc.xref_get_key(xref, key)
+    return doc.xref_object(_refs(v)[0], compressed=True) if t == "xref" else (v if t != "null" else "")
+
+
+def _page_resources(doc, xref):
+    """The page's effective (possibly inherited) resource dictionary, as source text."""
+    while True:
+        src = _resolved(doc, xref, "Resources")
+        if src:
+            return src
+        t, v = doc.xref_get_key(xref, "Parent")
+        if t != "xref":
+            return "<<>>"
+        xref = _refs(v)[0]
+
+
+def _annot_xrefs(doc, page_xref):
+    return _refs(_resolved(doc, page_xref, "Annots"))
+
+
+def _appearances(doc, annot_xref):
+    """Every appearance stream (normal, down, rollover, all states) of an annotation or widget."""
+    seen, out, todo = set(), [], _refs(doc.xref_get_key(annot_xref, "AP")[1])
+    while todo:
+        x = todo.pop()
+        if x in seen:
+            continue
+        seen.add(x)
+        if doc.xref_is_stream(x):
+            out.append(x)
+        else:
+            todo += _refs(doc.xref_object(x, compressed=True))
+    return out
+
+
+def _scratch_recolor(doc, contents, resources):
+    """Run MuPDF's recolour on the throw-away last page, so no annotation or cached page object takes part.
+    Returns the new (Contents, Resources) source."""
+    xref = doc.page_xref(len(doc) - 1)
+    doc.xref_set_key(xref, "Resources", resources)
+    doc.xref_set_key(xref, "Contents", contents)
+    doc[-1].recolor(1)
+    return doc.xref_get_key(xref, "Contents")[1], doc.xref_get_key(xref, "Resources")[1]
+
+
+def _new_stream(doc, data):
+    x = doc.get_new_xref()
+    doc.update_object(x, "<<>>")
+    doc.update_stream(x, data)
+    return x
+
+
+def _desaturate_overlay(doc, pno):
+    """Vector fallback for pages with tiling patterns (which MuPDF's recolour turns into solid fills): paint white
+    over the page content in the Color blend mode. The content is untouched and looks gray."""
+    pg = doc[pno]
+    push, pop = pg._count_q_balance()
+    box, xref = pg.mediabox, pg.xref
+    res = doc.get_new_xref()
+    doc.update_object(res, _page_resources(doc, xref))
+    states = _resolved(doc, res, "ExtGState") or "<<>>"
+    doc.xref_set_key(res, "ExtGState", states[:states.rindex(">>")] + "/ORGray<</Type/ExtGState/BM/Color/ca 1>>>>")
+    doc.xref_set_key(xref, "Resources", doc.xref_object(res, compressed=True))
+    old = " ".join(f"{x} 0 R" for x in pg.get_contents())
+    head = _new_stream(doc, b"q\n" * (push + 1))
+    tail = _new_stream(doc, b"\nQ" * (pop + 1) + f"\nq /ORGray gs 1 g {box.x0:g} {box.y0:g} {box.width:g} {box.height:g} "
+                            "re f Q\n".encode())
+    doc.xref_set_key(xref, "Contents", f"[{head} 0 R {old} {tail} 0 R]")
+    doc.xref_set_key(xref, "Group", "<</S/Transparency/CS/DeviceRGB>>")
+
+
+def _gray_value(comps):
+    """Gray level of an RGB or CMYK colour, by the same conversion MuPDF uses for page content."""
+    pix = fitz.Pixmap(fitz.csRGB if len(comps) == 3 else fitz.csCMYK, fitz.IRect(0, 0, 1, 1), False)
+    pix.set_rect(pix.irect, [round(min(max(c, 0), 1) * 255) for c in comps])
+    return round(fitz.Pixmap(fitz.csGRAY, pix).pixel(0, 0)[0] / 255, 4)
+
+
+def _gray_array(doc, xref, key):
+    t, v = doc.xref_get_key(xref, key)
+    if t == "xref":
+        v = doc.xref_object(_refs(v)[0], compressed=True)
+    comps = [float(n) for n in re.findall(_NUM, v)] if v.startswith("[") else []
+    if len(comps) in (3, 4):
+        g = _gray_value(comps)
+        doc.xref_set_key(xref, key, f"[{g:g} {g:g} {g:g}]")
+
+
+def _gray_strings(doc, xref):
+    """Default appearance (DA) and rich text style (DS, RC) colours."""
+    def ops(m):
+        g = _gray_value([float(v) for v in m.groups()[:-1]])
+        return f"{g:g} {g:g} {g:g} {'rg' if m[m.lastindex].islower() else 'RG'}"
+
+    def hexa(m):
+        g = round(_gray_value([int(m[1][i:i + 2], 16) / 255 for i in (0, 2, 4)]) * 255)
+        return "#" + f"{g:02X}" * 3
+
+    s = r"\s+"
+    for key in ("DA", "DS", "RC"):
+        t, v = doc.xref_get_key(xref, key)
+        if t != "string":
+            continue
+        new = re.sub(s.join([_NUM] * 3) + s + r"(rg|RG)\b", ops, v)
+        new = re.sub(s.join([_NUM] * 4) + s + r"(k|K)\b", ops, new)
+        new = re.sub(r"#([0-9a-fA-F]{6})\b", hexa, new)
+        if new != v:
+            doc.xref_set_key(xref, key, fitz.get_pdf_str(new))
+
+
+def _gray_keys(doc, xref):
+    """Gray the colour entries an appearance would be regenerated from."""
+    for key in ("C", "IC"):
+        _gray_array(doc, xref, key)
+    t, v = doc.xref_get_key(xref, "MK")
+    for key in ("BG", "BC"):
+        if t == "xref":
+            _gray_array(doc, _refs(v)[0], key)
+        elif t == "dict" and f"/{key}" in v:
+            _gray_array(doc, xref, f"MK/{key}")
+    if doc.xref_get_key(xref, "Subtype")[1] == "/Widget":
+        _own_da(doc, xref)
+    _gray_strings(doc, xref)
+
+
+def _own_da(doc, xref):
+    """Give a widget its own copy of an inherited default appearance: the parent field and the form default may
+    serve widgets on pages that are not being converted."""
+    node, seen = xref, set()
+    while doc.xref_get_key(node, "DA")[0] != "string":
+        t, v = doc.xref_get_key(node, "Parent")
+        if t != "xref" or node in seen:
+            t, v = doc.xref_get_key(doc.pdf_catalog(), "AcroForm")
+            t, v = doc.xref_get_key(_refs(v)[0], "DA") if t == "xref" else doc.xref_get_key(doc.pdf_catalog(), "AcroForm/DA")
+            break
+        seen.add(node)
+        node = _refs(v)[0]
+    else:
+        t, v = doc.xref_get_key(node, "DA")
+    if t == "string":
+        doc.xref_set_key(xref, "DA", fitz.get_pdf_str(v))
 
 
 class PageOps:
@@ -337,6 +564,59 @@ class PageOps:
     def flatten(self, annots=True, widgets=True):
         self.doc.bake(annots=annots, widgets=widgets)
         self._invalidate_pages()
+
+    @mutates
+    def grayscale(self, pages=None, include_markups=True):
+        """Convert page content (and form fields, and markups unless include_markups=False) to gray, staying vector.
+        Pages with tiling patterns (hatches) keep their colour operators and get a desaturating overlay instead.
+        Returns the number of pages converted."""
+        pnos = list(range(len(self.doc))) if pages is None else list(dict.fromkeys(pages))
+        self._check(pnos)
+        self._invalidate_pages()                       # no live page objects while the page tree is edited
+        doc = self.doc
+        shared = len(pnos) < len(doc) or not include_markups     # something must keep its colour
+        memo, forms, keyed, plan, clean = {}, [], [], [], set()
+        for p in pnos:                                  # inspect every page before editing any
+            xref = doc.page_xref(p)
+            resources = _page_resources(doc, xref)
+            annots = [(a, doc.xref_get_key(a, "Subtype")[1] == "/Widget") for a in _annot_xrefs(doc, xref)]
+            annots = [(a, widget) for a, widget in annots if widget or include_markups]
+            for a, widget in annots:
+                if _has_tiling(doc, doc.xref_get_key(a, "AP")[1], clean):
+                    what, hint = ("form field", "") if widget else ("markup", "keep markups in colour, or ")
+                    raise ValueError(f"page {p + 1} has a {what} with a hatch pattern, which cannot be converted to "
+                                     f"gray; {hint}leave that page out.")
+            plan.append((p, xref, resources, [a for a, _ in annots], _has_tiling(doc, resources, clean)))
+        doc.new_page()                                  # the scratch page, deleted at the end
+        for p, xref, resources, annots, hatched in plan:
+            for a in annots:
+                if shared and doc.xref_get_key(a, "AP")[0] != "null":
+                    doc.xref_set_key(a, "AP", _private(doc, _resolved(doc, a, "AP"), memo))
+                forms += _appearances(doc, a)
+                keyed.append(a)
+            if hatched:
+                _desaturate_overlay(doc, p)
+                continue
+            contents = doc[p].get_contents()
+            if contents:
+                if shared:
+                    resources = _private(doc, resources, memo)
+                new, res = _scratch_recolor(doc, "[" + " ".join(f"{c} 0 R" for c in contents) + "]", resources)
+                doc.xref_set_key(xref, "Contents", new)
+                doc.xref_set_key(xref, "Resources", res)
+        forms = list(dict.fromkeys(forms))
+        if forms:
+            for x in forms:
+                if doc.xref_get_key(x, "Subtype")[0] == "null":
+                    doc.xref_set_key(x, "Subtype", "/Form")
+            draw = _new_stream(doc, "".join(f"q /F{i} Do Q\n" for i in range(len(forms))).encode())
+            _scratch_recolor(doc, f"{draw} 0 R",
+                             "<</XObject<<" + "".join(f"/F{i} {x} 0 R" for i, x in enumerate(forms)) + ">>>>")
+        doc.delete_page(len(doc) - 1)
+        for a in dict.fromkeys(keyed):
+            _gray_keys(doc, a)
+        self._invalidate_pages()
+        return len(pnos)
 
     def save_encrypted(self, path, user_pw, owner_pw=None, allow_print=True, allow_copy=False, allow_modify=False):
         perm = fitz.PDF_PERM_ACCESSIBILITY

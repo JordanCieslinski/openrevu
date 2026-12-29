@@ -6,27 +6,9 @@ from PyQt5 import QtCore, QtWidgets as W
 
 from .core import Scale
 from .compare_worker import run_compare
+from .pages import parse_pages
 
 ERRORS = (ValueError, IndexError, RuntimeError, PermissionError, OSError, KeyError)
-
-
-def parse_pages(text: str, n: int) -> list[int]:
-    """'1-3,5' -> [0,1,2,4] (1-based input, validated against n)."""
-    out: list[int] = []
-    for part in text.replace(" ", "").split(","):
-        if not part:
-            continue
-        if "-" in part:
-            a, b = part.split("-", 1)
-            lo, hi = int(a), int(b)
-        else:
-            lo = hi = int(part)
-        if not 1 <= lo <= hi <= n:
-            raise ValueError(f"page range {part!r} outside 1-{n}")
-        out += range(lo - 1, hi)
-    if not out:
-        raise ValueError("no pages given")
-    return list(dict.fromkeys(out))
 
 
 class DocumentOps:
@@ -178,8 +160,54 @@ class DocumentOps:
 
     def flatten(self):
         if self._need_doc():
-            if W.QMessageBox.question(self, "Flatten", "Bake all markups into the pages? (Undo is available.)") == W.QMessageBox.Yes:
+            text = "Bake all markups into the pages? (Undo is available.)"
+            n = sum(1 for m in self.doc.markups() if m.measurement())
+            if n:
+                text += f"\n\n{n} measurement markup(s) will become page content and leave the takeoff."
+            if W.QMessageBox.question(self, "Flatten", text) == W.QMessageBox.Yes:
                 self._run(self.doc.flatten, structural=True)
+
+    def _grayscale_options(self):
+        """(pages, include_markups), or None when cancelled."""
+        dlg = W.QDialog(self)
+        dlg.setWindowTitle("Grayscale")
+        form = W.QFormLayout(dlg)
+        pages = W.QLineEdit(f"1-{self.doc.page_count}" if self.doc.page_count > 1 else "1")
+        form.addRow("Pages (e.g. 1-3,5)", pages)
+        markups = W.QCheckBox("Include markups")
+        markups.setChecked(True)
+        form.addRow(markups)
+        bb = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        form.addRow(bb)
+        if dlg.exec_() != W.QDialog.Accepted:
+            return None
+        try:
+            return parse_pages(pages.text(), self.doc.page_count), markups.isChecked()
+        except ValueError as e:
+            W.QMessageBox.warning(self, "OpenRevu", str(e))
+            return None
+
+    def grayscale(self):
+        if not self._need_doc():
+            return
+        options = self._grayscale_options()
+        if options is None:
+            return
+        doc = self.doc
+
+        def convert():       # the cursor is restored before _run can open an error dialog
+            W.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+            try:
+                return doc.grayscale(*options)
+            finally:
+                W.QApplication.restoreOverrideCursor()
+
+        n = self._run(convert, structural=True)
+        if n is not None:
+            self.refresh_thumbs()
+            self.statusBar().showMessage(f"{n} page(s) converted to grayscale")
 
     def apply_redactions(self):
         if self._need_doc():

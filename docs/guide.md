@@ -297,7 +297,9 @@ The command `openrevu-cli sheets` makes the bookmarks and links in a batch.
 - Header and footer. You can use `{page}`, `{pages}`, and `{date}`.
 - Text watermark and image watermark
 - Bates numbers
-- Flatten (put markups into the page)
+- Flatten (put markups into the page). Flattened measurements are no longer in the takeoff.
+- Grayscale: convert all or some pages to gray, with or without the markups. Text and line work stay vector.
+  A page with hatch patterns gets a gray overlay instead, so its original colors are still in the file.
 - Permanent redaction of text, images, and line art
 - OCR text layer
 - Document properties
@@ -360,7 +362,7 @@ the certificate is trusted, and nobody changed the file after signing.
 
 `openrevu-cli` has these commands:
 
-`merge`, `split`, `watermark`, `flatten`, `optimize`, `redact`, `ocr`, `encrypt`, `csv`, `summary`,
+`merge`, `split`, `watermark`, `flatten`, `grayscale`, `optimize`, `redact`, `ocr`, `encrypt`, `csv`, `summary`,
 `compare`, `numbering`, `footer`, `sheets`, `report`, `pdfa`, `run`
 
 Use `--in-password` when the input file has a password.
