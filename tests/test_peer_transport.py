@@ -103,6 +103,21 @@ def test_handshake_timeout_and_stop(network, monkeypatch):
     event(peer, 'disconnected')
 
 
+def test_stop_does_not_wait_for_a_connection_never_reported_closed(network, monkeypatch):
+    host, _, _, join = network
+    server = asyncio.base_events.Server
+    detach = '_detach' if hasattr(server, '_detach') else None
+    if detach is None:
+        pytest.skip('this Python counts connections another way')
+    monkeypatch.setattr(server, detach, lambda self, *args: None)      # what a reset does on Windows
+    peer = join()
+    event(peer, 'connected')
+    event(host, 'connected')
+    host.stop()
+    assert not host._thread.is_alive()
+    event(host, 'disconnected')
+
+
 def test_outbox_backpressure(network, monkeypatch):
     host, _, _, join = network
 

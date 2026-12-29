@@ -226,9 +226,14 @@ class Peer:
         try:
             if self._host:
                 server = await asyncio.start_server(self._accept, self._address, self._port)
-                async with server:
+                # Already accepting. Not serve_forever(): it ends by waiting for every connection to be
+                # reported closed, and on Windows Python loses that report when the other side resets.
+                # stop() cancels the connections, and asyncio.run() waits for their tasks.
+                try:
                     self.events.put_nowait(('listening', server.sockets[0].getsockname()[1]))
-                    await server.serve_forever()
+                    await asyncio.Event().wait()
+                finally:
+                    server.close()
             else:
                 connection = asyncio.open_connection(self._address, self._port)
                 reader, writer = await asyncio.wait_for(connection, _CONNECT_TIMEOUT)
