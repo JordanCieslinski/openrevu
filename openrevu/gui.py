@@ -261,7 +261,9 @@ class ThumbList(PageList):
         self.cell = QtCore.QSize(124, 128)
 
     def resizeEvent(self, ev):
-        room = self.width() - 2 * self.frameWidth() - self.style().pixelMetric(W.QStyle.PM_ScrollBarExtent) - 2
+        # ask the bar itself: on a Mac it is wider than the style's general answer
+        bar = max(self.verticalScrollBar().sizeHint().width(), self.style().pixelMetric(W.QStyle.PM_ScrollBarExtent))
+        room = self.maximumViewportSize().width() - bar - 2
         room = max(108, room)                       # always leave room for the scroll bar, so it cannot oscillate
         cell = QtCore.QSize(room // max(1, room // 124), 128)
         if cell != self.cell:

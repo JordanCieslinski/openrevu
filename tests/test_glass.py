@@ -22,7 +22,8 @@ def pump(ms=80):
 def make(monkeypatch, tmp_path):
     monkeypatch.setattr(glass, '_os_setting', False)       # never depend on this computer's settings
     app = W.QApplication.instance() or W.QApplication([])
-    app.setStyle('Fusion')                                 # as main() does; the Mac style is never used
+    if app.style().objectName().lower() != 'fusion':       # as main() does; the Mac style is never used
+        app.setStyle('Fusion')
     original = app.palette(), app.property('openrevu-theme')
     created = []
 
@@ -420,11 +421,31 @@ def test_thumbnails_are_whole_centred_columns(make, width, columns):
         thumbs.addItem(item)
     pump()
     boxes = [thumbs.visualItemRect(thumbs.item(i)) for i in range(6)]
-    assert all(r.left() >= 0 and r.right() <= thumbs.viewport().width() for r in boxes)
-    assert len({r.x() for r in boxes}) == columns
+    sizes = (thumbs.viewport().width(), thumbs.verticalScrollBar().width(), thumbs.cell.width(), boxes)
+    assert all(r.left() >= 0 and r.right() <= thumbs.viewport().width() for r in boxes), sizes
+    assert len({r.x() for r in boxes}) == columns, sizes
     if columns == 1:
         assert abs(boxes[0].center().x() - thumbs.viewport().width() / 2) <= 12
     thumbs.close()
+
+
+def test_thumbnails_fit_when_the_scroll_bar_is_wider_than_the_style_says(make, monkeypatch):
+    make()
+    monkeypatch.setattr(W.QScrollBar, 'sizeHint', lambda self: QtCore.QSize(40, 40))
+    thumbs = gui.ThumbList(viewMode=W.QListView.IconMode)
+    thumbs.resize(230, 500)
+    thumbs.show()
+    pump(30)
+    assert thumbs.cell.width() <= 230 - 40
+    thumbs.close()
+
+
+def test_thumbnails_fit_in_the_real_panel(make):
+    w = make(pages=12)
+    thumbs = w.thumbs
+    boxes = [thumbs.visualItemRect(thumbs.item(i)) for i in range(thumbs.count())]
+    sizes = (thumbs.viewport().width(), thumbs.verticalScrollBar().width(), thumbs.cell.width(), boxes[0])
+    assert len(boxes) == 12 and all(r.left() >= 0 and r.right() <= thumbs.viewport().width() for r in boxes), sizes
 
 
 def test_a_layout_saved_with_two_toolbar_rows_comes_back_as_one(make):
