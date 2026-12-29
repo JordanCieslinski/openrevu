@@ -9,7 +9,7 @@ import json
 
 import pymupdf as fitz
 
-from . import counting, markup_shapes, quantities, stamp_library
+from . import count_art, counting, markup_shapes, quantities, stamp_library
 from ._util import undo_step
 from .core import _xget
 from .pages import parse_pages
@@ -71,6 +71,11 @@ def _symbol(m) -> tuple:
     r = m.measurement()
     if r and r[0] == "count":
         symbol = counting.spec(m)["symbol"]
+        if symbol == counting.STAMP:
+            try:
+                return symbol, count_art.ident_of(m), ()
+            except ValueError:
+                return "square", stroke, ()
         return symbol, stroke, () if symbol == "number" else stroke
     if m.kind in ("Line", "PolyLine", "Ink"):
         return "line", stroke, ()
@@ -104,8 +109,8 @@ def rows(doc, spec, page, markups=None) -> list:
             for subject, g in sorted(groups.items(), key=lambda item: item[0].casefold())]
 
 
-def artwork(spec, data) -> fitz.Document:
-    """A one-page PDF of the table at its natural size."""
+def artwork(spec, data, pdf=None) -> fitz.Document:
+    """A one-page PDF of the table at its natural size. `pdf` holds the drawings of stamp count symbols."""
     size = float(spec["size"])
     regular, bold = fitz.Font("helv"), fitz.Font("hebo")
     columns, pad, line = spec["columns"], size * .55, size * 1.7
@@ -113,7 +118,8 @@ def artwork(spec, data) -> fitz.Document:
         data = data[:MAX_ROWS] + [{"symbol": None, "subject": f"{len(data) - MAX_ROWS} more subjects",
                                    "count": "", "quantity": ""}]
     widths = [max([bold.text_length(COLUMNS[c], size)] +
-                  ([size * 1.3] if c == "symbol" else [regular.text_length(r[c], size) for r in data])) + 2 * pad
+                  ([size * (3 if any(r["symbol"] and r["symbol"][0] == counting.STAMP for r in data) else 1.3)]
+                   if c == "symbol" else [regular.text_length(r[c], size) for r in data])) + 2 * pad
               for c in columns]
     title = spec["title"].strip()
     if title:
@@ -140,7 +146,9 @@ def artwork(spec, data) -> fitz.Document:
     for i, row in enumerate(data):
         y, x = top + line * (i + 1), 0
         for c, w in zip(columns, widths):
-            if c == "symbol":
+            if c == "symbol" and row["symbol"] and row["symbol"][0] == counting.STAMP:
+                _draw_art(page, pdf, row["symbol"][1], (x + w / 2, y + line / 2), size * .7)
+            elif c == "symbol":
                 _draw_symbol(page, row["symbol"], (x + w / 2, y + line / 2), size * .55)
             elif c in ("count", "quantity"):
                 write(x + w - pad - regular.text_length(row[c], size), y, row[c])
@@ -155,6 +163,14 @@ def artwork(spec, data) -> fitz.Document:
     page.draw_rect(page.rect + (.5, .5, -.5, -.5), color=INK, width=1)
     text.write_text(page)
     return art
+
+
+def _draw_art(page, pdf, ident, at, h):
+    art = None if pdf is None else count_art.of_id(pdf, ident)
+    if art is None:
+        return
+    with art:
+        page.show_pdf_page(fitz.Rect(at[0] - h * 2.2, at[1] - h, at[0] + h * 2.2, at[1] + h), art, 0)
 
 
 def _draw_symbol(page, symbol, at, h):
@@ -195,7 +211,7 @@ def add_legend(doc, pno, point, spec=None):
     """A legend with its top left corner at `point`. One undo step."""
     spec = check(doc, spec or {})
     data = rows(doc, spec, pno)
-    art = artwork(spec, data)
+    art = artwork(spec, data, doc.doc)
     natural = art[0].rect
     page = doc._page(pno)
     seen = page.rect
@@ -230,7 +246,7 @@ def _redraw(doc, m, spec, data, force=False) -> bool:
     resized = not stored or abs(rect.width - stored[0]) > .5 or abs(rect.height - stored[1]) > .5
     if not (force or resized or stored[4] != page.rotation or stored[5] != digest):
         return False
-    art = artwork(spec, data)
+    art = artwork(spec, data, doc.doc)
     natural = art[0].rect
     if stored:
         # the size the user gave it, as a scale of the table: by the side they changed

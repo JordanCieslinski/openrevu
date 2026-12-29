@@ -5,13 +5,13 @@ import math
 
 import pymupdf as fitz
 
-from . import counting, quantities
+from . import count_art, counting, quantities
 from ._util import undo_step
 from .core import Markup, PARENT_KEY, DEPTH_KEY, RADIUS_LINE, UNITS, _xget
 
 
 _GEOMETRY = {
-    'count': ('Circle', 'Polygon'),
+    'count': ('Circle', 'Polygon', 'Stamp'),
     'length': ('Line', 'PolyLine'),
     'perimeter': ('Polygon',),
     'area': ('Polygon', 'Circle'),
@@ -41,9 +41,11 @@ def _validate(d):
             raise ValueError(f'Invalid preset value for {name}')
     pts = d['vertices']
     if kind == 'count':
-        if d.get('symbol', 'circle') not in counting.SYMBOLS or not _numbers([d.get('size', counting.SIZE)], 1):
+        if (d.get('symbol', 'circle') not in (*counting.SYMBOLS, counting.STAMP)
+                or (d.get('symbol') == counting.STAMP) != (shape == 'Stamp' and isinstance(d.get('art'), dict))
+                or not _numbers([d.get('size', counting.SIZE)], 1)):
             raise ValueError('Invalid count symbol')
-    if kind == 'count' and shape == 'Polygon':
+    if kind == 'count' and shape in ('Polygon', 'Stamp'):
         pass
     elif shape == 'Circle':
         if not _numbers(d['inset'], 4) or _inner_rect(d).is_empty:
@@ -87,6 +89,8 @@ def describe(markup):
     if measure[0] == 'count':
         d.update(counting.spec(markup), vertices=d.get('vertices') or [],
                  rect=list(markup.rect))
+        if d['symbol'] == counting.STAMP:
+            d['art'] = count_art.of(markup)
     qty = quantities.props(markup)
     if qty:
         d['qty'] = qty
@@ -128,7 +132,7 @@ def place_measurement(doc, pno, at, d):
         if kind == 'count':
             box = fitz.Rect(d['rect']) + (dx, dy, dx, dy)
             a = doc.add_count(pno, (box.tl + box.br) / 2, color=kw['color'], group=d['subject'],
-                              symbol=d.get('symbol', 'circle'), size=d.get('size'))
+                              symbol=d.get('symbol', 'circle'), size=d.get('size'), art=d.get('art'))
         elif kind == 'diameter':
             y = (r.y0 + r.y1) / 2
             a, _ = doc.add_diameter(pno, (r.x0, y), (r.x1, y), **kw)

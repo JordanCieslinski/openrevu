@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pymupdf as fitz
 
+from . import turn
 from ._util import undo_step
 
 SUBJECT = "Picture"
@@ -50,7 +51,8 @@ def upright(doc, xref, rotation):
 
 
 def is_picture(m) -> bool:
-    return m.kind == "Stamp" and m.subject not in ("Stamp", "Signature") and _form(m.d.doc, m.xref) is not None
+    return (m.kind == "Stamp" and m.subject not in ("Stamp", "Signature") and _form(m.d.doc, m.xref) is not None
+            and m.d.doc.xref_get_key(m.xref, "OR_Count")[0] == "null")       # a count mark that shows a picture
 
 
 def _box(doc, form, key, default):
@@ -96,11 +98,11 @@ def crop(m, left=0.0, top=0.0, right=0.0, bottom=0.0):
     if not (left or top or right or bottom):
         return
     d = m.d
-    seen = m.rect
-    keep = fitz.Rect(seen.x0 + left * seen.width, seen.y0 + top * seen.height,
-                     seen.x1 - right * seen.width, seen.y1 - bottom * seen.height)
-    old, new = m.annot.rect, d._ru(m.page_no, keep)
-    with undo_step(d, label="Crop picture"):
+    with undo_step(d, label="Crop picture"), turn.upright(m):       # a turned picture is cut along its own sides
+        seen = m.rect
+        keep = fitz.Rect(seen.x0 + left * seen.width, seen.y0 + top * seen.height,
+                         seen.x1 - right * seen.width, seen.y1 - bottom * seen.height)
+        old, new = m.annot.rect, d._ru(m.page_no, keep)
         matrix, _, shown = _shown(d.doc, form)
         fx0, fx1 = (new.x0 - old.x0) / old.width, (new.x1 - old.x0) / old.width
         fy0, fy1 = (old.y1 - new.y1) / old.height, (old.y1 - new.y0) / old.height     # the drawing's y goes up
@@ -114,14 +116,14 @@ def restore(m):
     """Show the whole picture again, at the size it has now. One undo step."""
     form = _editable(m)
     d = m.d
-    old = m.annot.rect
-    matrix, box, shown = _shown(d.doc, form)
-    if box == fitz.Rect(0, 0, 1, 1):
+    if _box(d.doc, form, "BBox", (0, 0, 1, 1)) == [0, 0, 1, 1]:
         raise ValueError("this picture is not cropped")
-    whole = (fitz.Rect(0, 0, 1, 1) * matrix).normalize()
-    sx, sy = old.width / shown.width, old.height / shown.height
-    x0, y1 = old.x0 - (shown.x0 - whole.x0) * sx, old.y1 + (shown.y0 - whole.y0) * sy
-    with undo_step(d, label="Restore picture"):
+    with undo_step(d, label="Restore picture"), turn.upright(m):
+        old = m.annot.rect
+        matrix, box, shown = _shown(d.doc, form)
+        whole = (fitz.Rect(0, 0, 1, 1) * matrix).normalize()
+        sx, sy = old.width / shown.width, old.height / shown.height
+        x0, y1 = old.x0 - (shown.x0 - whole.x0) * sx, old.y1 + (shown.y0 - whole.y0) * sy
         _set_box(d.doc, form, (0, 0, 1, 1))
         _place(m, fitz.Rect(x0, y1 - whole.height * sy, x0 + whole.width * sx, y1))
 
@@ -141,10 +143,10 @@ def replace(m, data):
     form = _editable(m)
     d = m.d
     pix = _pixmap(data)
-    seen = m.rect
-    height = seen.width * pix.height / pix.width
-    rect = fitz.Rect(seen.x0, seen.y0, seen.x1, seen.y0 + height)
-    with undo_step(d, label="Replace picture"):
+    with undo_step(d, label="Replace picture"), turn.upright(m):
+        seen = m.rect
+        height = seen.width * pix.height / pix.width
+        rect = fitz.Rect(seen.x0, seen.y0, seen.x1, seen.y0 + height)
         page = d._page(m.page_no)
         spare = page.add_stamp_annot(page.rect, stamp=pix)        # builds the image object
         image = d.doc.xref_get_key(_form(d.doc, spare.xref), "Resources/XObject/I")[1]

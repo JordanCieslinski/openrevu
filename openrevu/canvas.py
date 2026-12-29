@@ -8,7 +8,7 @@ import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
 from . import attachments, flags
-from . import editcontent_ui, erase_ui, forms, links, markup_shapes, views
+from . import editcontent_ui, erase_ui, forms, links, markup_shapes, turn, views
 from .core import UNITS, Document, Markup, Scale
 from .form_ui import FormController, paint_highlights
 from .geometry import SnapIndex, constrain, vertex_action, vertices
@@ -530,13 +530,16 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
         pen = QtGui.QPen(QtGui.QColor(0, 120, 255), 1, QtCore.Qt.DashLine)
         try:
             for m in self.selection:
+                if turn.angle(m):
+                    self._overlay.append(self.scene().addPolygon(self._outline_of(m), pen))
+                    continue
                 r = self._srect(m.page_no, m.rect).adjusted(-3, -3, 3, 3)
                 self._overlay.append(self.scene().addRect(r, pen))
             if self.selection and self.single_markup() and not markup_shapes.is_locked(self.selected):
                 m = self.selected
                 handles = [self._to_scene(m.page_no, p) for p in vertices(m)]
                 if len(self.selection) == 1 and not m.is_cutout:
-                    handles.insert(0, self._srect(m.page_no, m.rect).adjusted(-3, -3, 3, 3).bottomRight())
+                    handles.insert(0, self._resize_spot(m))
                 for pt in handles:
                     box = QtCore.QRectF(pt.x() - HANDLE / 2, pt.y() - HANDLE / 2, HANDLE, HANDLE)
                     self._overlay.append(self.scene().addRect(box, QtGui.QPen(pen.color()), QtGui.QBrush(QtCore.Qt.white)))
@@ -546,6 +549,23 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
             return self._clear_overlay()
         for it in self._overlay:
             it.setZValue(10)
+
+    def _outline_of(self, m, grow=3.0, shift=(0, 0)):
+        """The turned outline of a markup in scene coordinates, `grow` screen pixels outside it."""
+        return QtGui.QPolygonF([self._to_scene(m.page_no, (x + shift[0], y + shift[1]))
+                                for x, y in turn.corners(m, grow=grow / self.zoom)])
+
+    def _resize_spot(self, m):
+        """Where the resize handle is: the lower right corner, which turns with a turned markup."""
+        if turn.angle(m):
+            return self._outline_of(m)[2]
+        return self._srect(m.page_no, m.rect).adjusted(-3, -3, 3, 3).bottomRight()
+
+    def _resized(self, m, dx, dy):
+        """The rectangle a drag of the resize handle by (dx, dy) gives, along the markup's own sides."""
+        r = turn.box(m)
+        dx, dy = turn.turned((dx, dy), (0, 0), -turn.angle(m))
+        return fitz.Rect(r.x0, r.y0, max(r.x1 + dx, r.x0 + 2), max(r.y1 + dy, r.y0 + 2))
 
     def set_hits(self, hits):
         self._hits = hits
@@ -719,8 +739,8 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
                 if dist(vertex, pt) * self.zoom <= HANDLE / 2 + 1:
                     self._mode, self._start, self._pg, self._vertex = 'vertex', pt, pno, i
                     return
-            hr = self._srect(pno, self.selected.rect).adjusted(-3, -3, 3, 3)
-            corner = QtCore.QRectF(hr.right() - HANDLE, hr.bottom() - HANDLE, 2 * HANDLE, 2 * HANDLE)
+            spot = self._resize_spot(self.selected)
+            corner = QtCore.QRectF(spot.x() - HANDLE, spot.y() - HANDLE, 2 * HANDLE, 2 * HANDLE)
             if len(self.selection) == 1 and corner.contains(sp):
                 self._mode, self._start, self._pg = "resize", pt, pno
                 return
@@ -787,13 +807,15 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
             if self._mode == 'marquee':
                 rects = [fitz.Rect(self._start, cur).normalize()]
             elif self._mode == 'move':
-                rects = [m.rect + (dx, dy) * 2 for m in self.selection]
+                rects = [m.rect + (dx, dy) * 2 for m in self.selection if not turn.angle(m)]
+            elif self.selected and turn.angle(self.selected):
+                rects = []
             elif self.selected:
-                r = self.selected.rect
-                rects = [fitz.Rect(r.x0, r.y0, max(r.x1 + dx, r.x0 + 2), max(r.y1 + dy, r.y0 + 2))]
+                rects = [self._resized(self.selected, dx, dy)]
             else:
                 return
             self._clear_overlay()
+            self._preview_turned(dx, dy)
             touching = self._mode == 'marquee' and cur[0] < self._start[0]        # right to left: dashed
             for r in rects:
                 pen = QtGui.QPen(QtGui.QColor(0, 120, 255), 1.5, QtCore.Qt.DashLine if touching else QtCore.Qt.SolidLine)
@@ -816,6 +838,22 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
             self._preview()
         elif self._pts:
             self._preview(cur)
+
+    def _preview_turned(self, dx, dy):
+        """The outlines of turned markups while they are moved or resized."""
+        outlines = []
+        if self._mode == 'move':
+            outlines = [self._outline_of(m, 0, (dx, dy)) for m in self.selection if turn.angle(m)]
+        elif self._mode == 'resize' and self.selected and turn.angle(self.selected):
+            m = self.selected
+            r, new, by = turn.box(m), self._resized(m, dx, dy), turn.angle(m)
+            cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+            outlines = [QtGui.QPolygonF([self._to_scene(self._pg, turn.turned(tuple(p), (cx, cy), by))
+                                         for p in (new.tl, new.tr, new.br, new.bl)])]
+        for outline in outlines:
+            item = self.scene().addPolygon(outline, QtGui.QPen(QtGui.QColor(0, 120, 255), 1.5))
+            item.setZValue(10)
+            self._overlay.append(item)
 
     def mouseDoubleClickEvent(self, ev):
         sp = self.mapToScene(ev.pos())
@@ -922,9 +960,7 @@ class Canvas(ToolLooks, AidTool, LinkTool, RotateHandle, SelectionOps, ShapeTool
             if mode == 'move':
                 self.move_selection(dx, dy)
             else:
-                r = self.selected.rect
-                self._edit_selection(lambda m: m.resize(fitz.Rect(r.x0, r.y0, max(r.x1 + dx, r.x0 + 2),
-                                                                  max(r.y1 + dy, r.y0 + 2))))
+                self._edit_selection(lambda m: m.resize(self._resized(m, dx, dy)))
             return
         if self.tool in MEASURE_SHAPES:
             if self._pg is not None and self.tool not in SKETCH_TOOLS:

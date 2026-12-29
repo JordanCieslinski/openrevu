@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from PyQt5 import QtCore, QtWidgets as W
 
-from . import docs_ui, markup_meta as meta
+from . import docs_ui, markup_meta as meta, turn_ui
 from . import markup_shapes as ms
 from . import markup_style, takeoff
 from ._util import undo_step
@@ -406,7 +406,10 @@ class MarkupEdit:
     def _load_shape_many(self, units):
         hatches = [(ms.hatch_of(m) or {}).get("pattern") for m in units if ms.can_hatch(m)]
         formats = [f for f in (markup_style.text_formats(m) for m in units) if f]
-        wanted = [self.p_hatch] if hatches else []
+        wanted = [self.p_turn] if all(map(turn_ui.offered, units)) else []
+        if wanted:
+            turn_ui.load(self, units)
+        wanted += [self.p_hatch] if hatches else []
         if formats:
             wanted += [self.p_font, self.p_size, self.p_text_row]
         wanted += [self.p_order_row, self.p_locked]

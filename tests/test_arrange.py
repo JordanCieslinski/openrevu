@@ -81,18 +81,16 @@ def test_offset_rotate_and_multiply_recompute_and_undo(tmp_path, rotation):
     assert d.undo() and len(d.markups()) == before
 
 
-def test_rectangles_rotate_by_quarter_turns_and_others_are_refused(tmp_path):
+def test_rectangles_and_text_rotate_and_notes_are_refused(tmp_path):
     d = Document(make(tmp_path / "a.pdf"))
     d.add_rect(0, (100, 100, 200, 140))
-    d.add_text(0, (300, 300, 400, 340), "text")
-    rect, text = d.markups()
+    d.add_note(0, (300, 300), "note")
+    rect, note = d.markups()
     inner = box(arrange.extent(rect))
-    for bad in ((rect, 45), (text, 90)):
-        with pytest.raises(ValueError):
-            arrange.rotate(d, [bad[0]], bad[1])
     steps = len(d._undo)
-    with pytest.raises(ValueError):
-        arrange.rotate(d, [rect, text], 90)
+    for bad in ([note], [rect, note]):
+        with pytest.raises(ValueError):
+            arrange.rotate(d, bad, 90)
     assert len(d._undo) == steps
     arrange.rotate(d, [d.markups()[0]], 90)
     r = arrange.extent(d.markups()[0])

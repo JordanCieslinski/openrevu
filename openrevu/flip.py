@@ -9,7 +9,7 @@ from math import dist
 
 import pymupdf as fitz
 
-from . import markup_shapes
+from . import markup_shapes, turn
 
 _VERTEX = ("Line", "PolyLine", "Polygon", "Ink")
 _MOVABLE = ("Square", "Circle", "FreeText", "Stamp", "Text", "FileAttachment")
@@ -23,7 +23,8 @@ def changes(items) -> bool:
     """Whether flipping these would show: one rectangle, text box or text stamp only stays where it is."""
     if len(items) > 1:
         return any(map(can_flip, items))
-    return any(m.kind in _VERTEX or m.subject in ("Image", "Callout") or _has_leader(m) for m in items)
+    return any(m.kind in _VERTEX or m.subject in ("Image", "Callout") or _has_leader(m) or
+               m.kind in ("Square", "Circle") and turn.angle(m) for m in items)
 
 
 def _has_leader(m):
@@ -64,7 +65,7 @@ class Flip:
 
     def __init__(self, items, horizontal):
         self.horizontal = horizontal
-        boxes = [_extent(m) for m in items if can_flip(m)]
+        boxes = [_extent(m) for m in items if can_flip(m)]       # a turned markup: the bounds of its outline
         if not boxes:
             raise ValueError("these markups cannot be flipped (highlights and underlines follow their text)")
         axis = (0, 2) if horizontal else (1, 3)
@@ -101,7 +102,12 @@ class Flip:
                 i = 0 if self._sideways(m) else 1
                 at[i] = 1 - at[i]
                 markup_shapes._write(m.d.doc, m.xref, {**spec, "at": at})
+            by = turn.spin(m)
             m._write_vertices(self._api(m))
+            if by:
+                turn.note_spin(m, -by)              # mirrored: it leans the other way
+        elif turn.angle(m):
+            self._turned(m)
         elif _has_leader(m):
             self._callout(m)
         else:
@@ -115,6 +121,15 @@ class Flip:
                 c._apply(c.d._ru(c.page_no, self._moved(c)), children=False)
         if spec.get("t") in ("cloudplus", "cloudbox"):
             m.annot.update()
+
+    def _turned(self, m):
+        """A turned markup goes to the mirrored place. A shape or picture that is mirrored leans the other way."""
+        by, mirrored = turn.angle(m), m.kind in ("Square", "Circle") or m.kind == "Stamp" and m.subject == "Image"
+        middle = self.point(turn.centre(m))
+        if m.kind == "Stamp" and m.subject == "Image":
+            with turn.upright(m):
+                self._mirror_art(m)
+        turn.place(m, middle, -by if mirrored else by)
 
     def _callout(self, m):
         """A /CL callout from another program: mirror the box and its leader in place of the whole rectangle."""

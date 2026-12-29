@@ -16,7 +16,7 @@ import tempfile
 import pymupdf as fitz
 from PyQt5 import QtCore, QtWidgets as W
 
-from . import __version__, counting, markup_shapes, quantities, scale_setup, takeoff_model, visual_match
+from . import __version__, counting, markup_shapes, quantities, scale_setup, takeoff_model, turn, visual_match
 from ._util import undo_step
 from .core import STATUSES, UNITS, Document, Markup, Scale, _xget
 from .markup_meta import status_names
@@ -812,6 +812,8 @@ class Tools:
         row = {"id": f"{doc_id(doc)}:{key}", "page": m.page_no + 1, "kind": m.kind, "subject": m.subject,
                "comment": m.comment[:300], "author": m.author, "status": m.status, "rect": rounded(m.rect),
                "made_by_claude": _xget(doc.doc, m.xref, ID_KEY) is not None}
+        if turn.angle(m):                       # rect is then the bounds of the turned markup
+            row["rotation"] = turn.angle(m)
         if m.measurement():
             found = self._quantity(m)
             row.update(measure=found.pop("kind"), **found)

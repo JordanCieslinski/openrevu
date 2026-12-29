@@ -1,7 +1,8 @@
 """Count marks: their symbols and sizes, and finding them again. No Qt.
 
 A mark is an ordinary filled PDF circle or polygon (so every viewer shows it) with the measurement count:1:ea.
-OR_Count records the symbol, the size in points and, for numbered marks, the number.
+OR_Count records the symbol, the size in points and, for numbered marks, the number. A mark can also show a stamp
+or picture (symbol "stamp", count_art).
 """
 from __future__ import annotations
 
@@ -9,7 +10,8 @@ import math
 
 import pymupdf as fitz
 
-from .core import PARENT_KEY, _xget
+from . import count_art
+from .core import MEASURE_KEY, PARENT_KEY, _xget
 
 KEY = "OR_Count"
 COLOR = (0.8, 0, 0.8)
@@ -37,6 +39,7 @@ SHAPES = {
               (1, 1 - _T), (1 - _T, 1), (0, _T), (-1 + _T, 1), (-1, 1 - _T), (-_T, 0)],
 }
 SYMBOLS = ["circle", *SHAPES, "number"]
+STAMP, STAMP_SIZE = "stamp", 48          # not in SYMBOLS: it needs a drawing as well
 
 
 def spec(m) -> dict:
@@ -45,23 +48,30 @@ def spec(m) -> dict:
     out = {"symbol": "circle", "size": SIZE, "number": 0}
     try:
         symbol, size, number = value.split(":")
-        if symbol in SYMBOLS:
+        if symbol in SYMBOLS or symbol == STAMP:
             out = {"symbol": symbol, "size": float(size), "number": int(number)}
     except (AttributeError, ValueError):
         pass
     return out
 
 
-def add_mark(doc, pno, point, color=COLOR, group="Count", symbol="circle", size=None, number=None):
-    """One count mark centred on the point. Call through Document.add_count."""
-    if symbol not in SYMBOLS:
+def add_mark(doc, pno, point, color=COLOR, group="Count", symbol="circle", size=None, number=None, art=None):
+    """One count mark centred on the point. Call through Document.add_count. `art` (count_art.make) goes with the
+    symbol "stamp"."""
+    if symbol not in SYMBOLS and not (symbol == STAMP and art):
         raise ValueError(f"the symbol must be one of {SYMBOLS}")
-    size = float(size or (14 if symbol == "number" else SIZE))
+    size = float(size or {"number": 14, STAMP: STAMP_SIZE}.get(symbol, SIZE))
     if not MIN_SIZE <= size <= MAX_SIZE:
         raise ValueError(f"the size is {MIN_SIZE} to {MAX_SIZE} points")
     x, y, h = point[0], point[1], size / 2
     page = doc._page(pno)
-    if symbol in SHAPES:
+    if symbol == STAMP:
+        a = count_art.add(doc, pno, (x, y), size, art)
+        a.set_info(title=doc.author, subject=group, creationDate=fitz.get_pdf_now(), modDate=fitz.get_pdf_now())
+        a.update()
+        doc.doc.xref_set_key(a.xref, "C", "[%g %g %g]" % tuple(color))      # the colour of the count, for resuming
+        doc.doc.xref_set_key(a.xref, MEASURE_KEY, "(count:1:ea)")
+    elif symbol in SHAPES:
         a = page.add_polygon_annot(doc._tus(pno, [(x + h * px, y + h * py) for px, py in SHAPES[symbol]]))
         doc._finish(a, color, 1, group, fill=color, measure="count:1:ea")
     else:

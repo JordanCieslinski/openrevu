@@ -8,6 +8,7 @@ import re
 import secrets
 import uuid
 
+from . import turn
 from ._util import undo_step
 from .core import Markup, _xget
 
@@ -75,6 +76,8 @@ def _describe(m):
         d['rect'] = list(m.d._rv(m.page_no, m.annot.rect + (l, t, -r, -b)))
     if m.kind == 'Text':
         d['rect'] = list(m.d._rv(m.page_no, m.annot.rect + (-1, -1, -1, -1)))
+    if turn.angle(m):      # the angle is not shared either: the others get it upright, at its own size
+        d['rect'] = list(turn.box(m, inner=True))
     return d
 
 

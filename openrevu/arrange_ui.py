@@ -137,7 +137,7 @@ class ArrangeUi:
         items = self._arrange_items()
         if not items:
             return
-        reason = next(filter(None, (arrange.rotate_refusal(m, 90) for m in items)), None)
+        reason = next(filter(None, (arrange.rotate_refusal(m) for m in items)), None)
         if reason:
             return self.statusBar().showMessage(reason)
         degrees, ok = W.QInputDialog.getDouble(self, "Rotate", "Degrees clockwise (negative turns the other way):",

@@ -31,7 +31,7 @@ read, and some only as summaries, so this list can miss features or details.
 | Copy highlights, stamps and measurements | Yes | One or several, also saved to the Tool Chest |
 | Edit several markups at once, paste in place | Yes | Takeoff properties are edited one markup at a time in the panel, several from the right-click menu |
 | Multiply, offset, same size, numbered sequences | Yes | Offset is not for arcs or clouds |
-| Rotate markups | Partly | Lines, polylines, polygons and pen at any angle; rectangles and ellipses by quarter turns; text, stamps and pictures not |
+| Rotate markups | Yes | Any angle: handle, Rotation in Properties, or Rotate. Shapes, text boxes, stamps and pictures. Not notes, text highlighting, legends, Cloud+, count marks or other programs' callouts |
 | Images, snapshot | Yes | Paste from the clipboard, crop, restore, replace. Image from camera or scanner: Later |
 | File attachments, page flags | Yes | Attached programs are never opened |
 | Links | Yes | Pages, saved views, web addresses and other PDFs; edit, move, delete. Programs are never started |
@@ -89,7 +89,7 @@ read, and some only as summaries, so this list can miss features or details.
 | --- | --- | --- |
 | Stamps, dynamic stamp, visual signature | Yes | |
 | Custom stamps | Yes | Sign > Manage stamps, and the stamp list |
-| Digital signing and checking | Partly | No certifying signature |
+| Digital signing and checking | Yes | PKCS#12 signing, certifying (no changes, forms and signing, also comments) and checking. Later comments cannot be judged |
 | Apply a stamp to many pages or files | Yes | File > Batch for many files |
 
 ## Measuring and takeoff
@@ -98,7 +98,7 @@ read, and some only as summaries, so this list can miss features or details.
 | --- | --- | --- |
 | Calibrate, presets, ratio, page scales, viewports | Yes | |
 | Length, polylength, perimeter, area, volume, diameter, angle | Yes | Units for each quantity, depth edited later, wall area with openings, slope, rise and drop. Volume of a sloped area is plan area times depth |
-| Count | Yes | Eight symbols, size, colour, remove by clicking, resume. A stamp as the symbol: Later |
+| Count | Yes | Eight symbols or a stamp or picture from the library, size, colour, remove by clicking, resume |
 | Dynamic Fill | Yes | Preview, close gaps, edge offset, temporary boundaries, encircle, leak warning; makes area, perimeter, length, volume, wall area, polygon or space |
 | Count matching symbols | Yes | Also turned by quarter turns, mirrored, or within a region |
 | Radius (center and three-point), cutout tools, sketch to scale | Yes | Cutouts can be deleted, not moved on their own |

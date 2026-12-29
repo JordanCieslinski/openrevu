@@ -1,15 +1,16 @@
 """Multiply, offset, rotate and same size. No Qt. Each command is one undo step; points are visual page points."""
 from __future__ import annotations
 
-from math import cos, dist, hypot, radians, sin
+from math import dist, hypot
 
 import pymupdf as fitz
 
-from . import markup_shapes
+from . import markup_shapes, turn
 from ._util import undo_step
 from .core import RESIZABLE_MEASURES, TEXT_MARKUP_TYPES
 from .geometry import crosses, intersection, on_or_inside, self_crossing
 from .selection import group_id
+from .turn import turned
 from .toolchest import snapshot
 
 MAX_COPIES = 500
@@ -31,7 +32,10 @@ def _raw_points(m):
 
 
 def extent(m) -> fitz.Rect:
-    """The drawn size: the vertices of a line, the inside of a rectangle's border, otherwise the annotation."""
+    """What the markup covers as drawn: the vertices of a line, the inside of a rectangle's border, otherwise the
+    annotation; of a turned markup, the bounds of its turned outline."""
+    if turn.angle(m):
+        return turn.bounds(turn.corners(m, inner=True))
     if m.kind in _VERTEX:
         pts = _raw_points(m)
         return fitz.Rect(min(p[0] for p in pts), min(p[1] for p in pts),
@@ -151,11 +155,11 @@ def offset(doc, items, distance, side):
             if markup_shapes.is_locked(new):
                 markup_shapes.set_locked(new, False)
             if new.kind == "Square":
-                inner = extent(new)
+                inner = _size(new)
                 if side < 0 and min(inner.width, inner.height) <= 2 * distance + 1:
                     raise ValueError("that distance is too large for this rectangle")
                 grow = side * distance
-                new.resize(new.rect + (-grow, -grow, grow, grow))
+                new.resize(turn.box(new) + (-grow, -grow, grow, grow))
             else:
                 outline = offset_points(m.points(), m.kind == "Polygon", distance, side)
                 for hole in new._children_markups():
@@ -168,54 +172,32 @@ def offset(doc, items, distance, side):
 
 
 # ---------- rotate ----------
-def rotate_refusal(m, degrees=None):
-    """Why `m` cannot be turned by this angle (None: by any angle), or None."""
+def rotate_refusal(m):
+    """Why `m` cannot be turned, or None."""
     if markup_shapes.is_locked(m):
         return "A locked markup cannot be rotated."
     if m.is_cutout or _spec(m) in _CLOUD_PLUS or _measure(m) == "count":
         return "Cutouts, Cloud+ and count marks cannot be rotated."
     if m.kind in _VERTEX:
         return None
-    if m.kind in ("Square", "Circle"):
-        r = extent(m)
-        if m.kind == "Circle" and abs(r.width - r.height) < .01:
-            return None
-        if degrees is not None and degrees % 90 == 0:
-            return None
-        return "A rectangle or ellipse stays upright in a PDF: it turns by 90, 180 or 270 degrees only."
-    return "Text, stamps, notes, images and text highlighting cannot be rotated."
-
-
-def turned(point, centre, degrees):
-    """Clockwise on screen."""
-    a, x, y = radians(degrees), point[0] - centre[0], point[1] - centre[1]
-    return centre[0] + x * cos(a) - y * sin(a), centre[1] + x * sin(a) + y * cos(a)
+    if m.kind not in turn.BOXED:
+        return "Notes, file attachments and text highlighting cannot be rotated."
+    if any(m.d.doc.xref_get_key(m.xref, k)[0] != "null" for k in ("OR_Legend", "OR_Table")):
+        return "A legend cannot be rotated."
+    if m.kind == "FreeText" and (m.subject == "Label" or m.d.doc.xref_get_key(m.xref, "IT")[1] == "/FreeTextCallout"):
+        return "A measurement label or another program's callout cannot be rotated."
+    if m.d.doc.xref_get_key(m.xref, "AP/N")[0] != "xref":
+        return "This markup has no drawing of its own to rotate."
+    return None
 
 
 def centre_of(items):
+    """What a selection turns about (also the handle's preview)."""
     box = _union(extent(m) for m in items)
-    return (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
-
-
-def _write_turned(m, centre, degrees):
-    """Rewrite every vertex of a line-like markup, turned."""
-    d, pno, page = m.d, m.page_no, m._page
-    crop, height = page.cropbox, page.mediabox.height
-
-    def raw(points):
-        out = []
-        for p in points:
-            u = d._tu(pno, turned(tuple(d._tv(pno, p)), centre, degrees))
-            out.append(f"{u.x + crop.x0:.6f} {height - u.y - crop.y0:.6f}")
-        return " ".join(out)
-
-    annot = m.annot
-    vertices = annot.vertices
-    if m.kind == "Ink":
-        d.doc.xref_set_key(m.xref, "InkList", "[" + "".join(f"[{raw(st)}]" for st in vertices) + "]")
-    else:
-        d.doc.xref_set_key(m.xref, "L" if m.kind == "Line" else "Vertices", f"[{raw(vertices)}]")
-    annot.update()
+    middle = (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
+    if len(items) == 1 and items[0].kind in _VERTEX:
+        return turn.pivot(items[0], middle)
+    return middle
 
 
 def rotate(doc, items, degrees):
@@ -223,32 +205,53 @@ def rotate(doc, items, degrees):
     items = list(items)
     degrees = degrees % 360
     for m in items:
-        reason = rotate_refusal(m, degrees)
+        reason = rotate_refusal(m)
         if reason:
             raise ValueError(reason)
     if not items or min(degrees, 360 - degrees) < 1e-6:
         return
     centre = centre_of(items)
-    with undo_step(doc):
+    with undo_step(doc, label="Rotate"):
         for m in items:
             kind = _measure(m)
             children = m._children_markups()
             if m.kind in _VERTEX:
-                _write_turned(m, centre, degrees)
+                by = turn.spin(m) + degrees
+                turn.turn_points(m, centre, degrees)
+                box = extent(m)
+                own = (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
+                # turned with others, it later turns about its own middle, not the group's
+                turn.note_spin(m, by, centre if len(items) == 1 else own, own)
             else:
-                r = m.rect
-                cx, cy = turned(((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2), centre, degrees)
-                w, h = (r.height, r.width) if degrees % 180 == 90 else (r.width, r.height)
-                m._apply(m.d._ru(m.page_no, fitz.Rect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)),
-                         children=False)
+                middle = turned(turn.centre(m), centre, degrees)
+                # a radius or diameter circle looks the same however it is turned: only its place changes
+                turn.place(m, middle, turn.angle(m) + (0 if kind in ("radius", "diameter") else degrees))
             for c in children:
                 if c.subject != "Label" and c.kind in _VERTEX:      # cutouts and radius lines turn too
-                    _write_turned(c, centre, degrees)
+                    turn.turn_points(c, centre, degrees)
             if kind:
                 m._remeasure(kind)
 
 
+def rotation(m) -> float:
+    """The angle the Rotation field shows, degrees clockwise."""
+    return turn.spin(m) if m.kind in _VERTEX else turn.angle(m)
+
+
+def set_rotation(doc, m, degrees):
+    """Turn one markup about its own middle until it stands at `degrees`."""
+    reason = rotate_refusal(m)
+    if reason:
+        raise ValueError(reason)
+    rotate(doc, [m], degrees - rotation(m))
+
+
 # ---------- same size ----------
+def _size(m) -> fitz.Rect:
+    """The width and height that "same size" compares: of a turned markup, before it was turned."""
+    return turn.box(m, inner=True) if turn.angle(m) else extent(m)
+
+
 def size_refusal(m):
     if m.is_cutout or m.kind in TEXT_MARKUP_TYPES or m.kind == "Text":
         return True
@@ -263,17 +266,17 @@ def same_size(doc, items, how):
     if len(items) < 2:
         raise ValueError("select at least two markups; the last one clicked gives the size")
     *others, primary = items
-    want = extent(primary)
+    want = _size(primary)
     changes, skipped = [], 0
     for m in others:
-        have = None if size_refusal(m) else extent(m)
+        have = None if size_refusal(m) else _size(m)
         if have is None:
             skipped += 1
             continue
         dw = want.width - have.width if how in ("width", "size") and have.width > .01 and want.width > .01 else 0
         dh = want.height - have.height if how in ("height", "size") and have.height > .01 and want.height > .01 else 0
         if abs(dw) > 1e-4 or abs(dh) > 1e-4:
-            changes.append((m, m.rect + (-dw / 2, -dh / 2, dw / 2, dh / 2)))
+            changes.append((m, turn.box(m) + (-dw / 2, -dh / 2, dw / 2, dh / 2)))
         else:
             skipped += 1
     if changes:

@@ -16,7 +16,7 @@ import uuid
 
 import pymupdf as fitz
 
-from . import flags, hatches, pictures
+from . import flags, hatches, pictures, turn
 from ._util import mutates, undo_step
 from .selection import GROUP_KEY, group_id
 
@@ -559,6 +559,8 @@ if not getattr(fitz.Annot.update, "_openrevu", False):
     _mupdf_update = fitz.Annot.update
 
     def _update(self, *args, **kwargs):
+        doc, xref = self.parent.parent, self.xref
+        spin = turn.lift(doc, xref)             # a turned markup is drawn upright, then turned again
         held = pictures.hold(self)
         if not args and not kwargs and self.type[0] == fitz.PDF_ANNOT_POLY_LINE and any(self.line_ends or ()):
             # PyMuPDF 1.26.5 draws a second pair of polyline ends over MuPDF's own. Use MuPDF's appearance only.
@@ -570,6 +572,7 @@ if not getattr(fitz.Annot.update, "_openrevu", False):
             result = _mupdf_update(self, *args, **kwargs)
         pictures.put_back(self, held)
         rebuild(self)
+        turn.lay(doc, xref, spin)
         return result
 
     _update._openrevu = True
@@ -1280,7 +1283,17 @@ def _graft(src, xref, dst):
 
 
 def copy_markup(m):
-    """A JSON-serialisable description of any markup, for paste_markup. Works across documents."""
+    """A JSON-serialisable description of any markup, for paste_markup. Works across documents. A turned markup is
+    described as it is when upright, with its angle as "turn"."""
+    with turn.peek(m) as by:
+        d = _copy(m)
+    by = by or turn.spin(m)
+    if by:
+        d["turn"] = by
+    return d
+
+
+def _copy(m):
     doc, a, kind = m.d.doc, m.annot, m.kind
     if kind == "FileAttachment":
         raise ValueError("a file attachment cannot be copied; attach the file again")
@@ -1353,10 +1366,10 @@ def paste_xref(doc, pno, data, offset=(0, 0)):
                 if slot[0] != "xref":
                     raise ValueError("the copied stamp has no artwork")
                 n = _graft(art, int(slot[1].split()[0]), doc.doc)
-            turn = (page.rotation - data.get("rotation", 0)) % 360
-            if turn:
-                matrix = {90: (0, 1, -1, 0, 1, 0), 180: (-1, 0, 0, -1, 1, 1), 270: (0, -1, 1, 0, 0, 1)}[turn]
-                size = (rect.height, rect.width) if turn % 180 else (rect.width, rect.height)
+            quarter = (page.rotation - data.get("rotation", 0)) % 360
+            if quarter:
+                matrix = {90: (0, 1, -1, 0, 1, 0), 180: (-1, 0, 0, -1, 1, 1), 270: (0, -1, 1, 0, 0, 1)}[quarter]
+                size = (rect.height, rect.width) if quarter % 180 else (rect.width, rect.height)
                 n = _form(doc.doc, n, size, matrix)
             ru = doc._ru(pno, rect)
             a = page.add_stamp_annot(ru, stamp=fitz.Pixmap(fitz.csRGB, (0, 0, 1, 1), True))
@@ -1380,6 +1393,13 @@ def paste_xref(doc, pno, data, offset=(0, 0)):
             if kind == "FreeText" and "shape" not in data:
                 _text_extras(a, data)
         xref = a.xref
+        by = turn.clean(data.get("turn"))
+        if by:
+            if page.load_annot(xref).type[1] in turn.BOXED:
+                turn.own_drawing(doc.doc, xref)
+                turn.lay(doc.doc, xref, by)
+            else:                                   # its points are turned already: only the angle is kept
+                doc.doc.xref_set_key(xref, turn.SPIN, f"[{by} 0 0 0 0]")
     return xref
 
 

@@ -5,7 +5,7 @@ from math import atan2, degrees
 
 from PyQt5 import QtCore, QtGui
 
-from . import arrange
+from . import arrange, turn
 
 BLUE = QtGui.QColor(0, 120, 255)
 LIFT = 24           # screen pixels above the selection
@@ -61,8 +61,8 @@ class RotateHandle:
                 pts = m.points()
                 paths = [pts + pts[:1] if m.kind == "Polygon" else pts]
             else:
-                r = arrange.extent(m)
-                paths = [[tuple(r.tl), tuple(r.tr), tuple(r.br), tuple(r.bl), tuple(r.tl)]]
+                pts = turn.corners(m, inner=True)
+                paths = [pts + pts[:1]]
             for pts in paths:
                 path = QtGui.QPainterPath()
                 for i, p in enumerate(pts):
