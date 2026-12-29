@@ -33,6 +33,15 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then exe=dist/OpenRevu/OpenRevu.exe; else exe=dist/OpenRevu/OpenRevu; fi
           "$exe" --selftest
           echo "self-test exit code: $?"
+      # The app PyInstaller made and signed (ad hoc). ditto keeps its links and permissions, a plain ZIP does not.
+      - name: Check and pack the Mac app
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep --strict --verbose=2 dist/OpenRevu.app
+          QT_QPA_PLATFORM=offscreen dist/OpenRevu.app/Contents/MacOS/OpenRevu --selftest
+          test -x dist/OpenRevu.app/Contents/MacOS/OpenRevuMCP
+          v=$(python -c "import openrevu; print(openrevu.__version__)")
+          ditto -c -k --keepParent dist/OpenRevu.app "OpenRevu-$v-macOS-$(uname -m)-app.zip"
       - name: Package
         shell: bash
         run: |

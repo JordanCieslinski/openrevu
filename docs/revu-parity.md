@@ -6,7 +6,6 @@ Compare are still to be checked.
 
 - **Yes**: a user can reach it in the window today.
 - **Partly**: reachable, but does less than Revu.
-- **Building**: being written now.
 - **Next**: planned after that.
 - **Later**: not scheduled.
 - **No**: out of scope.
@@ -38,11 +37,11 @@ Compare are still to be checked.
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Fill a form | Partly | Name picker and text prompt. Building: fill on the page |
-| Create text, checkbox, radio, dropdown, list, button and signature fields | Building | |
-| Edit, move, delete and order fields | Building | |
-| Highlight fields, reset form | Building | |
-| Import and export form data | Building | |
+| Fill a form | Yes | Typed on the page; Tab moves between fields. Dynamic XFA forms are not supported |
+| Create text, checkbox, radio, dropdown, list, button and signature fields | Yes | Document > Forms. Buttons do nothing when clicked |
+| Edit, move, delete and order fields | Yes | Properties open in a small window |
+| Highlight fields, reset form | Yes | |
+| Import and export form data | Yes | |
 | Detect fields automatically | Later | |
 | Form JavaScript and calculated fields | No | Scripts in a PDF are never run |
 
@@ -61,7 +60,7 @@ Compare are still to be checked.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Stamps, dynamic stamp, visual signature | Yes | |
-| Custom stamps | Next | Finished and tested. The menu item is still to be added |
+| Custom stamps | Yes | Sign > Manage stamps, and the stamp list |
 | Digital signing and checking | Yes | |
 | Apply a stamp to many pages or files | Later | |
 
@@ -75,18 +74,18 @@ Compare are still to be checked.
 | Count matching symbols | Yes | |
 | Radius (center and three-point), cutout tools, sketch to scale | Next | Cutouts exist in files and in fill, not as tools |
 | Rates, legends, spaces, Excel export | Yes | The workbook is independent, with no live link |
-| Takeoff by Claude in the open app | Next | Finished and tested with a stand-in client. The switch is still to be added |
+| Takeoff by Claude in the open app | Yes | File > Allow Claude to connect; off at every start. Not a Revu feature |
 
 ## Documents
 
 | Feature | State | Notes |
 | --- | --- | --- |
 | Insert, delete, rotate, move, extract, split, crop, label | Yes | |
-| Page panel: cut, copy, paste, extract, replace, drag to reorder | Building | Rotate, delete, insert blank and move one page work there today |
-| Printing | Partly | Fits each page to the paper. Building: preview, actual size, grayscale, selected pages |
+| Page panel: cut, copy, paste, extract, replace, drag to reorder | Yes | Right-click a thumbnail |
+| Printing | Yes | Preview, fit, actual size or percent, grayscale, page ranges and selected pages |
 | Headers, footers, watermarks, Bates numbers | Yes | |
 | Flatten | Partly | Whole document, undo only until closed. Next: chosen pages, and unflatten |
-| Grayscale | Next | Finished and tested. The menu item is still to be added |
+| Grayscale | Yes | Document > Grayscale. Hatched areas get a gray overlay, and scanned pages can grow |
 | Redaction, OCR, compression, PDF/A, encryption | Yes | OCR and PDF/A need extra programs |
 | Compare documents | Yes | |
 | Automatic bookmarks and sheet links, slip-sheeting | Yes | |
