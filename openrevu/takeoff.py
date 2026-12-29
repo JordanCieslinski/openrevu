@@ -2,6 +2,7 @@
 from PyQt5 import QtCore, QtWidgets as W, sip
 import pymupdf as fitz
 
+from .quantities import reported
 from .takeoff_model import (HEADERS, SUMMARY_HEADERS, Assembly, add_legend, add_space, assemblies,
                             cost_summary, export_csv, export_xlsx,
                             is_space, render_legends, rows, set_assembly, set_formula, space_for,
@@ -176,13 +177,13 @@ class Workspace(W.QDialog):
         prior = None if changed else self.target.currentData()
         targets = {a.target for a in self.rates.values()}
         for m in items:
-            if m.measurement():
-                kind, _, unit = m.measurement()
-                targets.add((m.subject, kind, unit))
+            shown = reported(m)
+            if shown:
+                targets.add((m.subject, shown[0], shown[2]))
         self.target.clear()
         self.targets = sorted(targets)
         for subject, kind, unit in self.targets:
-            self.target.addItem(f'{subject} · {kind} ({unit_text(kind, unit)})', (subject, kind, unit))
+            self.target.addItem(f'{subject} · {kind} ({unit_text(kind, unit, doc)})', (subject, kind, unit))
         if prior in targets:
             self.target.setCurrentIndex(self.targets.index(prior))
 

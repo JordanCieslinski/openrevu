@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("PyQt5")
 from PyQt5 import QtCore, QtGui, QtTest, QtWidgets as W  # noqa: E402
 
+from openrevu import page_tools_ui
 from openrevu import form_ui, forms, page_clip, stamp_ui  # noqa: E402
 from openrevu.core import Document, Scale  # noqa: E402
 from openrevu.gui import Main  # noqa: E402
@@ -619,6 +620,7 @@ def test_a_refused_value_stops_what_would_lose_it(windows, tmp_path, monkeypatch
 def test_other_commands_commit_first(win, monkeypatch, run):
     w = win
     monkeypatch.setattr(W.QMessageBox, "question", staticmethod(lambda *a: W.QMessageBox.No))
+    monkeypatch.setattr(page_tools_ui.FlattenDialog, "exec_", lambda self: W.QDialog.Rejected)
     monkeypatch.setattr(W.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: ("", "")))
     written = []
     real = forms.set_value
@@ -886,7 +888,7 @@ def test_page_commands_are_grouped_and_flatten_grayscale_forms_stay_on_top(win):
     top = [a.text() for a in action(w, "Document").menu().actions() if not a.isSeparator()]
     assert top[:2] == ["Pages", "Stamp pages"] and {"Flatten markups", "Grayscale…", "Forms"} <= set(top)
     assert [a.text() for a in action(w, "Document", "Stamp pages").menu().actions()] == \
-        ["Header / footer…", "Watermark (text)…", "Watermark (image)…", "Bates numbering…"]
+        ["Header / footer…", "Watermark (text)…", "Watermark (image)…", "Bates numbering…", "Apply stamp to pages…"]
 
 
 def test_width_and_opacity_show_their_whole_text(win):

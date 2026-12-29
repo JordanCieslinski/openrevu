@@ -6,6 +6,7 @@ import re
 
 import pymupdf as fitz  # PyMuPDF
 
+from . import quantities
 from .markup_shapes import without_parts
 
 PAGE_W, PAGE_H, MARGIN = 612, 792, 40
@@ -92,9 +93,9 @@ def markup_summary_pdf(doc, path: str, include_images: bool = True, statuses=Non
         info = []
         head = f"{m.subject or m.kind}  ·  {m.kind}  ·  {m.author}  ·  {_date(m.date)}".strip(" ·")
         info.append(("b", head))
-        meas = m.measurement()
+        meas = quantities.text(m)
         if meas:
-            info.append(("", "Measurement: " + doc.fmt(*meas)))
+            info.append(("", "Measurement: " + meas))
         if m.status:
             info.append(("", f"Status: {m.status}"))
         if m.comment:

@@ -416,7 +416,7 @@ class MarkupsPanel(W.QWidget):
             self._cache = None
         else:
             self.rows, spaces = self.rows_of(doc, fresh=True)
-            self.all_cols = R.columns(doc, spaces)
+            self.all_cols = R.columns(doc, spaces, self.rows)
             self.status_colours = dict(meta.statuses(doc))
         self._fill_status(doc)
         self.apply()

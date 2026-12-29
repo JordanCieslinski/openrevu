@@ -107,6 +107,19 @@ Point to an icon to see its name and shortcut.
 - Tab titles name the sheet shown.
 - Closing the split closes no file: tabs from the second pane move to the first. Closing a tab asks to save only when it is the last view of a changed document.
 
+## Page layout, full screen and presentation
+
+- **View > Page layout** shows one page wide, two pages side by side, or two pages with the cover on its own. Each split pane keeps its own choice.
+- **View > Full screen** (**F11**; also **Ctrl+Cmd+F** on a Mac). **Esc** leaves once nothing is being drawn or selected.
+- **View > Presentation** (**F5**) shows one page at a time on black. Arrows, Space, Page Up/Down, the wheel and clicks turn pages; **Home**/**End** jump; **Esc** leaves. It is view only.
+
+## Flip, flatten and stamp many pages
+
+- **Flip horizontally / vertically** (right-click or **Edit**) mirrors the selected shapes, pen strokes and images; a group or selection flips as one. Text boxes, text stamps and notes only change place, so they stay readable. Measurements keep their value. Highlights and underlines cannot be flipped.
+- **Document > Flatten markups** asks which pages and which kinds of markup, and whether to flatten form fields. Right-click has **Flatten selected…**. Locked markups and redaction marks stay.
+- With **Allow unflatten**, **Document > Unflatten…** restores the markups later, even after saving. The originals stay inside the file, so do not use it to hide or permanently fix content. Without it nothing recoverable is kept. Form fields cannot be unflattened. A page rewritten since (for example by grayscale) cannot be restored.
+- **Document > Stamp pages > Apply stamp to pages…** (also in the stamp list and **Manage stamps**) puts one stamp on a range of pages: a corner, the centre, or where the selected stamp sits on this page.
+
 ## Working with large drawings
 
 Choose **View → Theme → Dark** or **Light**. OpenRevu remembers the choice without changing the PDF or its print colors. Use **Ctrl + mouse wheel** to zoom around the pointer. At high zoom the full page stays visible as a preview while the detailed area sharpens after you stop scrolling.
@@ -128,7 +141,7 @@ The main toolbar stays focused on drawing. These tools appear in menus or when y
 | Group or align | **Ctrl+G** groups on the page; **Ctrl+Shift+G** ungroups. Right-click a selection for alignment and distribution. Properties refer to the primary markup. |
 | Reshape | Select a line or polygon and drag a vertex. Alt-click a segment to insert a vertex or a handle to remove one where supported. |
 | Split view | **Ctrl+2** splits side by side, **Ctrl+H** top and bottom (**Ctrl+Shift+H** on a Mac); **F6** opens or closes the split. See [Split view](#split-view). |
-| Count repeated symbols | **Measure → Find and count symbols**. Box one symbol, choose pages and sensitivity, review candidates and apply the checked counts in one undo step. Use symbols of the same size and orientation. |
+| Count repeated symbols | **Measure → Find and count symbols**. Box one symbol, choose pages and sensitivity, review candidates and apply the checked counts in one undo step. Use symbols of the same size. Turned (90° steps) and mirrored symbols are found when ticked, and the search can be limited to a region you drag. |
 | Estimate quantities | **Measure → Takeoff & estimates**, also available from the Measurements panel. |
 | Organize projects | **File → Projects & revisions** opens or creates a local `.orproj` catalog. |
 
@@ -218,9 +231,37 @@ To measure a room, pick **Fill** and click inside the room. OpenRevu finds the w
 It removes columns and other solid objects from the area.
 The walls must form a closed shape. If there is a gap, OpenRevu shows an error.
 
+#### Radius
+
+Pick **Radius (centre, edge)** (Shift+R), click the centre, then a point on the circle. For a curve whose centre you do not know, pick **Radius (three points)** and click three points along it, in order. Both are in **Measure > Radius**.
+
+#### Cutouts
+
+To take an opening out of an area or a volume, pick a tool from **Measure > Cut out of an area**: **Cutout polygon** (Shift+X; double-click or Enter to finish), **Cutout rectangle** or **Cutout ellipse**. The cutout goes into the selected area, or else into the topmost area under its first point. It must be inside the area and must not overlap another cutout.
+
+To remove a cutout, select the area, click the cutout and press **Delete** (or right-click it and choose **Delete cutout**). The quantity is restored.
+
+#### Sketch to scale
+
+Pick a tool from **Measure > Sketch to scale** and click where the shape starts. If the page has no scale, OpenRevu asks for one.
+
+- Rectangle (Shift+S) and ellipse: type width x height, for example `12'6" x 8'` or `3.5m x 800mm`, and press Enter. The click is the top left corner.
+- Line and polygon: type each side as `length < angle`, for example `10' < 90`, and press Enter. Angles are in degrees, anticlockwise from the right: 0 is right, 90 is up. Press Enter on an empty line to draw.
+
+Lengths can be `12'`, `12'-6"`, `6 1/2"`, `12ft 6in`, `3.5m`, `350cm`, `800mm` or `2yd`. A number with no unit is in the unit of the scale. Select **Record as a measurement** to get an area or a length instead of a plain shape. Esc cancels.
+
 ![Markups, bookmarks, and the page list](bookmarks-and-page2.png)
 
 ![Measurement summary](measurement-summary.png)
+
+#### Quantities, units and properties
+
+- **Measure > Units and precision** sets the units for length, area and volume, the number of decimals and SF/SY/CF/CY names for the document. A measurement can have its own units. Changing units never changes what was measured, and totals do not add different units together.
+- Select a measurement to set depth or height, slope (`6:12`, `25%` or `30°`), rise, drop, openings, one or two wall sides, the quantity that is totalled, and what its label shows. The same settings are under **Measurement** in the right-click menu.
+- A sloped area or length is the plan quantity times the square root of 1 + slope². Rise and drop are added to a length. Perimeter is not sloped.
+- Wall area is (length or perimeter x height, less openings) x sides. Volume is plan area x depth. Openings larger than the wall are refused.
+- **Polylength** measures an open run. **Wall area** measures a run and multiplies it by the height in the toolbar.
+- With the **Count** tool, pick a symbol, size and colour in the toolbar. Click a mark to remove it. Right-click a count and choose **Resume count** to add to it.
 
 ## Features
 
@@ -302,7 +343,8 @@ Transport uses ephemeral X25519, pairing-code authentication and ChaCha20-Poly13
 - Area with cut-outs, rectangle area, and ellipse area
 - Room area with the **Fill** tool
 - Volume (area multiplied by depth)
-- Diameter and angle
+- Diameter, radius (centre and edge, or three points on an arc) and angle
+- Cutouts in existing areas and volumes; draw shapes to typed dimensions (sketch to scale)
 - Counts, grouped by name
 - Resize a measurement. OpenRevu measures it again. Cut-outs scale with their area.
 - Lengths in feet and inches, for example `12' 6 1/2"` (**Measure > Show feet and inches**)
@@ -456,7 +498,7 @@ OpenRevu has these limits:
 
 - Comparison works on rendered pixels and words. It does not understand the drawing. It is slow on very large sheets.
 - The **Fill** tool needs a closed boundary. A curved wall becomes many short straight segments.
-- A count marker has a fixed size. You cannot resize it.
+- Set the size of a count mark before placing it. A placed mark cannot be resized.
 - Redaction marks cannot be copied or saved as tools. A stamp that is saved as a tool keeps its picture, so a dynamic stamp does not update its date.
 - Undo and redo retain up to 64 MiB of snapshot bytes per document in memory. Additional snapshots use private temporary files; large PDFs can still use significant disk space and transient memory. Protected documents retain encryption. Closing a tab releases the history.
 - Signature checks use only the certificates that you supply. OpenRevu does not use the system trust store.

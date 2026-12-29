@@ -20,7 +20,7 @@ from ._util import undo_step
 from .core import Document
 from .gui_ops import ERRORS, FIELD_LABELS, DocumentOps, FormOps, parse_pages, plain  # noqa: F401
 from .filesafety import same_file
-from . import forms, recovery, takeoff, scale_setup, markup_style, stamp_ui, workspaces
+from . import forms, recovery, takeoff, scale_setup, markup_style, stamp_ui, views, workspaces
 from .mcp_bridge import McpBridge
 from .page_panel import PageList, PageOpsUi
 from .print_ui import run_print
@@ -33,6 +33,7 @@ from .markups_list import MarkupsPanel
 from .projects import open_project
 from .peer_ui import open_review
 from .visual_search import start_search
+from . import count_ui, quantities, quantity_ui
 from .toolchest import ToolChest
 
 # tool groups shown as drop-down buttons (each remembers the last tool you used)
@@ -42,20 +43,27 @@ TOOL_GROUPS = {
     "Text & Review": ["Text", "Callout", "Note", "Highlight", "Highlighter", "Underline", "Strikeout", "Squiggly"],
     "Stamp & Sign": ["Stamp", "Signature", "Redact"],
     "Insert": ["Image", "Snapshot", "CopyText", "Link"],
-    "Measure": ["Calibrate", "Length", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
-                "Diameter", "Angle", "Count", "Viewport"],
+    "Measure": ["Calibrate", "Length", "Polylength", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
+                "WallArea",
+                "Diameter", "Radius", "Radius3", "Angle", "Count", "CutPolygon", "CutRect", "CutEllipse",
+                "SketchRect", "SketchEllipse", "SketchLine", "SketchPolygon", "Viewport"],
 }
 LABELS = {"CopyText": "Copy text", "RectArea": "Rectangle area", "EllipseArea": "Ellipse area", "Fill": "Fill (room area)",
           "Calibrate": "Calibrate scale", "Length": "Length", "Viewport": "Viewport scale",
           "PolyCloud": "Cloud polygon", "CloudPlus": "Cloud+", "Highlighter": "Freehand highlighter",
-          "Painter": "Format painter"}
+          "Painter": "Format painter", "Radius": "Radius (centre, edge)", "Radius3": "Radius (three points)",
+          "CutPolygon": "Cutout polygon", "CutRect": "Cutout rectangle", "CutEllipse": "Cutout ellipse",
+          "SketchRect": "Sketch rectangle to scale", "WallArea": "Wall area", "SketchEllipse": "Sketch ellipse to scale",
+          "SketchLine": "Sketch line to scale", "SketchPolygon": "Sketch polygon to scale"}
 SHORTCUTS = {"Select": "V", "Pan": "H", "Rectangle": "R", "Ellipse": "E", "Line": "L", "Arrow": "A",
              "Polyline": "Y", "Cloud": "C", "Pen": "P", "Text": "T", "Callout": "O", "Note": "N",
              "Highlight": "I", "Stamp": "S", "Length": "M", "Count": "K", "Fill": "F",
              "Polygon": "Shift+P", "Arc": "Shift+C", "Dimension": "Shift+L", "CloudPlus": "Shift+K",
-             "Highlighter": "Shift+I", "Eraser": "Shift+E", "Painter": "Shift+F"}
+             "Highlighter": "Shift+I", "Eraser": "Shift+E", "Painter": "Shift+F",
+             "Radius": "Shift+R", "CutPolygon": "Shift+X", "SketchRect": "Shift+S"}
 PERSISTENT_TOOLS = {"Count", "Eraser", "Painter"}  # these stay active after each placement
 MANAGE_STAMPS = "Manage stamps…"
+STAMP_PAGES = "Apply to pages…"
 STAMPS = ["APPROVED", "REVIEWED", "REJECTED", "DRAFT", "FOR CONSTRUCTION", "VOID", "AS BUILT", "CONFIDENTIAL"]
 ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400]
 TOOL_HINTS = {
@@ -64,6 +72,8 @@ TOOL_HINTS = {
     "Calibrate": "Drag across a dimension that you know, then enter its real length.",
     "Length": "Click each point. Double-click to finish.",
     "Perimeter": "Click each corner. Double-click to finish.",
+    "Polylength": "Click each point of an open run. Double-click to finish.",
+    "WallArea": "Click along the wall. Double-click to finish. The height is the Height value.",
     "Area": "Click each corner. Double-click to finish.",
     "Volume": "Click each corner. Double-click to finish. The volume uses the Depth value.",
     "Polyline": "Click each point. Double-click to finish.",
@@ -84,7 +94,16 @@ TOOL_HINTS = {
     "Link": "Drag a region. Then enter a web address or a page number.",
     "CopyText": "Drag over text. OpenRevu copies it to the clipboard.",
     "Redact": "Drag an area. Then use Document > Apply redactions to remove the content.",
-    "Count": "Click each item to count. Set the group name in the toolbar.",
+    "Count": "Click each item to count; click a mark to remove it. Group, symbol and colour are in the toolbar.",
+    "Radius": "Click the centre, then a point on the circle.",
+    "Radius3": "Click three points along a curve, in order.",
+    "CutPolygon": "Inside an area or volume, click each corner of the hole. Double-click or press Enter.",
+    "CutRect": "Drag a rectangular hole inside an area or volume.",
+    "CutEllipse": "Drag a round or oval hole inside an area or volume.",
+    "SketchRect": "Click where the top left corner goes, then type width x height.",
+    "SketchEllipse": "Click where the top left of its box goes, then type width x height.",
+    "SketchLine": "Click the start, then type each side as length < angle (0 right, 90 up).",
+    "SketchPolygon": "Click the first corner, then type each side as length < angle (0 right, 90 up).",
 }
 STYLE = """
 QToolBar { border: 0; }
@@ -658,6 +677,8 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         for lbl, w in (("Replies", self.p_replies), ("", self.p_reply)):
             pl.addRow(lbl, w)
         self._build_shape_props(pl)
+        self.measure_props = quantity_ui.MeasureProps(self)
+        pl.insertRow(pl.getWidgetPosition(self.p_replies)[0], self.measure_props)
         self.p_subject.editingFinished.connect(self._commit_subject)
         self.p_label.editingFinished.connect(self._commit_label)
         self.p_comment.installEventFilter(self)
@@ -917,6 +938,8 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         self._act(e, "Delete markup", self.delete_selected, "Delete", tool_icon("delete"))
         self._act(e, "Select all on page\tCtrl+A", self.select_all_on_page)        # the drawing handles the key
         self._act(e, "Format painter", self.start_painter, icon=tool_icon("Painter"))
+        self._act(e, "Flip horizontally", lambda: self.cv and self.cv.flip_selection(True))
+        self._act(e, "Flip vertically", lambda: self.cv and self.cv.flip_selection(False))
         e.addSeparator()
         self._act(e, "Find…", lambda: (self.show_panel("Search"), self.search_edit.setFocus()), "Ctrl+F", tool_icon("search"))
         self._act(e, "Next result", self.next_hit, "F3")
@@ -936,8 +959,9 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         self._act(v, "Zoom out", lambda: self.cv and self.cv.set_zoom(self.cv.zoom / 1.25), "Ctrl+-", tool_icon("zoom-out"))
         self._act(v, "Fit width", lambda: self.cv and self.cv.fit_width(), "Ctrl+0", tool_icon("fit-width"))
         self._act(v, "Fit page", lambda: self.cv and self.cv.fit_page(), "Ctrl+9", tool_icon("fit-page"))
-        self._act(v, "Next page", lambda: self.cv and self.cv.goto_page(self.cv.current_page() + 1), "PgDown")
-        self._act(v, "Previous page", lambda: self.cv and self.cv.goto_page(self.cv.current_page() - 1), "PgUp")
+        self._act(v, "Next page", lambda: self.cv and self.cv.step_page(1), "PgDown")
+        self._act(v, "Previous page", lambda: self.cv and self.cv.step_page(-1), "PgUp")
+        self.views = views.Views(self, v)
         v.addSeparator()
         for i, name in enumerate(("Thumbnails", "Bookmarks", "Search", "Layers"), 1):
             self._act(v, f"{name} panel", lambda n=name: self.show_panel(n), f"Alt+{i}")
@@ -958,10 +982,12 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
             self._act(pages, text, fn)
         stamping = d.addMenu("Stamp pages")          # text and pictures written onto the pages themselves
         for text, fn in (("Header / footer…", self.header_footer), ("Watermark (text)…", self.watermark),
-                         ("Watermark (image)…", self.watermark_image), ("Bates numbering…", self.bates)):
+                         ("Watermark (image)…", self.watermark_image), ("Bates numbering…", self.bates),
+                         ("Apply stamp to pages…", self.apply_stamp_to_pages)):
             self._act(stamping, text, fn)
         d.addSeparator()
-        for text, fn in (("Flatten markups", self.flatten), ("Grayscale…", self.grayscale),
+        for text, fn in (("Flatten markups", self.flatten), ("Unflatten…", self.unflatten),
+                         ("Grayscale…", self.grayscale),
                          ("Apply redactions", self.apply_redactions),
                          ("Redact text matches…", self.redact_text), ("OCR (needs tesseract)…", self.ocr),
                          ("Auto-bookmark sheets", self.auto_bookmarks), ("Auto-link sheet references", self.auto_links),
@@ -976,8 +1002,14 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         self._act(m, 'Scale presets…', self.scale_preset)
         self._act(m, "Set scale by ratio…", self.scale_ratio)
         self._act(m, "Add viewport scale (drag a region)", lambda: self.set_tool("Viewport"))
+        for title, names in (("Radius", ("Radius", "Radius3")), ("Cut out of an area", ("CutPolygon", "CutRect", "CutEllipse")),
+                             ("Sketch to scale", ("SketchRect", "SketchEllipse", "SketchLine", "SketchPolygon"))):
+            sub = m.addMenu(title)
+            for n in names:
+                self._act(sub, LABELS[n], lambda n=n: self.set_tool(n), icon=tool_icon(n))
         self.act_arch = self._act(m, "Show feet and inches (12' 6 1/2\")", self.toggle_arch_units)
         self.act_arch.setCheckable(True)
+        self._act(m, "Units and precision…", lambda: quantity_ui.units_dialog(self))
         self._act(m, "Manage scales…", self.show_scales)
         self._act(m, 'Remove viewport…', self.remove_viewport)
         self._act(m, "Measurement summary…", self.show_summary)
@@ -1171,6 +1203,8 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         self.opt_widgets = {"Stamp": [pt.addWidget(self.opt_stamp_lbl), pt.addWidget(self.w_stamp)],
                             "Count": [pt.addWidget(self.opt_group_lbl), pt.addWidget(self.w_group)],
                             "Volume": [pt.addWidget(self.w_depth)]}
+        self.opt_widgets["WallArea"] = self.opt_widgets["Volume"]
+        self.opt_widgets["Count"] += count_ui.build_toolbar(self, pt)
         self.w_stamp.currentTextChanged.connect(self._stamp_changed)
         self.w_stamp.currentIndexChanged.connect(self._stamp_changed)
         self.w_stamp.activated.connect(self._stamp_activated)
@@ -1221,7 +1255,7 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
             a = command(text, icon, tip, fn)
             nav.add(button(a), 4, a)
         nav.separator(2)
-        pv = command("Previous page", "page-up", "Previous page (PgUp)", lambda c: c.goto_page(c.current_page() - 1))
+        pv = command("Previous page", "page-up", "Previous page (PgUp)", lambda c: c.step_page(-1))
         nav.add(button(pv), 2, pv)
         spin = pane.page_spin = W.QSpinBox(minimum=1, maximum=1)
         spin.setFixedWidth(52)
@@ -1232,7 +1266,7 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         pane.page_lbl = W.QLabel(" / 0 ")
         nav.add(spin)
         nav.add(pane.page_lbl, 0)          # the page total gives way only when nothing else can
-        nx = command("Next page", "page-down", "Next page (PgDown)", lambda c: c.goto_page(c.current_page() + 1))
+        nx = command("Next page", "page-down", "Next page (PgDown)", lambda c: c.step_page(1))
         nav.add(button(nx), 2, nx)
         spin.editingFinished.connect(lambda: cv() and cv().goto_page(spin.value() - 1))
 
@@ -1256,9 +1290,11 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
 
     def _show_tool_options(self, tool: str):
         self.opt_separator.setVisible(tool in self.opt_widgets)
-        for key, acts in self.opt_widgets.items():
+        shown = self.opt_widgets.get(tool, [])
+        for acts in self.opt_widgets.values():
             for a in acts:
-                a.setVisible(key == tool)
+                a.setVisible(a in shown)
+        self.w_depth.setPrefix("Height " if tool == "WallArea" else "Depth ")
 
     def _each_canvas(self, attr, value):
         for w in self.canvases():
@@ -1406,6 +1442,7 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         cv.tool_done.connect(self._tool_done)
         cv.tool_ended.connect(lambda: self.set_tool("Select"))
         cv.context_requested.connect(self._canvas_menu)
+        cv.escaped.connect(self.views.leave_full_screen)
         cv.form_changed.connect(lambda c=cv: self._form_filled(c))
         cv.field_mode_changed.connect(self._sync_field_actions)
         cv.field_drawn.connect(lambda kind, pno, rect, c=cv: self._field_drawn(c, kind, pno, rect))
@@ -1416,6 +1453,7 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         cv.stamp_library, cv.custom_stamp = self.stamp_library, self._custom_stamp
         cv.color, cv.fill, cv.width, cv.opacity = self.color, self.fill_color, self.w_width.value(), self.w_opacity.value()
         cv.stamp_text, cv.count_group, cv.depth = self._stamp_text, self.w_group.text(), self.w_depth.value()
+        count_ui.apply_to(self, cv)
         cv.set_tool(next((n for n, a in self.tool_actions.items() if a.isChecked()), "Select"))
         self._activate.watch(cv)
         return cv
@@ -1480,6 +1518,11 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
             self._pane_tab_changed(self.tabs)
         return True
 
+    def keyPressEvent(self, ev):
+        if ev.key() == QtCore.Qt.Key_Escape and self.isFullScreen():    # Esc from a side panel
+            return self.views.leave_full_screen()
+        super().keyPressEvent(ev)
+
     def closeEvent(self, ev):
         if self.split_open:
             # Ask about every document before closing any: Cancel leaves the split as it was.
@@ -1494,6 +1537,7 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
             if not self.close_view(self.canvases()[0], every_view=True):
                 return ev.ignore()
         self.mcp.stop()
+        self.views.leave_full_screen()                  # the saved layout is the windowed one
         self.prefs.set("geometry", self.saveGeometry())
         self.prefs.set("state", self.saveState())
         ev.accept()
@@ -1592,7 +1636,9 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         if self._need_doc():
             p, _ = W.QFileDialog.getSaveFileName(self, "Optimized copy", "", "PDF (*.pdf)")
             if p:
+                self.cv.select(None)                    # saving an optimized copy renumbers the open document
                 r = self._run(self.doc.optimize, p)
+                self.cv.reload()
                 if r:
                     self.statusBar().showMessage(f"{r[0]:,} to {r[1]:,} bytes")
 
@@ -1752,6 +1798,7 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
             for name in names:
                 box.addItem(self._stamp_icon(name), name, "library")
         box.insertSeparator(box.count())
+        box.addItem(STAMP_PAGES, "pages")
         box.addItem(MANAGE_STAMPS, "manage")
         if self._custom_stamp not in names:
             self._custom_stamp = None
@@ -1772,7 +1819,7 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         box = self.w_stamp
         i, text = box.currentIndex(), box.currentText()
         kind = box.itemData(i) if i >= 0 and box.itemText(i) == text else None     # typed text is its own stamp
-        if kind == "manage":
+        if kind in ("manage", "pages"):
             return
         if kind is not None:
             box.lineEdit().setCursorPosition(0)      # a long name is shown from its start
@@ -1784,7 +1831,7 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
 
     def _stamp_wheel(self, e):
         box = self.w_stamp                  # the wheel goes through the stamps but never opens "Manage stamps…"
-        if e.angleDelta().y() < 0 and box.currentIndex() >= box.count() - 3:
+        if e.angleDelta().y() < 0 and box.currentIndex() >= box.count() - 4:
             return e.accept()
         W.QComboBox.wheelEvent(box, e)
 
@@ -1792,6 +1839,9 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         if self.w_stamp.itemData(i) == "manage":
             self._show_stamp()
             QtCore.QTimer.singleShot(0, self.manage_stamps)       # once the list has closed
+        elif self.w_stamp.itemData(i) == "pages":
+            self._show_stamp()
+            QtCore.QTimer.singleShot(0, self.apply_stamp_to_pages)
 
     def manage_stamps(self):
         stamp_ui.manage_stamps(self)
@@ -1927,7 +1977,8 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
                     groups[key] = n + 1, subtotal + value
             for k, ((subj, kind, unit), (n, tot)) in enumerate(sorted(groups.items())):
                 self.meas_table.insertRow(k)
-                for c, v in enumerate((subj, str(n), d.fmt(kind, tot, unit).split(" ")[0], takeoff.unit_text(kind, unit))):
+                for c, v in enumerate((subj, str(n), quantities.number(d, kind, tot, unit),
+                                       takeoff.unit_text(kind, unit, d))):
                     item = W.QTableWidgetItem(v)
                     item.setToolTip(v)
                     if c in (1, 2):
@@ -2091,7 +2142,7 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
             self._load_many(units)
         elif m is not None:
             try:
-                self.p_info.setText(f"{m.kind} on page {m.page_no + 1}" + (f"\n{self.doc.fmt(*m.measurement())}" if m.measurement() else ""))
+                self.p_info.setText(f"{m.kind} on page {m.page_no + 1}" + (f"\n{quantities.text(m)}" if m.measurement() else ""))
                 self.p_subject.setText(m.subject)
                 self.p_comment.setPlainText(m.comment)
                 if m.status and self.p_status.findText(m.status) < 0:
@@ -2128,6 +2179,7 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
             self.w_width.setValue(self.cv.width if self.cv else 1.5)
             self.w_opacity.setValue(self.cv.opacity if self.cv else 1.0)
         self._load_shape_props(m, units)
+        self.measure_props.load(None if many else m)
         self._busy = False
         for w in panel + (self.w_width, self.w_opacity):
             w.blockSignals(False)
@@ -2215,6 +2267,15 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
         """Menu for a markup (or for empty page space when markup is None)."""
         menu = W.QMenu(self)
         round_menu(menu)
+        if markup is not None and self.cv and pt is not None and not markup.is_cutout:
+            cutout = self.cv.cutout_under(markup, pt)
+            if cutout is not None:
+                menu.addAction(tool_icon("delete"), "Delete cutout").triggered.connect(
+                    lambda: (self.cv.select(cutout), self.cv.delete_selection()))
+                menu.addSeparator()
+        if markup is not None and markup.is_cutout:
+            menu.addAction(tool_icon("delete"), "Delete cutout").triggered.connect(self.delete_selected)
+            return menu
         if markup is None:
             a = menu.addAction("Paste here")
             a.setEnabled(self.clipboard is not None)
@@ -2223,11 +2284,14 @@ class Main(SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWind
             return menu
         self.cv.add_selection_actions(menu, pt)
         markup_style.add_context_actions(self, menu, markup, pno, pt)
+        quantity_ui.context_actions(self, menu, markup)
+        count_ui.context_actions(self, menu, markup)
         menu.addAction(tool_icon("properties"), "Properties").triggered.connect(lambda: self.show_panel("Properties"))
         menu.addSeparator()
         menu.addAction(tool_icon("copy"), "Copy").triggered.connect(self.copy_markup)
         menu.addAction(tool_icon("duplicate"), "Duplicate").triggered.connect(self.duplicate_selected)
         menu.addAction(tool_icon("delete"), "Delete").triggered.connect(self.delete_selected)
+        menu.addAction("Flatten selected…").triggered.connect(lambda _=False: self.flatten(selected=True))
         menu.addSeparator()
         sm = menu.addMenu("Set status")
         round_menu(sm)

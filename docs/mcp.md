@@ -81,8 +81,9 @@ Pages are numbered from 1. Positions are page points (1/72 inch of paper) as the
 | `render_page` | Picture of a page or a region, with or without markups |
 | `get_page_text`, `get_vectors`, `snap_points` | Words, line work, exact corners |
 | `get_scale`, `set_scale` | Read or set the scale: preset, ratio, or two points and a known length |
-| `measure_length`, `measure_perimeter`, `measure_area`, `fill_area` | Measurements (area with cutouts; depth gives volume) |
-| `place_counts` | Count markers |
+| `measure_length`, `measure_perimeter`, `measure_area`, `fill_area` | Measurements (area with cutouts; depth gives volume; height gives wall area, slope the true size) |
+| `set_measurement`, `set_units` | Depth, slope, rise and drop, wall sides and openings, totalled quantity, display units |
+| `place_counts` | Count markers (symbol and size) |
 | `find_symbols`, `place_symbol_counts` | Search for a repeated symbol, then count the matches |
 | `add_markup` | Rectangle, cloud, text, callout, highlight, note |
 | `list_markups`, `update_markup`, `delete_markups` | Review and change markups |

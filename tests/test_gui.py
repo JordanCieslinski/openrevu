@@ -270,7 +270,7 @@ def test_context_menu_actions(win, monkeypatch):
     m = w.doc.markups()[0]; w.cv.select(m)
     menu = w.build_context_menu(m)
     labels = [a.text() for a in menu.actions() if not a.isSeparator()]
-    assert labels == ["Line style…", "Hatch", "Format painter", "Bring to front", "Send to back", "Lock", "Properties", "Copy", "Duplicate", "Delete", "Set status", "Reply…", "Add to Tool Chest…"]
+    assert labels == ["Line style…", "Hatch", "Format painter", "Bring to front", "Send to back", "Lock", "Properties", "Copy", "Duplicate", "Delete", "Flatten selected…", "Set status", "Reply…", "Add to Tool Chest…"]
     status_menu = [a for a in menu.actions() if a.text() == "Set status"][0].menu()
     [a for a in status_menu.actions() if a.text() == "Rejected"][0].trigger()
     assert w.doc.markups()[0].status == "Rejected"

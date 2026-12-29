@@ -6,10 +6,14 @@ from math import dist, sqrt
 import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
-from . import forms, markup_shapes
+from . import forms, markup_shapes, views
 from .core import UNITS, Document, Markup, Scale
 from .form_ui import FormController, paint_highlights
 from .geometry import SnapIndex, constrain, vertex_action, vertices
+from . import quantities
+from .count_ui import CountTool
+from .quantity_ui import RUN_TOOLS, add_run
+from .measure_shapes import CUTOUT_TOOLS, MEASURE_SHAPES, RADIUS_TOOLS, SKETCH_TOOLS, MeasureShapes
 from .selection import SelectionOps
 from .scale_prompt import confirm_boundary
 from .shape_tools import GESTURE_TOOLS, OUTLINE_TOOLS, POINT_TOOLS, ShapeTools
@@ -28,7 +32,7 @@ ZOOM_MIN, ZOOM_MAX = 0.10 * 96 / 72, 8 * 96 / 72  # toolbar's 10–800% in pixel
 DRAG_TOOLS = {"Rectangle", "Ellipse", "Line", "Arrow", "Cloud", "Highlight", "Underline", "Strikeout",
               "Squiggly", "Calibrate", "Text", "Callout", "Redact", "RectArea", "EllipseArea", "Diameter",
               "Stamp", "Signature", "Viewport", "Snapshot", "Image", "Link", "CopyText"}
-POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline"}
+POLY_TOOLS = {"Length", "Area", "Perimeter", "Volume", "Polyline"} | RUN_TOOLS
 ANGLE_TOOLS = {"Angle"}
 ALL_TOOLS = ["Select", "Rectangle", "Ellipse", "Line", "Arrow", "Polyline", "Cloud", "Pen", "Highlight",
              "Underline", "Strikeout", "Squiggly", "Text", "Callout", "Note", "Stamp", "Signature", "Redact",
@@ -41,10 +45,11 @@ AREA_TOOLS = {"Rectangle", "Ellipse", "Cloud", "Highlight", "Underline", "Strike
 
 
 SNAP_TOOLS = POLY_TOOLS | ANGLE_TOOLS | POINT_TOOLS | {'Dimension', 'Rectangle', 'Ellipse', 'Cloud', 'Line', 'Arrow', 'Diameter',
-                                         'RectArea', 'EllipseArea', 'Viewport', 'Calibrate', 'Count'}
+                                         'RectArea', 'EllipseArea', 'Viewport', 'Calibrate', 'Count'} | RADIUS_TOOLS \
+    | CUTOUT_TOOLS | SKETCH_TOOLS
 
 
-class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
+class Canvas(SelectionOps, ShapeTools, MeasureShapes, CountTool, W.QGraphicsView):
     snap_changed = QtCore.pyqtSignal(bool)
     status = QtCore.pyqtSignal(str)
     changed = QtCore.pyqtSignal()          # document content changed
@@ -65,6 +70,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
     jumped = QtCore.pyqtSignal()           # the view went to a page
     repainted = QtCore.pyqtSignal(object)  # drawn again after a change: the pages, or None for all
     reloaded = QtCore.pyqtSignal()         # laid out again after a change
+    escaped = QtCore.pyqtSignal()          # Esc with nothing to cancel or deselect
 
     def __init__(self, doc: Document):
         super().__init__()
@@ -79,6 +85,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
         self.doc = doc
         self.zoom, self.tool = 1.25, "Select"
+        self.page_layout = "single"            # a key of views.LAYOUTS
         self.color = (1.0, 0.0, 0.0)
         self.width, self.opacity = 1.5, 1.0
         self.fill = None  # fill colour for new rectangles/ellipses; None = no fill
@@ -98,6 +105,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._start = None
         self._pts: list = []
         self._init_shape_tools()
+        self._init_measure_shapes()
         self._mode = None   # move, resize, vertex, marquee, or pan
         self._last = None
         self._cur_page = 0
@@ -121,6 +129,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self.forms.activated.connect(self._field_activated)
         self.view_changed.connect(self.forms.reposition)
         self.view_changed.connect(self._place_editor)
+        self.view_changed.connect(self._place_entry)
         self.horizontalScrollBar().valueChanged.connect(self.render_visible)
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
         for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
@@ -172,16 +181,21 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._rects = []
         self._page_ids = []
         self._seen = self._stamp()
-        y, maxw = GAP, 0
+        sizes = []
         for p in self.doc.doc:
             self._page_ids.append(p.xref)
-            w, h = p.rect.width * self.zoom, p.rect.height * self.zoom
-            self._rects.append(QtCore.QRectF(0, y, w, h))
-            y += h + GAP
-            maxw = max(maxw, w)
+            sizes.append((p.rect.width * self.zoom, p.rect.height * self.zoom))
+        y, maxw = GAP, max((w for w, _ in sizes), default=0)
+        width = maxw if self.page_layout == "single" else 2 * maxw + GAP
+        for row in views.rows(len(sizes), self.page_layout):
+            for i, column in row:
+                w, h = sizes[i]                # a pair meets at the spine in the middle
+                x = (width - w) / 2 if column is None else width / 2 + GAP / 2 if column else width / 2 - GAP / 2 - w
+                self._rects.append(QtCore.QRectF(x, y, w, h))
+            y += max(sizes[i][1] for i, _ in row) + GAP
+        maxw = width
         self._cur_page = max(0, min(self._cur_page, len(self._rects) - 1))
-        for i, r in enumerate(self._rects):
-            r.moveLeft((maxw - r.width()) / 2)
+        for r in self._rects:
             self.scene().addRect(r, QtGui.QPen(QtCore.Qt.NoPen), QtGui.QBrush(QtCore.Qt.white)).setZValue(0)
         self.scene().setSceneRect(-GAP, -INSET, maxw + 2 * GAP, y + 2 * INSET)
         self.render_visible()
@@ -333,8 +347,11 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             return
         self.render_visible()
         c = self.mapToScene(self.viewport().rect().center())
+        here = lambda r: r.top() - GAP / 2 <= c.y() <= r.bottom() + GAP / 2  # noqa: E731
+        if self.page_layout != "single" and self._cur_page < len(self._rects) and here(self._rects[self._cur_page]):
+            return                             # the right page of a pair stays the current one
         for i, r in enumerate(self._rects):
-            if r.top() - GAP / 2 <= c.y() <= r.bottom() + GAP / 2:
+            if here(r):
                 if i != self._cur_page:
                     self._cur_page = i
                     self.page_changed.emit(i)
@@ -354,6 +371,8 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._quiet += 1
         try:
             self.verticalScrollBar().setValue(int(self._rects[i].top() - GAP - INSET + y_offset * self.zoom))
+            if self.page_layout != "single":
+                self._show_across(self._rects[i])
         finally:
             self._quiet -= 1
         self._cur_page = i
@@ -362,8 +381,45 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         if not self._quiet:
             self.jumped.emit()
 
+    def _show_across(self, r):
+        """Scroll sideways as little as shows the page; its left edge if it is wider than the view."""
+        bar, view = self.horizontalScrollBar(), self.viewport().width()
+        left = bar.value() + self.mapFromScene(r.topLeft()).x() - GAP
+        right = left + r.width() + 2 * GAP
+        if right - left > view or left < bar.value():
+            bar.setValue(int(left))
+        elif right > bar.value() + view:
+            bar.setValue(int(right - view))
+
     def current_page(self) -> int:
         return self._cur_page
+
+    def step_page(self, step):
+        """The next or previous page, or pair of pages."""
+        if self.page_layout == "single" or not self._rects:
+            return self.goto_page(self._cur_page + step)
+        rows = views.rows(len(self._rects), self.page_layout)
+        at = next(k for k, row in enumerate(rows) if any(i == self._cur_page for i, _ in row))
+        self.goto_page(rows[max(0, min(len(rows) - 1, at + step))][0][0])
+
+    def set_page_layout(self, mode):
+        if mode == self.page_layout:
+            return
+        self._settle_wheel_zoom()
+        self.commit_text()
+        page = self._cur_page
+        self.page_layout = mode
+        self._reset()
+        self.relayout()
+        self.fit_width() if mode != "single" else self._zoom_to(self.zoom, self.viewport().rect().center(), None)
+        self.goto_page(page)
+
+    def width_zoom(self, pixels) -> float:
+        """The zoom at which the widest row fits a viewport `pixels` wide."""
+        widest = max(p.rect.width for p in self.doc.doc)
+        if self.page_layout == "single":
+            return (pixels - 2 * GAP) / widest
+        return (pixels - 3 * GAP) / (2 * widest)
 
     def set_zoom(self, z, anchor=None):
         pos = self.viewport().rect().center() if anchor is None else anchor
@@ -374,8 +430,11 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             return None
         sp = self.mapToScene(pos)
         # In a side margin, still anchor to the page at this height.
-        i = min(range(len(self._rects)), key=lambda n: max(self._rects[n].top() - sp.y(),
-                                                          sp.y() - self._rects[n].bottom()))
+        def away(n):
+            r = self._rects[n]
+            y = max(r.top() - sp.y(), sp.y() - r.bottom())
+            return y if self.page_layout == "single" else (max(y, 0), max(r.left() - sp.x(), sp.x() - r.right()))
+        i = min(range(len(self._rects)), key=away)
         return i, self._to_pdf(i, sp)
 
     def _put_under(self, pos, keep):
@@ -406,13 +465,20 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             pg = self.doc.doc[self._cur_page].rect
             vp = self.viewport()
             inset = INSET if vp.height() > 6 * INSET else 0
-            z = min((vp.width() - 2 * GAP) / pg.width, (vp.height() - 2 * (GAP + inset)) / pg.height)
+            wide = self.width_zoom(vp.width()) if self.page_layout != "single" else (vp.width() - 2 * GAP) / pg.width
+            z = min(wide, (vp.height() - 2 * (GAP + inset)) / pg.height)
             self._zoom_to(z, QtCore.QPoint(vp.width() // 2, GAP + inset), (self._cur_page, (pg.width / 2, 0)))
+            self._centre_pair()
 
     def fit_width(self):
         if self.doc.page_count:
-            w = max(p.rect.width for p in self.doc.doc)
-            self.set_zoom((self.viewport().width() - 2 * GAP) / w)
+            self.set_zoom(self.width_zoom(self.viewport().width()))
+            self._centre_pair()
+
+    def _centre_pair(self):
+        if self.page_layout != "single":
+            bar = self.horizontalScrollBar()
+            bar.setValue((bar.minimum() + bar.maximum()) // 2)
 
     # ---------- coordinates ----------
     def page_at(self, scene_pt):
@@ -449,7 +515,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             if self.selection and self.single_markup() and not markup_shapes.is_locked(self.selected):
                 m = self.selected
                 handles = [self._to_scene(m.page_no, p) for p in vertices(m)]
-                if len(self.selection) == 1:
+                if len(self.selection) == 1 and not m.is_cutout:
                     handles.insert(0, self._srect(m.page_no, m.rect).adjusted(-3, -3, 3, 3).bottomRight())
                 for pt in handles:
                     box = QtCore.QRectF(pt.x() - HANDLE / 2, pt.y() - HANDLE / 2, HANDLE, HANDLE)
@@ -521,11 +587,20 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             label.setPos(9, -22)
         return pt
 
+    def _quantity(self, pno, xref):
+        """A measurement as the document shows it, for the status bar."""
+        return quantities.text(self._markup(pno, xref))
+
     # ---------- mouse ----------
     def mousePressEvent(self, ev):
         self._settle_wheel_zoom()
         self.commit_text()                   # a press outside the text editor finishes it
         sp = self.mapToScene(ev.pos())
+        if self.page_layout != "single" and ev.button() != QtCore.Qt.MiddleButton:
+            at = self.page_at(sp)              # the page of a pair that is worked on is the current one
+            if at is not None and at != self._cur_page:
+                self._cur_page = at
+                self.page_changed.emit(at)
         if ev.button() == QtCore.Qt.MiddleButton:
             self._mode, self._last = "pan", ev.pos()
             return
@@ -558,6 +633,8 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             return  # multi-click tools stay on one page
         self._pg = pno
         pt = self._precision(pno, pt, ev.modifiers(), self._pts[-1] if self._pts else None, True)
+        if t in MEASURE_SHAPES:
+            return self._press_measure(pno, pt)
         if t in DRAG_TOOLS or t == "Pen":
             self._start, self._pts = pt, [pt]
         elif t in POLY_TOOLS or t in ANGLE_TOOLS or t in POINT_TOOLS:
@@ -571,12 +648,11 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             else:
                 self._preview()
         elif t == "Count":
-            self.doc.add_count(pno, pt, group=self.count_group or "Count")
-            self._done([pno])
+            self._count_click(pno, self._to_pdf(pno, sp), pt)
         elif t == "Fill":
             try:
-                _, v = self.doc.add_fill_area(pno, pt)
-                self.status.emit(f"Fill area: {v:.3f} {self.doc.scale_at(pno, [pt]).unit}²")
+                a, _ = self.doc.add_fill_area(pno, pt)
+                self.status.emit(f"Fill area: {self._quantity(pno, a.xref)}")
             except (ValueError, RuntimeError) as e:
                 self.status.emit(str(e))
                 return  # a missed click does not end the tool
@@ -590,7 +666,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
     def _press_select(self, ev, pno, pt, sp):
         toggle = bool(ev.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.ShiftModifier))
         if (not toggle and self.selection and self.selected.page_no == pno and self.single_markup()
-                and not markup_shapes.is_locked(self.selected)):
+                and not markup_shapes.is_locked(self.selected) and not self.selected.is_cutout):
             if ev.modifiers() & QtCore.Qt.AltModifier:
                 action = vertex_action(self.selected, pt, HANDLE / self.zoom)
                 if action:
@@ -611,10 +687,14 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             else:
                 self._mode, self._start, self._pg = 'marquee', pt, pno
             return
+        if hit:
+            hit = self._cutout_click(hit, pt)
         self.select(hit, preserve=True)
         if hit:
             if any(map(markup_shapes.is_locked, self.selection)):
                 return self.status.emit("This markup is locked. Unlock it first.")
+            if hit.is_cutout:
+                return self.status.emit("Cutout selected. Delete removes it and restores the quantity.")
             self._mode, self._start, self._pg = "move", pt, pno
         else:
             self._mode, self._last = "pan", ev.pos()
@@ -709,6 +789,8 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             return
         if self.tool in OUTLINE_TOOLS:
             return self._finish_points()
+        if self.tool == "CutPolygon":
+            return self._finish_cut_polygon()
         if self.tool in POLY_TOOLS and self._pts and self._pg is not None:
             pts, pno, t, d = list(self._pts), self._pg, self.tool, self.doc
             self._reset()
@@ -718,17 +800,22 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             if len(pts) < need or (t != 'Polyline' and not confirm_boundary(self, d, pno, pts)):
                 return self.invalidate([pno])
             c = self.color
-            if t == "Length":
-                _, v = d.add_length(pno, pts); msg = f"Length: {v:.3f} {d.scale_at(pno, pts).unit}"
-            elif t == "Polyline":
-                d.add_polyline(pno, pts, c, self.width); msg = "Polyline added"
-            elif t == "Perimeter":
-                _, v = d.add_perimeter(pno, pts); msg = f"Perimeter: {v:.3f} {d.scale_at(pno, pts).unit}"
-            elif t == "Area":
-                _, v = d.add_area(pno, pts); msg = f"Area: {v:.3f} {d.scale_at(pno, pts).unit}²"
+            if t == "Polyline":
+                d.add_polyline(pno, pts, c, self.width)
+                self.status.emit("Polyline added")
             else:
-                _, v = d.add_area(pno, pts, depth=self.depth); msg = f"Volume: {v:.3f} {d.scale_at(pno, pts).unit}³"
-            self.status.emit(msg)
+                if t == "Length":
+                    xref = d.add_length(pno, pts)[0].xref
+                elif t in RUN_TOOLS:
+                    xref = add_run(d, t, pno, pts, self.depth).xref
+                elif t == "Perimeter":
+                    xref = d.add_perimeter(pno, pts)[0].xref
+                elif t == "Area":
+                    xref = d.add_area(pno, pts)[0].xref
+                else:
+                    xref = d.add_area(pno, pts, depth=self.depth)[0].xref
+                name = {"Polylength": "Polylength", "WallArea": "Wall area"}.get(t, t)
+                self.status.emit(f"{name}: {self._quantity(pno, xref)}")
             self._done([pno])
 
     def mouseReleaseEvent(self, ev):
@@ -768,6 +855,10 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
                 r = self.selected.rect
                 self._edit_selection(lambda m: m.resize(fitz.Rect(r.x0, r.y0, max(r.x1 + dx, r.x0 + 2),
                                                                   max(r.y1 + dy, r.y0 + 2))))
+            return
+        if self.tool in MEASURE_SHAPES:
+            if self._pg is not None and self.tool not in SKETCH_TOOLS:
+                self._release_measure(sp, ev.modifiers())
             return
         if not (self._start and self._pg is not None):
             return
@@ -831,9 +922,9 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             if r.width < 20:
                 r = fitz.Rect(a[0], a[1], a[0] + 180, a[1] + 54)
             d.add_signature_text(pno, r)
-        elif t == "RectArea": _, v = d.add_rect_area(pno, r); self.status.emit(f"Area: {v:.3f}")
-        elif t == "EllipseArea": _, v = d.add_ellipse_area(pno, r); self.status.emit(f"Area: {v:.3f}")
-        elif t == "Diameter": _, v = d.add_diameter(pno, a, b); self.status.emit(f"Diameter: {v:.3f}")
+        elif t == "RectArea": xref = d.add_rect_area(pno, r)[0].xref; self.status.emit(f"Area: {self._quantity(pno, xref)}")
+        elif t == "EllipseArea": xref = d.add_ellipse_area(pno, r)[0].xref; self.status.emit(f"Area: {self._quantity(pno, xref)}")
+        elif t == "Diameter": xref = d.add_diameter(pno, a, b)[0].xref; self.status.emit(f"Diameter: {self._quantity(pno, xref)}")
         elif t == "Snapshot":
             pix = d.render(pno, 2.0, clip=r)
             img = QtGui.QImage(pix.samples, pix.width, pix.height, pix.stride, QtGui.QImage.Format_RGB888).copy()
@@ -978,6 +1069,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         self._pts, self._start, self._pg = [], None, None
         self._clear_overlay()
         self._reset_shape_tools()
+        self._reset_measure_shapes()
 
     def cancel(self):
         self._reset()
@@ -991,7 +1083,7 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
         if not pts:
             return
         sp = [self._to_scene(self._pg, p) for p in pts]
-        if self._mode != 'vertex' and self._shape_preview(sp):
+        if self._mode != 'vertex' and (self._measure_preview(sp) or self._shape_preview(sp)):
             return
         path = QtGui.QPainterPath()
         if self.tool in ("Rectangle", "Cloud", "Highlight", "Underline", "Strikeout", "Squiggly", "Text", "Callout",
@@ -1072,12 +1164,16 @@ class Canvas(SelectionOps, ShapeTools, W.QGraphicsView):
             self.field_request.emit("delete")
         elif key == qt.Key_Escape:
             idle = not self.drawing() and self._mode is None
+            if idle and not self.selection and not self.tool_chest_item and self.tool not in ("Painter", "Eraser"):
+                self.escaped.emit()
             self.cancel()
             self.select(None)
             if idle and self.tool in ("Painter", "Eraser"):
                 self.tool_ended.emit()
         elif key in (qt.Key_Return, qt.Key_Enter) and self.tool in OUTLINE_TOOLS:
             self._finish_points()
+        elif key in (qt.Key_Return, qt.Key_Enter) and self.tool == "CutPolygon":
+            self._finish_cut_polygon()
         elif key == qt.Key_F8:
             self.set_snap_enabled(not self.snap_enabled)
         elif key == qt.Key_G and mods & qt.ControlModifier:

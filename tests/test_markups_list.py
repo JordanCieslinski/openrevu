@@ -466,3 +466,34 @@ def test_export_and_import_from_the_menu(win, tmp_path, monkeypatch):
     assert warnings and len(win.doc.markups()) == 3 and win.mk_table.rowCount() == 3
     win.mk_table.selectRow(0)
     assert len(win.units()) == 1 and win.p_subject.text() == "Wall"
+
+
+def test_the_list_and_report_show_every_quantity(tmp_path):
+    from openrevu import markup_io, quantities, summary
+    from openrevu.core import Scale
+    d = Document()
+    d.doc.new_page(width=600, height=600)
+    d.set_scale(Scale.from_ratio(0.25, 1, "ft"))                       # 18 pt = 1 ft
+    d.add_length(0, [(90, 90), (540, 90)], subject="Wall")             # 25 ft
+    d.add_area(0, [(90, 200), (270, 200), (270, 380), (90, 380)], subject="Slab")    # 10 x 10 ft
+    wall, slab = [next(m for m in d.markups() if m.subject == s) for s in ("Wall", "Slab")]
+    quantities.set_properties(wall, depth_in=108, openings_sq_in=41 * 144, main="wall area")
+    slab = next(m for m in d.markups() if m.subject == "Slab")
+    quantities.set_properties(slab, depth_in=4, units={"volume": "yd"})
+    rows, spaces = R.build(d)
+    cols = {c[1]: c for c in R.columns(d, spaces, rows)}
+    by = {r.text("subject"): r for r in rows}
+    assert by["Wall"].text("value") == "184.00 ft²" and by["Wall"].number(cols["Length (ft)"][0]) == pytest.approx(25)
+    assert by["Slab"].text(cols["Volume (yd³)"][0]) == "1.23"           # 100 x 1/3 / 27
+    assert R.measure_totals(rows) == {("wall area", "ft"): pytest.approx(184), ("area", "ft"): pytest.approx(100)}
+    table = summary.Report(d, columns=["subject", "value", cols["Volume (yd³)"][0]]).table()
+    assert table[0] == ["Subject", "Value", "Unit", "Volume (yd³)"]
+    assert ["Slab", pytest.approx(100), "ft²", pytest.approx(100 / 81)] in table
+
+    path = str(tmp_path / "m.ormk")
+    markup_io.export(d, list(d.markups()), path)
+    other = Document()
+    other.doc.new_page(width=600, height=600)
+    other.set_scale(Scale.from_ratio(0.25, 1, "ft"))
+    assert markup_io.import_file(other, path)["added"] == 2
+    assert {r.text("subject"): r.text("value") for r in R.build(other)[0]} == {"Wall": "184.00 ft²", "Slab": "100.00 ft²"}

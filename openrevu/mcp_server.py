@@ -147,10 +147,24 @@ def build_server():
         color: Color = None
         comment: Optional[str] = None
 
-    class LineItem(Item):
-        points: Annotated[list[Point], Field(min_length=2, max_length=500, description="the run, in order")]
+    Height = Annotated[Optional[float], Field(ge=0, description="wall height in the scale's unit: adds wall area")]
+    Slope = Annotated[Optional[str], Field(description="'6:12', '25%' or '30°': true area or length")]
+    Total = Annotated[Optional[str], Field(description="which quantity is totalled and priced: length, perimeter, "
+                                                       "area, wall area or volume")]
 
-    class OutlineItem(Item):
+    class Walls(Item):
+        height: Height = None
+        wall_sides: Annotated[Optional[int], Field(ge=1, le=2)] = None
+        openings: Annotated[Optional[float], Field(ge=0, description="doors and windows of one side, as an area")] = None
+        slope: Slope = None
+        total_as: Total = None
+
+    class LineItem(Walls):
+        points: Annotated[list[Point], Field(min_length=2, max_length=500, description="the run, in order")]
+        rise: Annotated[Optional[float], Field(ge=0, description="added to the length")] = None
+        drop: Annotated[Optional[float], Field(ge=0, description="added to the length")] = None
+
+    class OutlineItem(Walls):
         points: Annotated[list[Point], Field(min_length=3, max_length=500,
                                              description="corners in order; do not repeat the first")]
 
@@ -158,7 +172,7 @@ def build_server():
         cutouts: Annotated[list[list[Point]], Field(max_length=100, description="holes to subtract")] = []
         depth: Annotated[Optional[float], Field(gt=0, description="in the scale's unit; gives a volume")] = None
 
-    class FillItem(Item):
+    class FillItem(Walls):
         point: Point
 
     class MarkupItem(BaseModel):
@@ -278,8 +292,9 @@ def build_server():
 
     @tool()
     def measure_length(page: Page, items: Lines, document: Doc = None) -> str:
-        """Add length measurements (open runs: walls, pipe, trim). One call is one undo step; if any item is
-        invalid nothing is added. Returns value, unit and markup id for each. Needs a calibrated page."""
+        """Add length or polylength measurements (open runs: walls, pipe, trim). Give height for wall area, slope,
+        rise or drop for the true length. One call is one undo step; if any item is invalid nothing is added.
+        Returns value, unit and markup id for each. Needs a calibrated page."""
         return send("measure_length", page=page, items=items_of(items), document=document)
 
     @tool()
@@ -290,8 +305,9 @@ def build_server():
     @tool()
     def measure_area(page: Page, items: Annotated[list[AreaItem], Field(min_length=1, max_length=200)],
                      document: Doc = None) -> str:
-        """Add area measurements (polygon corners, optional cutouts; with depth, a volume). One call is one undo
-        step; if any item is invalid nothing is added. Needs a calibrated page."""
+        """Add area measurements (polygon corners, optional cutouts; with depth, a volume). slope gives the true
+        (sloped) area, height adds wall area around the outline. One call is one undo step; if any item is invalid
+        nothing is added. Needs a calibrated page."""
         return send("measure_area", page=page, items=items_of(items), document=document)
 
     @tool()
@@ -301,31 +317,40 @@ def build_server():
         openings must be closed by a line or swing). Check the result with render_page. Needs a calibrated page."""
         return send("fill_area", page=page, items=items_of(items), document=document)
 
+    Symbol = Literal["circle", "square", "diamond", "triangle", "star", "check", "cross", "number"]
+    Size = Annotated[Optional[float], Field(ge=4, le=72, description="size of a mark in points")]
+
     @tool()
     def place_counts(page: Page, points: Annotated[list[Point], Field(min_length=1, max_length=1000)],
                      group: Annotated[str, Field(min_length=1, max_length=200, description="what is counted")],
-                     color: Color = None, comment: Optional[str] = None, document: Doc = None) -> str:
+                     color: Color = None, comment: Optional[str] = None, document: Doc = None,
+                     symbol: Symbol = "circle", size: Size = None) -> str:
         """Place count markers, one per point, under the subject `group`. One call is one undo step."""
         return send("place_counts", page=page, points=points, group=group, color=color, comment=comment,
-                    document=document)
+                    document=document, symbol=symbol, size=size)
 
     @tool(read_only=True)
     def find_symbols(page: Page, box: Box,
                      pages: Annotated[Optional[list[Page]], Field(max_length=500,
                                       description="pages to search; default: this page")] = None,
-                     sensitivity: Annotated[int, Field(ge=0, le=100)] = 50, document: Doc = None) -> str:
-        """Search for symbols that look like the one inside `box` on `page` (same size and orientation). Draw the
-        box tight around one symbol with a little background. Places nothing: check the matches, then call
-        place_symbol_counts."""
-        return send("find_symbols", page=page, box=box, pages=pages, sensitivity=sensitivity, document=document)
+                     sensitivity: Annotated[int, Field(ge=0, le=100)] = 50, document: Doc = None,
+                     turned: Annotated[bool, Field(description="also turned by 90, 180 and 270 degrees")] = False,
+                     mirrored: Annotated[bool, Field(description="also mirror images")] = False,
+                     region: Annotated[Optional[Box], Field(description="only search inside this box of one "
+                                                                        "page")] = None) -> str:
+        """Search for symbols that look like the one inside `box` on `page` (same size). Draw the box tight around
+        one symbol with a little background. Places nothing: check the matches, then call place_symbol_counts."""
+        return send("find_symbols", page=page, box=box, pages=pages, sensitivity=sensitivity, document=document,
+                    turned=turned, mirrored=mirrored, region=region)
 
     @tool()
     def place_symbol_counts(search_id: str, group: Annotated[str, Field(min_length=1, max_length=200)],
                             exclude: Annotated[list[int], Field(max_length=3000,
                                                description="match indices to leave out")] = [],
-                            color: Color = None) -> str:
+                            color: Color = None, symbol: Symbol = "circle", size: Size = None) -> str:
         """Place counts at the matches of find_symbols, except excluded and already counted ones. One undo step."""
-        return send("place_symbol_counts", search_id=search_id, group=group, exclude=exclude, color=color)
+        return send("place_symbol_counts", search_id=search_id, group=group, exclude=exclude, color=color,
+                    symbol=symbol, size=size)
 
     # --- markups ---
     @tool()
@@ -360,6 +385,37 @@ def build_server():
         is stale."""
         return send("delete_markups", ids=ids)
 
+    @tool(destructive=True, idempotent=True)
+    def set_measurement(markup_id: str, height: Height = None,
+                        depth: Annotated[Optional[float], Field(gt=0, description="same as height; for a volume or "
+                                                                                  "a slab")] = None,
+                        slope: Annotated[Optional[str], Field(description="'6:12', '25%', '30°', or '' for flat")] = None,
+                        rise: Annotated[Optional[float], Field(ge=0)] = None,
+                        drop: Annotated[Optional[float], Field(ge=0)] = None,
+                        wall_sides: Annotated[Optional[int], Field(ge=1, le=2)] = None,
+                        openings: Annotated[Optional[float], Field(ge=0)] = None, total_as: Total = None,
+                        label: Optional[bool] = None, length_unit: Optional[str] = None,
+                        area_unit: Optional[str] = None, volume_unit: Optional[str] = None,
+                        precision: Annotated[Optional[int], Field(ge=0, le=6)] = None) -> str:
+        """Change a measurement's height or depth, slope, rise, drop, wall sides, openings, totalled quantity,
+        label and display units. Lengths are in the scale's unit, openings in that unit squared. 0 or '' removes a
+        property. One undo step."""
+        return send("set_measurement", markup_id=markup_id, height=height, depth=depth, slope=slope, rise=rise,
+                    drop=drop, wall_sides=wall_sides, openings=openings, total_as=total_as, label=label,
+                    length_unit=length_unit, area_unit=area_unit, volume_unit=volume_unit, precision=precision)
+
+    @tool(destructive=True, idempotent=True)
+    def set_units(length: Annotated[Optional[str], Field(description="in, ft, yd, mm, cm, m; '' = scale's")] = None,
+                  area: Annotated[Optional[str], Field(description="sf, sy, acre, sq in, m², …")] = None,
+                  volume: Annotated[Optional[str], Field(description="cf, cy, m³, …")] = None,
+                  precision: Annotated[Optional[int], Field(ge=0, le=6)] = None,
+                  estimator_names: Annotated[Optional[bool], Field(description="write SF, SY, CF, CY")] = None,
+                  quantity_columns: Optional[bool] = None, document: Doc = None) -> str:
+        """How quantities are shown in the document. Measured quantities do not change. With no arguments, returns
+        the current settings. One undo step."""
+        return send("set_units", length=length, area=area, volume=volume, precision=precision,
+                    estimator_names=estimator_names, quantity_columns=quantity_columns, document=document)
+
     # --- takeoff ---
     @tool(read_only=True)
     def takeoff_summary(by: Literal["subject", "space"] = "subject", document: Doc = None) -> str:
@@ -373,8 +429,8 @@ def build_server():
 
     @tool(destructive=True, idempotent=True)
     def set_assembly(name: str, subject: Optional[str] = None,
-                     kind: Optional[Literal["length", "perimeter", "area", "volume", "diameter", "angle",
-                                            "count"]] = None,
+                     kind: Optional[Literal["length", "perimeter", "area", "volume", "wall area", "diameter",
+                                            "radius", "angle", "count"]] = None,
                      unit: Annotated[Optional[str], Field(description="the measurement unit, e.g. ft or ea")] = None,
                      material: float = 0, labor: float = 0, waste_pct: float = 0, remove: bool = False,
                      document: Doc = None) -> str:

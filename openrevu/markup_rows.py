@@ -2,7 +2,7 @@
 sorting, grouping and totals. No Qt."""
 from __future__ import annotations
 
-from . import markup_meta as meta
+from . import markup_meta as meta, quantities
 from .markup_shapes import is_locked, without_parts
 from .takeoff_model import space_for, spaces, values
 
@@ -25,11 +25,14 @@ def custom_text(v) -> str:
     return str(v)
 
 
-def columns(doc, with_space=False) -> list[tuple]:
-    """Every column of this document as (id, title, kind). Custom columns have ids "c:<name>"."""
+def columns(doc, with_space=False, rows=()) -> list[tuple]:
+    """Every column of this document as (id, title, kind). Custom columns have ids "c:<name>", the other
+    quantities of the measurements in `rows` have ids "q:<heading>"."""
     kinds = {"number": "number", "formula": "number", "date": "date", "check": "check"}
     custom = [("c:" + c["name"], c["name"], kinds.get(c["type"], "text")) for c in doc.columns] if doc else []
-    return BASE + custom + ([("space", "Space", "text")] if with_space else []) + EXTRA
+    more = list(dict.fromkeys(k for r in rows for k in r.cells if k.startswith("q:")))
+    more = [(k, k[2:], "number") for k in sorted(more, key=quantities.heading_order)]
+    return BASE + custom + more + ([("space", "Space", "text")] if with_space else []) + EXTRA
 
 
 class Row:
@@ -40,6 +43,8 @@ class Row:
 
     def text(self, cid) -> str:
         v = self.cells.get(cid, "")
+        if cid.startswith("q:"):
+            return quantities.column_text(v)
         return v if isinstance(v, str) else custom_text(v)
 
     def number(self, cid):
@@ -56,13 +61,14 @@ def build(doc, markups=None):
     index = spaces(doc, every)                  # a room counts even when it is not among the listed ones
     layers = meta.layer_names(doc)
     custom = [c["name"] for c in doc.columns]
-    rows = []
-    for m in without_parts(markups):
-        info, measure = m.annot.info, m.measurement()
+    rows, markups = [], without_parts(markups)
+    _headings, extra = quantities.extra_columns(markups, doc)
+    for m in markups:
+        info, measure = m.annot.info, quantities.reported(m)
         locked = is_locked(m)
         cells = {"page": m.page_no + 1, "subject": info.get("subject", ""), "type": m.kind,
                  "author": info.get("title", ""), "status": m.status, "comment": info.get("content", ""),
-                 "value": doc.fmt(*measure) if measure else "",
+                 "value": quantities.text(m),
                  "date": meta.date_text(info.get("modDate", "") or info.get("creationDate", "")),
                  "colour": meta.colour_hex(m), "layer": meta.layer_of(m, layers), "label": meta.label(m),
                  "lock": "Locked" if locked else "", "check": "Yes" if meta.checked(m) else ""}
@@ -70,6 +76,7 @@ def build(doc, markups=None):
             data = values(m)
             for name in custom:
                 cells["c:" + name] = data.get(name, "")
+        cells.update(("q:" + name, value) for name, value in extra.get((m.page_no, m.xref), {}).items())
         if index:
             cells["space"] = space_for(m, index)
         rows.append(Row(m, cells, measure, locked))
@@ -155,7 +162,8 @@ def totals(doc, rows, cols) -> dict:
         else:
             numbers = [n for n in (r.number(cid) for r in rows) if n is not None]
             if numbers:
-                out[cid] = custom_text(round(sum(numbers), 6))
+                out[cid] = quantities.column_text(sum(numbers)) if cid.startswith("q:") else \
+                    custom_text(round(sum(numbers), 6))
     return out
 
 

@@ -8,6 +8,7 @@ from xml.etree import ElementTree as ET
 
 from . import markup_meta as meta
 from . import markup_rows as R
+from . import quantities
 from ._util import undo_step
 from .markup_io import _clean
 
@@ -20,7 +21,7 @@ class Report:
     def __init__(self, doc, markups=None, columns=None, sort=None, descending=False, group=None):
         self.doc = doc
         rows, has_spaces = R.build(doc, None if markups is None else list(markups))
-        known = {c[0]: c for c in R.columns(doc, has_spaces)}
+        known = {c[0]: c for c in R.columns(doc, has_spaces, rows)}
         wanted = columns if columns is not None else [c[0] for c in R.BASE] + [k for k in known if k.startswith("c:")]
         self.columns = [known[c] for c in wanted if c in known]
         if not self.columns:
@@ -51,7 +52,8 @@ class Report:
         for cid, _title, kind in self.columns:
             number = row.number(cid) if kind == "number" else None
             if cid == "value":
-                out += [number if number is not None else "", row.measure[2] if row.measure else ""]
+                out += [number if number is not None else "", quantities.unit_text(row.measure[0], row.measure[2], quantities.names(self.doc))
+                        if row.measure else ""]
             else:
                 out.append(int(number) if cid == "page" else number if number is not None else row.text(cid))
         return out

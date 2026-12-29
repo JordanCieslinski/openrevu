@@ -5,16 +5,18 @@ import math
 
 import pymupdf as fitz
 
+from . import counting, quantities
 from ._util import undo_step
-from .core import Markup, PARENT_KEY, DEPTH_KEY, UNITS, _xget
+from .core import Markup, PARENT_KEY, DEPTH_KEY, RADIUS_LINE, UNITS, _xget
 
 
 _GEOMETRY = {
-    'count': ('Circle',),
+    'count': ('Circle', 'Polygon'),
     'length': ('Line', 'PolyLine'),
     'perimeter': ('Polygon',),
     'area': ('Polygon', 'Circle'),
     'diameter': ('Circle',),
+    'radius': ('Circle', 'PolyLine'),
     'angle': ('PolyLine',),
     'volume': ('Polygon',),
 }
@@ -38,7 +40,12 @@ def _validate(d):
         if not (_numbers([value], 1) if column_type == 'number' else isinstance(value, str)):
             raise ValueError(f'Invalid preset value for {name}')
     pts = d['vertices']
-    if shape == 'Circle':
+    if kind == 'count':
+        if d.get('symbol', 'circle') not in counting.SYMBOLS or not _numbers([d.get('size', counting.SIZE)], 1):
+            raise ValueError('Invalid count symbol')
+    if kind == 'count' and shape == 'Polygon':
+        pass
+    elif shape == 'Circle':
         if not _numbers(d['inset'], 4) or _inner_rect(d).is_empty:
             raise ValueError('Invalid circle bounds')
     elif (not isinstance(pts, list) or not all(_numbers(p, 2) for p in pts)
@@ -46,10 +53,12 @@ def _validate(d):
         raise ValueError('Invalid measurement geometry')
     if kind == 'angle' and len(pts) != 3:
         raise ValueError('An angle needs three vertices')
+    if kind == 'radius' and not (_numbers(d.get('edge'), 2) if shape == 'Circle' else len(pts) == 3):
+        raise ValueError('Invalid radius geometry')
     if kind == 'volume' and (not _numbers([d.get('depth')], 1) or d['depth'] <= 0 or d.get('unit') not in UNITS):
         raise ValueError('Invalid volume depth or unit')
     holes = d['cutouts']
-    if (not isinstance(holes, list) or (holes and (shape != 'Polygon' or kind not in ('area', 'volume')))
+    if (not isinstance(holes, list) or (holes and (shape not in ('Polygon', 'Circle') or kind not in ('area', 'volume')))
             or any(not isinstance(h, list) or len(h) < 3 or not all(_numbers(p, 2) for p in h) for h in holes)):
         raise ValueError('Invalid measurement cutouts')
     for color in (d['stroke'], d['fill'] or [0]):
@@ -75,6 +84,12 @@ def describe(markup):
     if not measure or measure[0] not in _GEOMETRY:
         raise ValueError('Unsupported Tool Chest markup')
     d = markup.to_dict()
+    if measure[0] == 'count':
+        d.update(counting.spec(markup), vertices=d.get('vertices') or [],
+                 rect=list(markup.rect))
+    qty = quantities.props(markup)
+    if qty:
+        d['qty'] = qty
     custom = markup.custom()
     if not isinstance(custom, dict):
         raise ValueError('Invalid custom fields')
@@ -84,12 +99,14 @@ def describe(markup):
         d.update(depth=float(_xget(markup.d.doc, markup.xref, DEPTH_KEY) or 0), unit=measure[2])
     if markup.kind == 'Circle':
         d['inset'] = markup._rd()
+        if measure[0] == 'radius':
+            d['edge'] = list(markup.radius_geometry()[1])
     for child in markup._children_markups():
         if child.subject == 'Label' and child.kind == 'FreeText':
             d['label'] = True
         elif child.subject == 'Cutout' and child.kind == 'Polygon':
             d['cutouts'].append(child.points())
-        else:
+        elif not (child.subject == RADIUS_LINE and measure[0] == 'radius'):
             raise ValueError('Unsupported measurement child')
     _validate(d)
     return d
@@ -109,10 +126,16 @@ def place_measurement(doc, pno, at, d):
         if d['kind'] == 'Circle':
             r = _inner_rect(d) + (dx, dy, dx, dy)
         if kind == 'count':
-            a = doc.add_count(pno, (r.tl + r.br) / 2, color=kw['color'], group=d['subject'])
+            box = fitz.Rect(d['rect']) + (dx, dy, dx, dy)
+            a = doc.add_count(pno, (box.tl + box.br) / 2, color=kw['color'], group=d['subject'],
+                              symbol=d.get('symbol', 'circle'), size=d.get('size'))
         elif kind == 'diameter':
             y = (r.y0 + r.y1) / 2
             a, _ = doc.add_diameter(pno, (r.x0, y), (r.x1, y), **kw)
+        elif kind == 'radius' and d['kind'] == 'Circle':
+            a, _ = doc.add_radius(pno, (r.tl + r.br) / 2, shift([d['edge']])[0], **kw)
+        elif kind == 'radius':
+            a, _ = doc.add_radius_arc(pno, *shift(d['vertices']), **kw)
         elif kind == 'angle':
             a, _ = doc.add_angle(pno, *shift(d['vertices']), **kw)
         elif kind == 'length':
@@ -120,7 +143,7 @@ def place_measurement(doc, pno, at, d):
         elif kind == 'perimeter':
             a, _ = doc.add_perimeter(pno, shift(d['vertices']), **kw)
         elif d['kind'] == 'Circle':
-            a, _ = doc.add_ellipse_area(pno, r, **kw)
+            a, _ = doc.add_ellipse_area(pno, r, cutouts=[shift(h) for h in d['cutouts']], **kw)
         else:
             holes = [shift(h) for h in d['cutouts']]
             points = shift(d['vertices'])
@@ -139,13 +162,23 @@ def place_measurement(doc, pno, at, d):
             # Changing the width changes /RD. Restore the measured inner bounds.
             a.set_rect(doc._ru(pno, r))
             a.update()
-        m = Markup(a, pno, doc._page(pno), doc)
-        # Don't create columns, coerce between schemas or inject obsolete choices.
-        for col in doc.columns:
-            name = col['name']
-            if d['column_types'].get(name) != col['type']:
-                continue
-            value = d['custom'][name]
-            if col['type'] != 'choice' or value in col['choices']:
-                m.set_custom(name, value)
+        if kind == 'radius':
+            Markup(a, pno, doc._page(pno), doc)._draw_radius()
+        qty = quantities.clean(d.get('qty'))
+        if qty:
+            doc.doc.xref_set_key(a.xref, quantities.KEY, quantities._encode(qty))
+            Markup(a, pno, doc._page(pno), doc)._relabel(kind)
+        _set_custom(doc, pno, a, d)
         return a
+
+
+def _set_custom(doc, pno, a, d):
+    m = Markup(a, pno, doc._page(pno), doc)
+    # Don't create columns, coerce between schemas or inject obsolete choices.
+    for col in doc.columns:
+        name = col['name']
+        if d['column_types'].get(name) != col['type']:
+            continue
+        value = d['custom'][name]
+        if col['type'] != 'choice' or value in col['choices']:
+            m.set_custom(name, value)

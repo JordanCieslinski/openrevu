@@ -4,7 +4,7 @@ from __future__ import annotations
 import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
-from . import forms, page_clip
+from . import forms, page_clip, page_tools_ui
 from .core import Scale
 from .compare_worker import run_compare
 from .form_ui import edit_properties
@@ -178,14 +178,14 @@ class DocumentOps:
                 except ValueError:
                     W.QMessageBox.warning(self, "OpenRevu", "Start and digits must be whole numbers")
 
-    def flatten(self):
-        if self._need_doc():
-            text = "Bake all markups into the pages? (Undo is available.)"
-            n = sum(1 for m in self.doc.markups() if m.measurement())
-            if n:
-                text += f"\n\n{n} measurement markup(s) will become page content and leave the takeoff."
-            if W.QMessageBox.question(self, "Flatten", text) == W.QMessageBox.Yes:
-                self._run(self.doc.flatten, structural=True)
+    def flatten(self, selected=False):
+        page_tools_ui.flatten(self, selected)
+
+    def unflatten(self):
+        page_tools_ui.unflatten(self)
+
+    def apply_stamp_to_pages(self, name=None):
+        page_tools_ui.apply_stamp(self, name)
 
     def _grayscale_options(self):
         """(pages, include_markups), or None when cancelled."""
@@ -557,7 +557,7 @@ class DocumentOps:
         t = W.QTableWidget(len(rows), 5)
         t.setHorizontalHeaderLabels(["Subject", "Measure", "Items", "Total", "Unit"])
         for i, ((s, k, u), (n, tot)) in enumerate(rows):
-            for c, v in enumerate((s, k, str(n), f"{tot:.3f}", unit_text(k, u))):
+            for c, v in enumerate((s, k, str(n), f"{tot:.3f}", unit_text(k, u, self.doc))):
                 t.setItem(i, c, W.QTableWidgetItem(v))
         lay.addWidget(t)
         b = W.QPushButton("Export CSV…")

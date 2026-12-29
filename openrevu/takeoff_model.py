@@ -14,6 +14,7 @@ import re
 
 import pymupdf as fitz
 
+from . import quantities
 from ._util import mutates
 from .core import BASE_COLUMNS, _xget
 
@@ -149,7 +150,7 @@ def values(markup, custom=None):
     formulas = {n: c.get('formula', '') for n, c in columns.items() if c['type'] == 'formula'}
     if not formulas:
         return data
-    measurement = markup.measurement()
+    measurement = quantities.reported(markup)
     pending = set()
     cache = {}
 
@@ -278,36 +279,62 @@ def set_assembly(doc, assembly=None, *, remove=None):
 HEADERS = ['Page', 'Space', 'Subject', 'Kind', 'Unit', 'Value', 'Assembly', 'Material', 'Labor', 'Total']
 
 
-def unit_text(kind, unit):
-    return {'angle': '°', 'area': unit + '²', 'volume': unit + '³'}.get(kind, unit)
+def unit_text(kind, unit, doc=None):
+    return quantities.unit_text(kind, unit, doc is not None and quantities.names(doc))
+
+
+def _rates_for(rates, m, shown, natural):
+    """[(target, quantity in its unit, factor from the shown quantity, assemblies)] that price this measurement.
+    An assembly matches the unit of the drawing scale or the unit shown. After a unit choice, assemblies in one
+    other unit of the same kind of quantity are converted."""
+    kind, qty, unit = shown
+    found = rates.get((m.subject, kind), {})
+    if not found:
+        return []
+    dim = quantities.DIMS.get(kind)
+    exact = [u for u in dict.fromkeys((unit, natural)) if u in found]
+    if not exact and dim and len(found) == 1 and (quantities.document_units(m.d).get(quantities.DIMENSION_NAMES[dim])
+                                                  or quantities.props(m).get('units')):
+        other = next(iter(found))
+        if other == 'acre' and dim == 2 or other in quantities.UNITS:
+            exact = [other]
+    out = []
+    for u in exact:
+        if u == unit:
+            out.append(((m.subject, kind, u), qty, 1.0, found[u]))
+        else:
+            factor = quantities.convert(1.0, unit, u, dim)
+            out.append(((m.subject, kind, u), quantities.convert(qty, unit, u, dim), factor, found[u]))
+    return out
 
 
 def _priced_rows(doc, markups=None):
-    """Keep the raw matching key alongside each CSV-compatible detail row."""
+    """Keep the rate groups that priced each CSV-compatible detail row."""
     items = doc.markups() if markups is None else list(markups)
     index = spaces(doc, items)
     rates = {}
     for a in assemblies(doc):
-        rates.setdefault(a.target, []).append(a)
-    prices = {key: (' + '.join(a.name for a in group),
-                    sum(a.adjusted_material for a in group),
-                    sum(Decimal(str(a.labor)) for a in group))
-              for key, group in rates.items()}
+        rates.setdefault(a.target[:2], {}).setdefault(a.unit, []).append(a)
     for m in items:
-        measurement = m.measurement()
-        if not measurement:
+        shown = quantities.reported(m)
+        if not shown:
             continue
-        kind, qty, unit = measurement
-        target = m.subject, kind, unit
-        names, mat_rate, labor_rate = prices.get(target, ('', 0, 0))
+        kind, qty, unit = shown
+        links = _rates_for(rates, m, shown, m.measurement()[2])
+        names, material, labor = [], Decimal(0), Decimal(0)
+        for _, amount, factor, group in links:
+            # no float noise from a conversion and back
+            amount = Decimal(str(amount if factor == 1 else float(f'{amount:.12g}')))
+            names += [a.name for a in group]
+            material += amount * sum(a.adjusted_material for a in group)
+            labor += amount * sum(Decimal(str(a.labor)) for a in group)
         # Match Excel ROUND: round each extended component once, after stacking.
-        quantity = Decimal(str(qty))
-        material, labor = (int((quantity * rate * 100).to_integral_value(rounding=ROUND_HALF_UP))
-                           for rate in (mat_rate, labor_rate))
+        material, labor = (int((v * 100).to_integral_value(rounding=ROUND_HALF_UP)) for v in (material, labor))
         data = values(m)
-        yield target, [m.page_no + 1, space_for(m, index), m.subject, kind, unit_text(kind, unit), qty,
-                       names, material / 100, labor / 100, (material + labor) / 100,
-                       *(data.get(c['name'], '') for c in doc.columns)]
+        yield ([(target, factor) for target, _, factor, _ in links] or [((m.subject, kind, unit), 1.0)],
+               [m.page_no + 1, space_for(m, index), m.subject, kind, unit_text(kind, unit, doc), qty,
+                ' + '.join(names), material / 100, labor / 100, (material + labor) / 100,
+                *(data.get(c['name'], '') for c in doc.columns)])
 
 
 def rows(doc, markups=None):
@@ -332,15 +359,27 @@ def cost_summary(data, by):
             for key, (n, unpriced, mat, labor) in sorted(groups.items())]
 
 
+def _with_extra(doc, priced):
+    """Append the other quantities of each measurement as columns: (columns, priced rows)."""
+    items = [m for m in doc.markups() if m.measurement()]
+    extra, found = quantities.extra_columns(items, doc)
+    for (_, row), m in zip(priced, items):
+        more = found.get((m.page_no, m.xref), {})
+        row.extend(more.get(h, '') for h in extra)
+    return doc.columns + [dict(name=h, type='quantity') for h in extra], priced
+
+
 def export_xlsx(doc, path):
     from .estimate_xlsx import write_estimate
-    write_estimate(path, assemblies(doc), doc.columns, list(_priced_rows(doc)))
+    columns, priced = _with_extra(doc, list(_priced_rows(doc)))
+    write_estimate(path, assemblies(doc), columns, priced, quantities.names(doc))
 
 
 def export_csv(doc, path):
     with open(path, 'w', encoding='utf-8-sig', newline='') as f:
         writer = csv.writer(f)
-        for row in [HEADERS + [c['name'] for c in doc.columns], *rows(doc)]:
+        columns, priced = _with_extra(doc, list(_priced_rows(doc)))
+        for row in [HEADERS + [c['name'] for c in columns], *(row for _, row in priced)]:
             writer.writerow(["'" + v if isinstance(v, str) and v.lstrip().startswith(('=', '+', '-', '@')) else v
                              for v in row])
 

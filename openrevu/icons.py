@@ -35,7 +35,8 @@ FILES = {
     "fill-colour": "paint-bucket", "sheets": "file-stack",
 }
 MEASURE_TOOLS = {"Calibrate", "Length", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
-                 "Diameter", "Angle", "Count", "Viewport"}
+                 "Diameter", "Angle", "Count", "Viewport", "Radius", "Radius3", "CutPolygon", "CutRect", "CutEllipse",
+                 "SketchRect", "SketchEllipse", "SketchLine", "SketchPolygon", "Polylength", "WallArea"}
 _cache: dict = {}
 ON_COLOURS: dict = {}       # icon colour -> the colour it takes on a checked button (filled by the themes)
 
@@ -71,6 +72,31 @@ _DRAWN = {   # the shape tools
     "Painter": ('<rect x="4" y="3" width="13" height="6" rx="1.500"/><path d="M17 6 H20.500 V12 H11.500 V15"/>'
                 '<rect x="10" y="15" width="3" height="6" rx="1"/>'),
 }
+
+
+_PENCIL = '<path d="M13 19 L19.500 12.500 a1.700 1.700 0 0 1 2.500 2.500 L15.500 21.500 L12.500 22 Z"/>'
+_DRAWN.update({   # radius, cut-outs (an area with a dashed hole) and sketch to scale (a shape with a pencil)
+    "Radius": ('<circle cx="12" cy="12" r="9"/><path d="M12 12 L18.400 5.600"/>'
+               '<circle cx="12" cy="12" r="1.500" fill="INK"/>'),
+    "Radius3": ('<path d="M3 17 A 10.500 10.500 0 0 1 21 17"/><path d="M12 19 L17 9.500"/>'
+                '<circle cx="3" cy="17.500" r="1.500" fill="INK"/><circle cx="12" cy="8" r="1.500" fill="INK"/>'
+                '<circle cx="21" cy="17.500" r="1.500" fill="INK"/>'),
+    "CutPolygon": '<path d="M3 4 H21 V20 H3 Z"/><path d="M8 15 L12 8 L16.500 15 Z" stroke-dasharray="2.500 2"/>',
+    "CutRect": '<path d="M3 4 H21 V20 H3 Z"/><path d="M8 9 H16 V15 H8 Z" stroke-dasharray="2.500 2"/>',
+    "CutEllipse": '<path d="M3 4 H21 V20 H3 Z"/><ellipse cx="12" cy="12" rx="5" ry="4" stroke-dasharray="2.500 2"/>',
+    "SketchRect": '<path d="M10 16 H3 V4 H19 V9"/>' + _PENCIL,
+    "SketchEllipse": '<path d="M9 17 C4 16 2 13 2 10 C2 6 6 3 11 3 C16 3 20 6 20 9"/>' + _PENCIL,
+    "SketchLine": '<path d="M3 18 L7 5 L15 9"/>' + _PENCIL,
+    "SketchPolygon": '<path d="M9 18 L3 14 L5 5 L15 3 L19 9"/>' + _PENCIL,
+})
+
+
+_DRAWN.update({   # an open run with its points, and a wall standing on a run
+    "Polylength": ('<path d="M4 18 L9 7 L15 14 L20 5"/><circle cx="4" cy="18" r="1.500" fill="INK"/>'
+                   '<circle cx="9" cy="7" r="1.500" fill="INK"/><circle cx="15" cy="14" r="1.500" fill="INK"/>'
+                   '<circle cx="20" cy="5" r="1.500" fill="INK"/>'),
+    "WallArea": '<path d="M3 9 L14 5 L21 9 V19 L14 15 L3 19 Z M14 5 V15"/>',
+})
 
 
 def _custom_svg(name: str, color: str) -> str | None:
