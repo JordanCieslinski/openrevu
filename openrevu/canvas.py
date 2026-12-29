@@ -12,6 +12,10 @@ from .selection import SelectionOps
 from .scale_prompt import confirm_boundary
 
 GAP = 14
+# Room above the first page and below the last one, so they can scroll clear of the floating glass capsules.
+INSET = 46
+# Canvas backdrop for each theme (the theme name is set on the application by appearance.py).
+BACKDROPS = {"light": "#e2e2e4", "dark": "#161617"}
 # Backdrop/detail rendering and anchored wheel previews adapted from mdouglass95's OpenRevu fork.
 FULL_PAGE_PX = 8_000_000
 BACKDROP_PX = 2_000_000
@@ -46,11 +50,17 @@ class Canvas(SelectionOps, W.QGraphicsView):
     zoom_changed = QtCore.pyqtSignal(float)
     tool_done = QtCore.pyqtSignal()  # a markup was placed with the current tool
     context_requested = QtCore.pyqtSignal(object, QtCore.QPoint, int, tuple)  # markup|None, global pos, page, pdf point
+    view_changed = QtCore.pyqtSignal()     # what is on screen moved or was rendered again
 
     def __init__(self, doc: Document):
         super().__init__()
         self.setScene(W.QGraphicsScene(self))
-        self.setBackgroundBrush(QtGui.QColor("#595959"))
+        self.apply_theme()
+        self.setFrameShape(W.QFrame.NoFrame)
+        corner = W.QWidget()                                  # where the scroll bars meet: more backdrop
+        corner.setObjectName("scrollCorner")
+        corner.setAttribute(QtCore.Qt.WA_StyledBackground)
+        self.setCornerWidget(corner)
         self.setAlignment(QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop)
         self.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
         self.doc = doc
@@ -85,6 +95,21 @@ class Canvas(SelectionOps, W.QGraphicsView):
         self.relayout()
         self.set_tool("Select")
 
+    def apply_theme(self):
+        app = W.QApplication.instance()
+        self.setBackgroundBrush(QtGui.QColor(BACKDROPS.get(app.property("openrevu-theme"), BACKDROPS["light"])))
+        self.viewport().update()
+
+    def drawBackground(self, painter, rect):
+        super().drawBackground(painter, rect)
+        # A soft edge lifts each sheet off the neutral backdrop.
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor(10, 18, 34, 12))
+        for page in self._rects:
+            if page.adjusted(-6, -6, 6, 8).intersects(rect):
+                for i in (1, 3, 5):
+                    painter.drawRoundedRect(page.adjusted(-i, -i + 1, i, i + 2), i, i)
+
     def set_tool(self, name: str):
         self.tool = name
         self._reset()
@@ -115,7 +140,7 @@ class Canvas(SelectionOps, W.QGraphicsView):
         for i, r in enumerate(self._rects):
             r.moveLeft((maxw - r.width()) / 2)
             self.scene().addRect(r, QtGui.QPen(QtCore.Qt.NoPen), QtGui.QBrush(QtCore.Qt.white)).setZValue(0)
-        self.scene().setSceneRect(-GAP, 0, maxw + 2 * GAP, y)
+        self.scene().setSceneRect(-GAP, -INSET, maxw + 2 * GAP, y + 2 * INSET)
         self.render_visible()
         self._draw_selection()
         self._draw_hits()
@@ -144,6 +169,7 @@ class Canvas(SelectionOps, W.QGraphicsView):
                 self._pix[i] = self._add_pixmap(i, scale, 1)
             if large:
                 self._render_detail(i, view, dpr)
+        self.view_changed.emit()
 
     def _render_detail(self, i, view, dpr):
         page = self._rects[i]
@@ -215,7 +241,7 @@ class Canvas(SelectionOps, W.QGraphicsView):
     def goto_page(self, i, y_offset=0.0):
         self._settle_wheel_zoom()
         i = max(0, min(len(self._rects) - 1, i))
-        self.verticalScrollBar().setValue(int(self._rects[i].top() - GAP + y_offset * self.zoom))
+        self.verticalScrollBar().setValue(int(self._rects[i].top() - GAP - INSET + y_offset * self.zoom))
         self._cur_page = i
         self.render_visible()
         self.page_changed.emit(i)
@@ -262,8 +288,9 @@ class Canvas(SelectionOps, W.QGraphicsView):
         if self.doc.page_count:
             pg = self.doc.doc[self._cur_page].rect
             vp = self.viewport()
-            z = min((vp.width() - 2 * GAP) / pg.width, (vp.height() - 2 * GAP) / pg.height)
-            self._zoom_to(z, QtCore.QPoint(vp.width() // 2, GAP), (self._cur_page, (pg.width / 2, 0)))
+            inset = INSET if vp.height() > 6 * INSET else 0
+            z = min((vp.width() - 2 * GAP) / pg.width, (vp.height() - 2 * (GAP + inset)) / pg.height)
+            self._zoom_to(z, QtCore.QPoint(vp.width() // 2, GAP + inset), (self._cur_page, (pg.width / 2, 0)))
 
     def fit_width(self):
         if self.doc.page_count:
@@ -830,6 +857,7 @@ class Canvas(SelectionOps, W.QGraphicsView):
         self.setTransform(QtGui.QTransform.fromScale(z / self.zoom, z / self.zoom))
         self._put_under(pos, keep)
         self._settle_timer.start()
+        self.view_changed.emit()
 
     def _settle_wheel_zoom(self):
         if self._wheel_zoom:

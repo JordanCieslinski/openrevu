@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
-from . import icons
+from . import glass, icons
 from .canvas import Canvas
 
 
@@ -92,12 +92,14 @@ class _Theme:
     checked: str
     ink: str
     blue: str
+    ring: str       # focus and selection outline
 
 
-_LIGHT = _Theme('#eef1f5', '#ffffff', '#e3e8ef', '#bec9d7', '#202834', '#586779',
-                '#1b65b1', '#e6eefb', '#cfe2ff', icons.INK, icons.BLUE)
-_DARK = _Theme('#292e36', '#20252c', '#353d48', '#495567', '#e6ebf2', '#a4afbf',
-               '#275f9e', '#3b4757', '#304e70', '#dce5ef', '#80bfff')
+_LIGHT = _Theme('#f5f5f6', '#ffffff', '#e9e9eb', '#d6d6d9', '#1d1d1f', '#5c5c61',
+                '#0a62cf', '#dededf', '#dce7f7', icons.INK, icons.BLUE, '#3d8be8')
+_DARK = _Theme('#242425', '#1c1c1d', '#343436', '#3c3c3f', '#ececee', '#a2a2a7',
+               '#2767c4', '#3f3f42', '#2a3a52', '#dedee2', '#86c2ff', '#4b93ea')
+icons.ON_COLOURS.update({_LIGHT.ink: _LIGHT.accent, _DARK.ink: _DARK.blue})
 _THEMES = {'light': _LIGHT, 'dark': _DARK}
 
 
@@ -120,7 +122,7 @@ def tool_icon(name, size=24, color=None):
     """Use the active palette also for actions created later, e.g. context menus."""
     app = W.QApplication.instance()
     theme = _THEMES.get(app.property('openrevu-theme'), _LIGHT)
-    return icons.tool_icon(name, size, color or (theme.blue if name in icons.MEASURE_TOOLS else theme.ink))
+    return icons.tool_icon(name, size, color or theme.ink)       # the accent is kept for what is selected
 
 
 def _refresh_icons(window, t):
@@ -166,6 +168,7 @@ def prepare(prefs):
     if app.property('openrevu-theme') != name:
         app.setProperty('openrevu-theme', name)
         app.setPalette(_palette(_THEMES[name]))
+    glass.apply_font(app)
 
 
 def _apply(window, base_style, name):
@@ -175,26 +178,21 @@ def _apply(window, base_style, name):
     if changed:
         app.setProperty('openrevu-theme', name)
         app.setPalette(_palette(t))
-    window.setStyleSheet(base_style + f'''
-        QDockWidget::title {{ background: {t.raised}; color: {t.text}; }}
-        QToolButton:hover, QTabBar::tab:hover {{ background: {t.hover}; }}
-        QToolButton:checked {{ background: {t.checked}; border-color: {t.blue}; }}
-        QToolBar#PropertiesBar QToolButton[popupMode="2"] {{ color: {_LIGHT.ink}; }}
-        QTabBar::tab:selected {{ background: {t.checked}; }}
-        QToolBar::separator {{ background: {t.border}; width: 1px; margin: 4px; }}
-        QMenu {{ background: {t.panel}; border: 1px solid {t.border}; }}
-        QMenu::item:selected {{ background: {t.accent}; color: white; }}
-    ''')
+    window.setStyleSheet(base_style + glass.stylesheet(t, name))
     window.p_info.setStyleSheet(f'color: {t.muted};')
-    for label in window.start.findChildren(W.QLabel):
-        if 'color:' in label.styleSheet():
-            label.setStyleSheet(f'color: {t.muted};' + (' font-size: 14px;' if 'font-size' in label.styleSheet() else ''))
+    if getattr(window, 'btn_fill', None) and window.fill_color is None:
+        window._paint_swatch(window.btn_fill, None)
+    for canvas in window.findChildren(Canvas):
+        canvas.apply_theme()
+    if getattr(window, 'glass', None):
+        window.glass.apply_theme()
     if changed:
         _refresh_icons(window, t)
 
 
 def install(window, view_menu):
     """Install once at the end of Main._build_menus, before documents are attached."""
+    view_menu.setMinimumWidth(350)     # with a stylesheet Qt lets the longest entry run into its shortcut
     view_menu.addSeparator()
     back = view_menu.addAction('Back', lambda: window.cv and window.cv.back(), QtGui.QKeySequence('Alt+Left'))
     forward = view_menu.addAction('Forward', lambda: window.cv and window.cv.forward(), QtGui.QKeySequence('Alt+Right'))
@@ -237,4 +235,17 @@ def install(window, view_menu):
         group.addAction(action)
         action.setChecked(name == saved)
     group.triggered.connect(choose)
+
+    reduce = view_menu.addAction('Reduce transparency')
+    reduce.setCheckable(True)
+    reduce.setChecked(glass.wants_reduced(window.prefs))
+
+    def toggle(on):
+        window.prefs.set('reduce_transparency', 'on' if on else 'off')
+        overlay = getattr(window, 'glass', None)
+        if overlay:
+            overlay.auto_opaque = False
+            overlay.apply_theme()
+
+    reduce.toggled.connect(toggle)
     _apply(window, base_style, saved)

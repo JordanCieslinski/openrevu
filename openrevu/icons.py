@@ -11,8 +11,8 @@ import re
 from PyQt5 import QtCore, QtGui, QtSvg
 
 SVG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons_svg")
-INK = "#2f3640"
-BLUE = "#1f6feb"
+INK = "#2b2b2f"
+BLUE = "#0b5cc4"
 STROKE = 1.8  # a little lighter than Lucide's default of 2, so small icons look clean
 
 # icon name -> Lucide file (without .svg). Tool names match the tool names used by the canvas.
@@ -37,6 +37,7 @@ FILES = {
 MEASURE_TOOLS = {"Calibrate", "Length", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
                  "Diameter", "Angle", "Count", "Viewport"}
 _cache: dict = {}
+ON_COLOURS: dict = {}       # icon colour -> the colour it takes on a checked button (filled by the themes)
 
 
 def _svg_for(name: str, color: str) -> str | None:
@@ -61,6 +62,8 @@ def _custom_svg(name: str, color: str) -> str | None:
     if name == "Squiggly":  # the letter A with a wavy line below it
         return head + ('<path d="M7 15 L12 4 L17 15 M8.8 11 H15.2"/>'
                        '<path d="M3 20 q1.5 -2 3 0 t3 0 t3 0 t3 0 t3 0 t3 0"/></svg>')
+    if name == "check":  # the tick in menus
+        return head + '<path d="M5 12.5 L10 17.5 L19 7"/></svg>'
     if name == "Redact":  # a black bar over two text lines
         return head + ('<path d="M4 6 H20 M4 18 H14"/><rect x="3" y="9.5" width="18" height="5" rx="1" '
                        f'fill="{color}"/></svg>')
@@ -89,6 +92,9 @@ def tool_icon(name: str, size: int = 24, color: str | None = None) -> QtGui.QIco
                    f'fill="{color}"/></svg>')
         for scale in (1, 2):
             icon.addPixmap(_render(svg, size * scale))
+            if color in ON_COLOURS:
+                on = _render(svg.replace(color, ON_COLOURS[color]), size * scale)
+                icon.addPixmap(on, QtGui.QIcon.Normal, QtGui.QIcon.On)
         _cache[key] = icon
     return _cache[key]
 

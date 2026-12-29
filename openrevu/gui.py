@@ -10,6 +10,7 @@ import pymupdf as fitz  # PyMuPDF
 from PyQt5 import QtCore, QtGui, QtWidgets as W
 
 from . import __version__
+from .glass import BUTTON, GlassOverlay, RailBar, add_glass_action, round_menu  # noqa: F401  (add_glass_action re-exported)
 from .appearance import HistoryCanvas as Canvas, install, prepare, tool_icon
 from .core import STATUSES, Document
 from .gui_ops import ERRORS, DocumentOps, parse_pages  # noqa: F401  (parse_pages re-exported)
@@ -60,14 +61,14 @@ TOOL_HINTS = {
     "Count": "Click each item to count. Set the group name in the toolbar.",
 }
 STYLE = """
-QToolBar { spacing: 3px; padding: 2px 4px; border: 0; }
-QToolButton { padding: 3px 5px; border: 1px solid transparent; border-radius: 4px; }
-QToolButton:hover { background: #e6eefb; }
-QToolButton:checked { background: #cfe2ff; border: 1px solid #7aa7e6; }
-QDockWidget::title { padding: 5px 6px; background: #e8ebf0; }
-QTabBar::tab { padding: 6px 8px; }
+QToolBar { border: 0; }
 QTreeWidget::item { padding: 3px 0; }
 """
+
+
+def native_key(seq: str) -> str:
+    """A shortcut as this platform writes it (Command symbols on macOS)."""
+    return QtGui.QKeySequence(seq).toString(QtGui.QKeySequence.NativeText)
 
 
 def custom_text(v) -> str:
@@ -114,44 +115,52 @@ class StartPage(W.QWidget):
     def __init__(self, prefs: Prefs):
         super().__init__()
         self.prefs = prefs
+        self.setObjectName("startPage")
         outer = W.QHBoxLayout(self)
         outer.addStretch(1)
-        col = W.QVBoxLayout()
-        col.setSpacing(14)
+        outer_col = W.QVBoxLayout()
+        card = W.QFrame()
+        card.setObjectName("startCard")
+        col = W.QVBoxLayout(card)
+        col.setContentsMargins(32, 32, 32, 32)
+        col.setSpacing(16)
         title = W.QLabel("OpenRevu")
-        title.setStyleSheet("font-size: 30px; font-weight: 600;")
+        title.setObjectName("startTitle")
         sub = W.QLabel("Mark up, measure, and review PDF drawings.")
-        sub.setStyleSheet("color: #555; font-size: 14px;")
-        col.addStretch(1)
+        sub.setObjectName("startSub")
         col.addWidget(title)
         col.addWidget(sub)
         row = W.QHBoxLayout()
-        self.btn_open = W.QPushButton(tool_icon("open", 22), " Open PDF…")
+        self.btn_open = W.QPushButton(tool_icon("open", 22, "#ffffff"), " Open PDF…")
+        self.btn_open.setProperty("primary", True)
         self.btn_images = W.QPushButton(tool_icon("images", 22), " New from images…")
         for b in (self.btn_open, self.btn_images):
-            b.setMinimumHeight(40)
-            b.setStyleSheet("font-size: 14px; padding: 4px 18px;")
+            b.setMinimumHeight(38)
+            b.setObjectName("startButton")
             row.addWidget(b)
         row.addStretch(1)
         col.addLayout(row)
         col.addWidget(W.QLabel("<b>Recent files</b>"))
         self.recent = W.QListWidget()
-        self.recent.setMinimumWidth(520)
-        self.recent.setMaximumHeight(210)
+        self.recent.setObjectName("recentFiles")
+        self.recent.setFrameShape(W.QFrame.NoFrame)
+        self.recent.setMinimumWidth(380)
         col.addWidget(self.recent)
         tips = W.QLabel(
             "<b>Quick start</b><br>"
             "1. Open a PDF.<br>"
-            "2. Pick a tool in the toolbar, or in the Tool Chest panel.<br>"
+            "2. Pick a tool in the floating bar, or in the Tool Chest panel.<br>"
             "3. Click or drag on the page.<br>"
             "4. To measure: pick <i>Calibrate</i>, drag across a known dimension, then pick a measure tool.<br>"
             "<br><b>Keys</b>: V select · H pan · R rectangle · C cloud · T text · M length · F room fill · "
-            "Ctrl+Z undo · Ctrl+F search")
-        tips.setStyleSheet("color: #444;")
+            f"{native_key('Ctrl+Z')} undo · {native_key('Ctrl+F')} search")
+        tips.setObjectName("startTips")
         tips.setWordWrap(True)
         col.addWidget(tips)
-        col.addStretch(2)
-        outer.addLayout(col)
+        outer_col.addStretch(1)
+        outer_col.addWidget(card)
+        outer_col.addStretch(2)
+        outer.addLayout(outer_col)
         outer.addStretch(1)
         self.btn_open.clicked.connect(self.open_requested)
         self.btn_images.clicked.connect(self.images_requested)
@@ -168,6 +177,26 @@ class StartPage(W.QWidget):
             it = W.QListWidgetItem("No recent files")
             it.setFlags(QtCore.Qt.NoItemFlags)
             self.recent.addItem(it)
+        self.recent.setFixedHeight(min(210, 28 * self.recent.count() + 4))     # as tall as the list, no more
+
+
+class ThumbList(W.QListWidget):
+    """Page thumbnails: one centred column, and more as the panel widens."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.cell = QtCore.QSize(124, 128)
+
+    def resizeEvent(self, ev):
+        room = self.width() - 2 * self.frameWidth() - self.style().pixelMetric(W.QStyle.PM_ScrollBarExtent) - 2
+        room = max(108, room)                       # always leave room for the scroll bar, so it cannot oscillate
+        cell = QtCore.QSize(room // max(1, room // 124), 128)
+        if cell != self.cell:
+            self.cell = cell
+            self.setGridSize(cell)
+            for i in range(self.count()):
+                self.item(i).setSizeHint(QtCore.QSize(cell.width() - 2, 126))
+        super().resizeEvent(ev)
 
 
 class Main(DocumentOps, W.QMainWindow):
@@ -214,6 +243,13 @@ class Main(DocumentOps, W.QMainWindow):
         self.autosave_timer.start(int(float(os.environ.get("OPENREVU_AUTOSAVE_SECONDS", "60")) * 1000))
         if path:
             self.open(path)
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if not getattr(self, "_styled", False):
+            self._styled = True
+            # Bars and capsules built after the theme was applied only take the stylesheet once on screen.
+            self.setStyleSheet(self.styleSheet())
 
     # ---------- current document ----------
     @property
@@ -352,10 +388,21 @@ class Main(DocumentOps, W.QMainWindow):
                     d.hide()
             self.start.refresh()
             self.setWindowTitle("OpenRevu")
+        if getattr(self, "glass", None):
+            self.glass.sync()
+
+    def restoreState(self, state, version=0):
+        """A layout saved by an earlier version put the property controls on a second row. Keep one row."""
+        ok = super().restoreState(state, version)
+        if ok and hasattr(self, "props_bar"):
+            self.removeToolBarBreak(self.props_bar)
+        return ok
 
     # ---------- panels ----------
     def _side_tabs(self):
         t = W.QTabWidget()
+        t.setObjectName("sideTabs")
+        t.setTabBar(RailBar())
         t.setTabPosition(W.QTabWidget.West)
         t.setDocumentMode(True)
         t.setIconSize(QtCore.QSize(22, 22))
@@ -366,6 +413,9 @@ class Main(DocumentOps, W.QMainWindow):
         """Icon-only tab. The name is kept in the tab data and the tooltip."""
         # Qt turns the contents of a west-side tab 90 degrees counter-clockwise; turn the icon back so it reads upright
         pm = tool_icon(icon_name, 22).pixmap(22, 22).transformed(QtGui.QTransform().rotate(90), QtCore.Qt.SmoothTransformation)
+        if widget.layout():
+            widget.layout().setContentsMargins(8, 8, 8, 8)
+            widget.layout().setSpacing(8)
         i = tabs.addTab(widget, QtGui.QIcon(pm), "")
         tabs.setTabToolTip(i, name)
         tabs.tabBar().setTabData(i, name)
@@ -375,9 +425,26 @@ class Main(DocumentOps, W.QMainWindow):
     def panel_name(tabs, i) -> str:
         return tabs.tabBar().tabData(i) or ""
 
+    @staticmethod
+    def _align_headers(table, numbers=()):
+        """Headers on the left, over the text; on the right, over numbers."""
+        table.horizontalHeader().setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+        for c in numbers:
+            table.horizontalHeaderItem(c).setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+
+    def _plain_table(self, table, stretch, numbers=()):
+        """No grid, and columns sized to the panel: one takes what is left, the others fit their contents."""
+        table.setShowGrid(False)
+        head = table.horizontalHeader()
+        head.setMinimumSectionSize(28)
+        head.setSectionResizeMode(W.QHeaderView.ResizeToContents)
+        head.setSectionResizeMode(stretch, W.QHeaderView.Stretch)
+        self._align_headers(table, numbers)
+
     def _dock(self, title, widget, area):
         d = W.QDockWidget(title, self)
         d.setObjectName(title)
+        widget.setAttribute(QtCore.Qt.WA_StyledBackground)     # paints the panel colour under the title
         d.setWidget(widget)
         d.setFeatures(W.QDockWidget.DockWidgetClosable | W.QDockWidget.DockWidgetMovable)
         self.addDockWidget(area, d)
@@ -386,9 +453,9 @@ class Main(DocumentOps, W.QMainWindow):
     def _build_panels(self):
         # ---- left: Thumbnails, Bookmarks, Search, Layers
         self.left_tabs = self._side_tabs()
-        self.thumbs = W.QListWidget(viewMode=W.QListView.IconMode, iconSize=QtCore.QSize(100, 100),
-                                    gridSize=QtCore.QSize(108, 128), resizeMode=W.QListView.Adjust,
-                                    movement=W.QListView.Static, wordWrap=True)
+        self.thumbs = ThumbList(viewMode=W.QListView.IconMode, iconSize=QtCore.QSize(100, 100),
+                                gridSize=QtCore.QSize(124, 128), resizeMode=W.QListView.Adjust,
+                                movement=W.QListView.Static, wordWrap=True)
         self.thumbs.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.thumbs.setSelectionMode(W.QAbstractItemView.ExtendedSelection)
         self.thumbs.itemClicked.connect(lambda it: self.cv and self.cv.goto_page(self.thumbs.row(it)))
@@ -433,22 +500,22 @@ class Main(DocumentOps, W.QMainWindow):
         self.sheets_table = W.QTableWidget(0, 5)
         self.sheets_table.setHorizontalHeaderLabels(["Page", "Sheet", "Title", "Discipline", "Rev"])
         self.sheets_table.verticalHeader().hide()
-        self.sheets_table.horizontalHeader().setStretchLastSection(True)
+        self._plain_table(self.sheets_table, stretch=2)
         self.sheets_table.setSelectionBehavior(W.QAbstractItemView.SelectRows)
         self.sheets_table.setSelectionMode(W.QAbstractItemView.ExtendedSelection)
         self.sheets_table.setToolTip("Double-click Sheet, Title, or Discipline to edit. Click a row to go to the page.")
         self.sheets_table.itemChanged.connect(self._sheet_edited)
         self.sheets_table.itemSelectionChanged.connect(self._sheet_selected)
         shl.addWidget(self.sheets_table)
-        srow = W.QHBoxLayout()
-        for text, icon, tip, fn in (("Detect", "auto", "Find the sheet numbers and titles", self.detect_sheets),
+        srow = W.QGridLayout()          # two by two, so the panel can be narrow
+        for n, (text, icon, tip, fn) in enumerate((("Detect", "auto", "Find the sheet numbers and titles", self.detect_sheets),
                                     ("Revision", "add", "Add a revision to the selected sheets", self.add_revision_dialog),
                                     ("Index", "sheets", "Insert a sheet index page with links", self.insert_index_page),
-                                    ("Slip", "open", "Replace sheets with a new version and keep the markups", self.slip_sheet_dialog)):
+                                    ("Slip", "open", "Replace sheets with a new version and keep the markups", self.slip_sheet_dialog))):
             b = W.QPushButton(tool_icon(icon, 18), text)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: f())
-            srow.addWidget(b)
+            srow.addWidget(b, n // 2, n % 2)
         shl.addLayout(srow)
         bexp = W.QPushButton("Export sheet list (CSV)…")
         bexp.clicked.connect(self.export_sheet_csv)
@@ -522,8 +589,8 @@ class Main(DocumentOps, W.QMainWindow):
         ml.addLayout(row)
         self.meas_table = W.QTableWidget(0, 4, editTriggers=W.QAbstractItemView.NoEditTriggers)
         self.meas_table.setHorizontalHeaderLabels(["Subject", "Items", "Total", "Unit"])
-        self.meas_table.horizontalHeader().setStretchLastSection(True)
         self.meas_table.verticalHeader().hide()
+        self._plain_table(self.meas_table, stretch=0, numbers=(1, 2))
         ml.addWidget(self.meas_table)
         b = W.QPushButton('Takeoff && estimates…')
         b.setToolTip('Formulas, assemblies, spaces and legends')
@@ -538,6 +605,8 @@ class Main(DocumentOps, W.QMainWindow):
         # ---- bottom: Markups List
         mkw = W.QWidget()
         mkl = W.QVBoxLayout(mkw)
+        mkl.setContentsMargins(8, 4, 8, 4)
+        mkl.setSpacing(4)
         frow = W.QHBoxLayout()
         self.mk_filter = W.QLineEdit(placeholderText="Filter markups…")
         self.mk_status = W.QComboBox()
@@ -552,8 +621,11 @@ class Main(DocumentOps, W.QMainWindow):
         self.mk_table.setHorizontalHeaderLabels(["Page", "Subject", "Type", "Author", "Status", "Comment", "Value"])
         self.mk_table.horizontalHeader().setStretchLastSection(True)
         self.mk_table.verticalHeader().hide()
+        self.mk_table.verticalHeader().setDefaultSectionSize(22)
         self.mk_table.horizontalHeader().setSectionResizeMode(W.QHeaderView.Interactive)   # the user can widen a column
         self.mk_table.setWordWrap(False)
+        self.mk_table.setShowGrid(False)
+        self._align_headers(self.mk_table, (6,))
         self.mk_table.setTextElideMode(QtCore.Qt.ElideRight)
         self.mk_table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.mk_table.customContextMenuRequested.connect(self._table_menu)
@@ -569,7 +641,7 @@ class Main(DocumentOps, W.QMainWindow):
         mkl.addWidget(self.mk_table)
         self.d_markups = self._dock("Markups List", mkw, QtCore.Qt.BottomDockWidgetArea)
         self.resizeDocks([self.left_dock, self.right_dock], [230, 290], QtCore.Qt.Horizontal)
-        self.resizeDocks([self.d_markups], [190], QtCore.Qt.Vertical)
+        self.resizeDocks([self.d_markups], [160], QtCore.Qt.Vertical)      # about three rows
 
     def show_panel(self, name: str):
         """Bring a panel to the front: Thumbnails, Bookmarks, Search, Layers, Properties, Tool Chest, Measurements."""
@@ -699,6 +771,8 @@ class Main(DocumentOps, W.QMainWindow):
 
         install(self, v)
         workspaces.install(self, v)
+        for menu in mb.findChildren(W.QMenu):
+            round_menu(menu)
 
     # ---------- toolbars ----------
     def _make_tool_action(self, name: str) -> W.QAction:
@@ -719,38 +793,53 @@ class Main(DocumentOps, W.QMainWindow):
         self.tool_actions: dict[str, W.QAction] = {}
         self.group_buttons: dict[str, W.QToolButton] = {}
         self.tool_to_group: dict[str, str] = {}
-        st = self.style()
 
         tb = self.addToolBar("Main")
         tb.setObjectName("Main")
         tb.setMovable(False)
-        tb.setIconSize(QtCore.QSize(22, 22))
-        for icon, text, fn, tip in (("open", "Open", self.open_dialog, "Open (Ctrl+O)"),
-                                    ("save", "Save", self.save, "Save (Ctrl+S)")):
+        tb.setIconSize(QtCore.QSize(20, 20))
+        for icon, text, fn, tip in (("open", "Open", self.open_dialog, f"Open ({native_key('Ctrl+O')})"),
+                                    ("save", "Save", self.save, f"Save ({native_key('Ctrl+S')})")):
             a = tb.addAction(tool_icon(icon), text)
             a.setToolTip(tip)
             a.triggered.connect(lambda _=False, f=fn: f())
         tb.addSeparator()
         ua = tb.addAction(tool_icon("undo"), "Undo")
-        ua.setToolTip("Undo (Ctrl+Z)")
+        ua.setToolTip(f"Undo ({native_key('Ctrl+Z')})")
         ua.triggered.connect(lambda: self.undo())
         ra = tb.addAction(tool_icon("redo"), "Redo")
-        ra.setToolTip("Redo (Ctrl+Y)")
+        ra.setToolTip(f"Redo ({native_key('Ctrl+Y')})")
         ra.triggered.connect(lambda: self.redo())
-        tb.addSeparator()
+        for a in (tb.actions()):
+            if not a.isSeparator():
+                tb.widgetForAction(a).setAccessibleName(a.text())
+
+        # ---- the drawing tools and the zoom/page controls float over the canvas
+        self.glass = GlassOverlay(self)
+        tools, nav = self.glass.tools, self.glass.nav
+
+        def button(action):
+            b = W.QToolButton()
+            b.setDefaultAction(action)
+            b.setIconSize(QtCore.QSize(20, 20))
+            b.setAccessibleName(action.text())
+            return b
+
         for name in ("Select", "Pan"):
             a = self._make_tool_action(name)
             self.tool_group.addAction(a)
             self.tool_actions[name] = a
-            tb.addAction(a)
+            tools.add(button(a), None if name == "Select" else 1, a)
         self.tool_actions["Select"].setChecked(True)
-        tb.addSeparator()
-        for title, names in TOOL_GROUPS.items():
+        tools.separator(1)
+        for rank, (title, names) in enumerate(TOOL_GROUPS.items(), 2):
             btn = W.QToolButton()
             btn.setPopupMode(W.QToolButton.MenuButtonPopup)
-            btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-            btn.setMinimumWidth(120)
-            menu = W.QMenu(btn)
+            btn.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
+            btn.setIconSize(QtCore.QSize(20, 20))
+            btn.setFixedSize(BUTTON + 12, BUTTON)
+            menu = W.QMenu(title, btn)
+            round_menu(menu)
             for n in names:
                 a = self._make_tool_action(n)
                 self.tool_group.addAction(a)
@@ -760,60 +849,75 @@ class Main(DocumentOps, W.QMainWindow):
             btn.setMenu(menu)
             btn.setDefaultAction(self.tool_actions[names[0]])
             btn.setToolTip(f"{title}: click to use the current tool, or open the list.")
+            btn.setAccessibleName(f"{title} tools")
             self.group_buttons[title] = btn
-            tb.addWidget(btn)
-        tb.addSeparator()
-        # zoom
-        zo = tb.addAction(tool_icon("zoom-out"), "Zoom out")
-        zo.setToolTip("Zoom out (Ctrl+-)")
-        zo.triggered.connect(lambda: self.cv and self.cv.set_zoom(self.cv.zoom / 1.25))
-        self.zoom_box = W.QComboBox(editable=True)
-        self.zoom_box.setFixedWidth(84)
-        self.zoom_box.addItems([f"{z}%" for z in ZOOMS])
-        self.zoom_box.setCurrentText("100%")
-        self.zoom_box.activated.connect(lambda _i: self._zoom_from_box())
-        self.zoom_box.lineEdit().editingFinished.connect(self._zoom_from_box)
-        tb.addWidget(self.zoom_box)
-        zi = tb.addAction(tool_icon("zoom-in"), "Zoom in")
-        zi.setToolTip("Zoom in (Ctrl+=)")
-        zi.triggered.connect(lambda: self.cv and self.cv.set_zoom(self.cv.zoom * 1.25))
-        for text, icon, tip, fn in (("Fit width", "fit-width", "Fit width (Ctrl+0)", lambda: self.cv and self.cv.fit_width()),
-                                    ("Fit page", "fit-page", "Fit page (Ctrl+9)", lambda: self.cv and self.cv.fit_page())):
-            a = tb.addAction(tool_icon(icon), text)
+            # Measure is the last to leave the bar: it is what takeoffs need.
+            tools.add(btn, 2 if title == "Measure" else rank + 1, menu.menuAction())
+
+        def command(text, icon, tip, fn):
+            a = W.QAction(tool_icon(icon), text, self)
             a.setToolTip(tip)
             a.triggered.connect(lambda _=False, f=fn: f())
-        tb.addSeparator()
-        # page navigation
-        pv = tb.addAction(tool_icon("page-up"), "Previous page")
-        pv.setToolTip("Previous page (PgUp)")
-        pv.triggered.connect(lambda: self.cv and self.cv.goto_page(self.cv.current_page() - 1))
+            return a
+
+        zo = command("Zoom out", "zoom-out", f"Zoom out ({native_key('Ctrl+-')})",
+                     lambda: self.cv and self.cv.set_zoom(self.cv.zoom / 1.25))
+        nav.add(button(zo), 3, zo)
+        self.zoom_box = W.QComboBox(editable=True)
+        self.zoom_box.setFixedWidth(82)
+        self.zoom_box.addItems([f"{z}%" for z in ZOOMS])
+        self.zoom_box.setCurrentText("100%")
+        self.zoom_box.setAccessibleName("Zoom level")
+        self.zoom_box.activated.connect(lambda _i: self._zoom_from_box())
+        self.zoom_box.lineEdit().editingFinished.connect(self._zoom_from_box)
+        nav.add(self.zoom_box)
+        zi = command("Zoom in", "zoom-in", f"Zoom in ({native_key('Ctrl+=')})",
+                     lambda: self.cv and self.cv.set_zoom(self.cv.zoom * 1.25))
+        nav.add(button(zi), 3, zi)
+        for text, icon, tip, fn in (("Fit width", "fit-width", f"Fit width ({native_key('Ctrl+0')})", lambda: self.cv and self.cv.fit_width()),
+                                    ("Fit page", "fit-page", f"Fit page ({native_key('Ctrl+9')})", lambda: self.cv and self.cv.fit_page())):
+            a = command(text, icon, tip, fn)
+            nav.add(button(a), 4, a)
+        nav.separator(2)
+        pv = command("Previous page", "page-up", "Previous page (PgUp)",
+                     lambda: self.cv and self.cv.goto_page(self.cv.current_page() - 1))
+        nav.add(button(pv), 2, pv)
         self.page_spin = W.QSpinBox(minimum=1, maximum=1)
-        self.page_spin.setFixedWidth(64)
+        self.page_spin.setFixedWidth(52)
+        self.page_spin.setButtonSymbols(W.QAbstractSpinBox.NoButtons)
+        self.page_spin.setAlignment(QtCore.Qt.AlignCenter)
+        self.page_spin.setAccessibleName("Page number")
+        self.page_spin.setToolTip("Page number")
         self.page_lbl = W.QLabel(" / 0 ")
-        tb.addWidget(self.page_spin)
-        tb.addWidget(self.page_lbl)
-        nx = tb.addAction(tool_icon("page-down"), "Next page")
-        nx.setToolTip("Next page (PgDown)")
-        nx.triggered.connect(lambda: self.cv and self.cv.goto_page(self.cv.current_page() + 1))
+        nav.add(self.page_spin)
+        nav.add(self.page_lbl, 0)          # the page total gives way only when nothing else can
+        nx = command("Next page", "page-down", "Next page (PgDown)",
+                     lambda: self.cv and self.cv.goto_page(self.cv.current_page() + 1))
+        nav.add(button(nx), 2, nx)
         self.page_spin.editingFinished.connect(lambda: self.cv and self.cv.goto_page(self.page_spin.value() - 1))
 
-        # ---- Properties toolbar (second row)
-        self.addToolBarBreak()
+        # ---- Properties toolbar (beside the file buttons)
         pt = self.addToolBar("Properties")
         self.props_bar = pt
         pt.setObjectName("PropertiesBar")
         pt.setMovable(False)
+        pt.setIconSize(QtCore.QSize(20, 20))
         pt.addWidget(self._icon_label("line-colour", "Line colour"))
         self.btn_stroke = W.QToolButton()
-        self.btn_stroke.setFixedSize(34, 22)
+        self.btn_stroke.setObjectName("swatch")
+        self.btn_stroke.setFixedSize(28, 22)
         self.btn_stroke.setToolTip("Line colour (applies to the selected markup, or to new markups)")
+        self.btn_stroke.setAccessibleName("Line colour")
         self.btn_stroke.clicked.connect(self.pick_stroke)
         pt.addWidget(self.btn_stroke)
         pt.addWidget(self._icon_label("fill-colour", "Fill colour"))
         self.btn_fill = W.QToolButton()
-        self.btn_fill.setFixedSize(34, 22)
+        self.btn_fill.setObjectName("swatch")
+        self.btn_fill.setFixedSize(36, 22)
         self.btn_fill.setPopupMode(W.QToolButton.InstantPopup)
+        self.btn_fill.setAccessibleName("Fill colour")
         fm = W.QMenu(self.btn_fill)
+        round_menu(fm)
         fm.addAction("No fill", lambda: self._set_fill(None))
         fm.addAction("Choose colour…", self.pick_fill)
         self.btn_fill.setMenu(fm)
@@ -822,6 +926,9 @@ class Main(DocumentOps, W.QMainWindow):
         self.w_width = W.QDoubleSpinBox(minimum=0.25, maximum=40, singleStep=0.5, value=1.5, prefix="Width ")
         self.w_opacity = W.QDoubleSpinBox(minimum=0.05, maximum=1, singleStep=0.05, value=1.0, prefix="Opacity ")
         for w in (self.w_width, self.w_opacity):
+            w.setObjectName("propField")                      # arrow keys and the wheel still step the value
+            w.setButtonSymbols(W.QAbstractSpinBox.NoButtons)
+            w.setFixedWidth(92)
             w.setKeyboardTracking(False)
             pt.addWidget(w)
         self.w_width.valueChanged.connect(lambda v: self._set_numeric("width", v))
@@ -830,7 +937,8 @@ class Main(DocumentOps, W.QMainWindow):
         self.act_keep = pt.addAction(tool_icon("keep"), "Keep tool")
         self.act_keep.setCheckable(True)
         self.act_keep.setToolTip("Keep the tool selected after you place a markup.\nOff: the tool returns to Select, so you can adjust the markup.")
-        pt.addSeparator()
+        pt.widgetForAction(self.act_keep).setAccessibleName("Keep tool")
+        self.opt_separator = pt.addSeparator()      # only there while tool options follow it
         # tool options, shown only when relevant
         self.opt_stamp_lbl = W.QLabel(" Stamp ")
         self.w_stamp = W.QComboBox(editable=True)
@@ -854,19 +962,21 @@ class Main(DocumentOps, W.QMainWindow):
         lbl = W.QLabel()
         lbl.setPixmap(tool_icon(icon_name, 18).pixmap(18, 18))
         lbl.setToolTip(tip)
-        lbl.setContentsMargins(6, 0, 2, 0)
+        lbl.setContentsMargins(4, 0, 0, 0)
         return lbl
 
     @staticmethod
     def _paint_swatch(btn, rgb):
-        if rgb is None:
-            btn.setStyleSheet("background: white; border: 1px solid #888; background-image: none;")
-            btn.setText("∅")
+        if rgb is None:          # no fill: the field colour of the theme with a slashed circle
+            pal = W.QApplication.palette()
+            btn.setStyleSheet("background: %s; color: %s;" % (pal.base().color().name(), pal.text().color().name()))
+            btn.setText("Ø")
         else:
             btn.setText("")
-            btn.setStyleSheet("background-color: rgb(%d,%d,%d); border: 1px solid #555;" % tuple(int(v * 255) for v in rgb))
+            btn.setStyleSheet("background-color: rgb(%d,%d,%d);" % tuple(int(v * 255) for v in rgb))
 
     def _show_tool_options(self, tool: str):
+        self.opt_separator.setVisible(tool in self.opt_widgets)
         for key, acts in self.opt_widgets.items():
             for a in acts:
                 a.setVisible(key == tool)
@@ -889,6 +999,7 @@ class Main(DocumentOps, W.QMainWindow):
     # ---------- status bar ----------
     def _build_statusbar(self):
         sb = self.statusBar()
+        sb.setSizeGripEnabled(False)
         self.lbl_scale, self.lbl_page, self.lbl_zoom = W.QLabel(), W.QLabel(), W.QLabel()
         for lbl in (self.lbl_scale, self.lbl_page, self.lbl_zoom):
             lbl.setStyleSheet("padding: 0 10px;")
@@ -960,11 +1071,25 @@ class Main(DocumentOps, W.QMainWindow):
         cv.stamp_text, cv.count_group, cv.depth = self.w_stamp.currentText(), self.w_group.text(), self.w_depth.value()
         cv.set_tool(next((n for n, a in self.tool_actions.items() if a.isChecked()), "Select"))
         i = self.tabs.addTab(cv, title)
+        self._add_close_button(i, cv)
         self.tabs.setCurrentIndex(i)
         self._sync_central()
         self.refresh_all()
         QtCore.QTimer.singleShot(0, cv.fit_width)  # start at page width, like Revu
         self.statusBar().showMessage(f"{title}: {d.page_count} page(s). Pick a tool from the toolbar.")
+
+    def _add_close_button(self, i, cv):
+        """A close button that follows the theme (Qt's own cross is always dark)."""
+        side = W.QTabBar.LeftSide if sys.platform == "darwin" else W.QTabBar.RightSide
+        b = W.QPushButton(tool_icon("close", 14), "")
+        b.setObjectName("tabClose")
+        b.setFixedSize(18, 18)
+        b.setIconSize(QtCore.QSize(12, 12))
+        b.setFocusPolicy(QtCore.Qt.NoFocus)
+        b.setToolTip(f"Close tab ({native_key('Ctrl+W')})")
+        b.setAccessibleName("Close tab")
+        b.clicked.connect(lambda _=False: self.close_tab(self.tabs.indexOf(cv)))
+        self.tabs.tabBar().setTabButton(i, side, b)
 
     def new_from_images(self):
         ps, _ = W.QFileDialog.getOpenFileNames(self, "Images", "", "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)")
@@ -1279,6 +1404,7 @@ class Main(DocumentOps, W.QMainWindow):
             headers.append('Space')
         t.setColumnCount(len(headers))
         t.setHorizontalHeaderLabels(headers)
+        self._align_headers(t, (6,))
         if d:
             q, st = self.mk_filter.text().lower(), self.mk_status.currentIndex()
             totals, groups = {}, {}
@@ -1306,6 +1432,8 @@ class Main(DocumentOps, W.QMainWindow):
                 for c, txt in enumerate(row):
                     it = W.QTableWidgetItem(txt)
                     it.setToolTip(txt)                 # the full text, when the column is too narrow
+                    if c == 6:
+                        it.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
                     if c == 0:
                         it.setData(QtCore.Qt.UserRole, len(self._rows))
                         it.setData(QtCore.Qt.DisplayRole, int(txt))
@@ -1314,7 +1442,11 @@ class Main(DocumentOps, W.QMainWindow):
             for k, ((subj, kind, unit), (n, tot)) in enumerate(sorted(groups.items())):
                 self.meas_table.insertRow(k)
                 for c, v in enumerate((subj, str(n), d.fmt(kind, tot, unit).split(" ")[0], takeoff.unit_text(kind, unit))):
-                    self.meas_table.setItem(k, c, W.QTableWidgetItem(v))
+                    item = W.QTableWidgetItem(v)
+                    item.setToolTip(v)
+                    if c in (1, 2):
+                        item.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+                    self.meas_table.setItem(k, c, item)
         t.setSortingEnabled(True)
         if not getattr(self, "_mk_widths_set", False):
             for col, width in enumerate((60, 140, 90, 90, 90, 260, 100)):
@@ -1341,7 +1473,10 @@ class Main(DocumentOps, W.QMainWindow):
         if not d:
             return
         for i in range(d.page_count):
-            self.thumbs.addItem(W.QListWidgetItem(f"{d.page_label(i) or i + 1}"))
+            item = W.QListWidgetItem(f"{d.page_label(i) or i + 1}")
+            item.setTextAlignment(QtCore.Qt.AlignHCenter)
+            item.setSizeHint(QtCore.QSize(self.thumbs.cell.width() - 2, 126))     # placed right before it has a picture
+            self.thumbs.addItem(item)
         self._thumb_next = 0
         self._thumb_doc = d
         QtCore.QTimer.singleShot(0, self._thumb_tick)
@@ -1353,7 +1488,7 @@ class Main(DocumentOps, W.QMainWindow):
         for _ in range(4):
             i = self._thumb_next
             if i >= d.page_count:
-                return
+                break
             try:
                 pix = d.thumbnail(i, 100)
             except Exception:
@@ -1361,7 +1496,8 @@ class Main(DocumentOps, W.QMainWindow):
             img = QtGui.QImage(pix.samples, pix.width, pix.height, pix.stride, QtGui.QImage.Format_RGB888)
             self.thumbs.item(i).setIcon(QtGui.QIcon(QtGui.QPixmap.fromImage(img.copy())))
             self._thumb_next += 1
-        QtCore.QTimer.singleShot(5, self._thumb_tick)
+        if self._thumb_next < d.page_count:
+            QtCore.QTimer.singleShot(5, self._thumb_tick)
 
     def refresh_toc(self):
         self.toc.clear()
@@ -1468,6 +1604,7 @@ class Main(DocumentOps, W.QMainWindow):
         if not rows:
             return
         m = W.QMenu(self)
+        round_menu(m)
         acts = {
             m.addAction("Rotate clockwise"): lambda: self._run(self.doc.rotate_pages, rows, 90, structural=True),
             m.addAction("Rotate counter-clockwise"): lambda: self._run(self.doc.rotate_pages, rows, -90, structural=True),
@@ -1622,6 +1759,7 @@ class Main(DocumentOps, W.QMainWindow):
     def build_context_menu(self, markup, pno=None, pt=None) -> W.QMenu:
         """Menu for a markup (or for empty page space when markup is None)."""
         menu = W.QMenu(self)
+        round_menu(menu)
         if markup is None:
             a = menu.addAction("Paste here")
             a.setEnabled(self.clipboard is not None)
@@ -1637,6 +1775,7 @@ class Main(DocumentOps, W.QMainWindow):
         menu.addAction(tool_icon("delete"), "Delete").triggered.connect(self.delete_selected)
         menu.addSeparator()
         sm = menu.addMenu("Set status")
+        round_menu(sm)
         for s in STATUSES:
             a = sm.addAction(s or "(none)")
             a.setCheckable(True)
@@ -1929,6 +2068,10 @@ def main(argv=None):
         return 0
     if len(argv) > 1 and argv[1] == "--selftest":
         return selftest()
+    if W.QApplication.instance() is None:
+        W.QApplication.setAttribute(QtCore.Qt.AA_EnableHighDpiScaling)
+        W.QApplication.setAttribute(QtCore.Qt.AA_UseHighDpiPixmaps)
+        QtGui.QGuiApplication.setHighDpiScaleFactorRoundingPolicy(QtCore.Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = W.QApplication(argv)
     app.setStyle("Fusion")
     win = Main(argv[1] if len(argv) > 1 else None)
