@@ -273,7 +273,7 @@ def test_context_menu_actions(win, monkeypatch):
     m = w.doc.markups()[0]; w.cv.select(m)
     menu = w.build_context_menu(m)
     labels = [a.text() for a in menu.actions() if not a.isSeparator()]
-    assert labels == ["Line style…", "Hatch", "Format painter", "Bring to front", "Send to back", "Lock", "Properties", "Copy", "Duplicate", "Delete", "Flatten selected…", "Set status", "Reply…", "Add to Tool Chest…"]
+    assert labels == ["Line style…", "Hatch", "Format painter", "Bring to front", "Send to back", "Lock", "Properties", "Copy", "Duplicate", "Delete", "Arrange", "Flatten selected…", "Set status", "Reply…", "Add to Tool Chest…"]
     status_menu = [a for a in menu.actions() if a.text() == "Set status"][0].menu()
     [a for a in status_menu.actions() if a.text() == "Rejected"][0].trigger()
     assert w.doc.markups()[0].status == "Rejected"
@@ -625,6 +625,7 @@ def test_clicking_links_follows_page_links_and_opens_only_safe_web_links(win, mo
     w.doc.add_link_uri(0, fitz.Rect(100, 400, 200, 430), "javascript:alert(1)")
     opened = []
     monkeypatch.setattr(QtGui.QDesktopServices, "openUrl", staticmethod(lambda url: opened.append(url.toString()) or True))
+    monkeypatch.setattr("openrevu.links_ui.confirm_open", lambda *a: True)
     w.cv.set_zoom(0.5); w.cv.goto_page(0)
     for y in (115, 215, 315, 415, 600):                                              # every click point is visible
         assert w.cv.viewport().rect().contains(vp_pos(w, 0, 150, y)), y

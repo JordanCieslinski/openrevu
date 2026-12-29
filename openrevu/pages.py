@@ -401,10 +401,9 @@ class PageOps:
 
     @mutates
     def add_bookmark(self, title, pno, level=1):
+        from . import bookmarks
         self._check([pno])
-        t = self.doc.get_toc()
-        t.append([level if t else 1, title, pno + 1])
-        self.doc.set_toc(t)
+        bookmarks.add(self, title, {"kind": "page", "page": pno}, level)
 
     @mutates
     def add_link_uri(self, pno, rect, uri):
@@ -768,11 +767,15 @@ class PageOps:
         return out
 
     @mutates
-    def auto_bookmarks(self, pattern=None, corner=None):
-        """Replace bookmarks with one per detected sheet number. Returns how many were created."""
+    def auto_bookmarks(self, pattern=None, corner=None, *, add=False):
+        """One bookmark per detected sheet number, instead of the old ones or (`add`) after them.
+        Returns how many were created."""
         toc = [[1, num, i + 1] for i, num in self.sheet_index(pattern, corner) if num]
-        self.doc.set_toc(toc)
-        return len(toc)
+        if not add:
+            self.doc.set_toc(toc)
+            return len(toc)
+        from . import bookmarks
+        return bookmarks.add_pages(self, [(title, page - 1) for _level, title, page in toc])
 
     @mutates
     def auto_hyperlinks(self, pattern=None, corner=None):

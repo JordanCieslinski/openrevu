@@ -14,6 +14,7 @@ from . import __version__
 from .glass import BUTTON, GlassOverlay, RailBar, add_glass_action, pref_on, round_menu  # noqa: F401  (add_glass_action re-exported)
 from .appearance import HistoryCanvas as Canvas, install, prepare, tool_icon
 from .icons import MEASURE_TOOLS
+from . import compare_ui, overlay_ui
 from . import markup_meta as meta
 from . import markup_shapes as ms
 from ._util import undo_step
@@ -28,6 +29,11 @@ from .stamp_library import StampLibrary
 from .split_view import SplitView
 from .list_ui import ListActions
 from .markup_edit import MarkupEdit
+from .search_ui import SearchUi
+from .bookmarks_ui import BookmarkUi
+from .arrange_ui import ArrangeUi
+from .aids_ui import AidsUi
+from .sequences_ui import SequenceUi
 from .markup_rows import custom_text
 from .markups_list import MarkupsPanel
 from .projects import open_project
@@ -41,7 +47,8 @@ from .chest_ui import ChestOps
 TOOL_GROUPS = {
     "Shapes": ["Rectangle", "Ellipse", "Line", "Arrow", "Polyline", "Polygon", "Arc", "Cloud", "PolyCloud",
                "CloudPlus", "Dimension", "Pen", "Eraser", "Painter"],
-    "Text & Review": ["Text", "Callout", "Note", "Highlight", "Highlighter", "Underline", "Strikeout", "Squiggly"],
+    "Text & Review": ["Text", "Callout", "Note", "Highlight", "Highlighter", "Underline", "Strikeout", "Squiggly",
+                      "Sequence"],
     "Stamp & Sign": ["Stamp", "Signature", "Redact"],
     "Insert": ["Image", "Snapshot", "CopyText", "Link"],
     "Measure": ["Calibrate", "Length", "Polylength", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
@@ -62,7 +69,7 @@ SHORTCUTS = {"Select": "V", "Pan": "H", "Rectangle": "R", "Ellipse": "E", "Line"
              "Polygon": "Shift+P", "Arc": "Shift+C", "Dimension": "Shift+L", "CloudPlus": "Shift+K",
              "Highlighter": "Shift+I", "Eraser": "Shift+E", "Painter": "Shift+F",
              "Radius": "Shift+R", "CutPolygon": "Shift+X", "SketchRect": "Shift+S"}
-PERSISTENT_TOOLS = {"Count", "Eraser", "Painter"}  # these stay active after each placement
+PERSISTENT_TOOLS = {"Count", "Eraser", "Painter", "Sequence"}  # these stay active after each placement
 MANAGE_STAMPS = "Manage stamps…"
 STAMP_PAGES = "Apply to pages…"
 STAMPS = ["APPROVED", "REVIEWED", "REJECTED", "DRAFT", "FOR CONSTRUCTION", "VOID", "AS BUILT", "CONFIDENTIAL"]
@@ -70,6 +77,8 @@ ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400]
 TOOL_HINTS = {
     "Select": "Click a markup to select it. Drag to move. Drag the corner handle to resize. Right-click for more.",
     "Pan": "Drag to move the page. You can also drag with the middle mouse button.",
+    "Sequence": "Click to place the next number. Set the prefix and step under Edit, Sequence settings.",
+    "Lasso": "Draw around markups to select the ones fully inside. Shift adds to the selection.",
     "Calibrate": "Drag across a dimension that you know, then enter its real length.",
     "Length": "Click each point. Double-click to finish.",
     "Perimeter": "Click each corner. Double-click to finish.",
@@ -93,7 +102,7 @@ TOOL_HINTS = {
     "Stamp": "Click or drag on the page to place the stamp.",
     "Image": "Click or drag on the page. You choose the picture next.",
     "Snapshot": "Drag a region. OpenRevu copies it to the clipboard as a picture.",
-    "Link": "Drag a region. Then enter a web address or a page number.",
+    "Link": "Drag a region to add a link. Click a link to move or resize it; double-click to change it.",
     "CopyText": "Drag over text. OpenRevu copies it to the clipboard.",
     "Redact": "Drag an area. Then use Document > Apply redactions to remove the content.",
     "Count": "Click each item to count; click a mark to remove it. Group, symbol and colour are in the toolbar.",
@@ -291,7 +300,8 @@ class ThumbList(PageList):
         super().resizeEvent(ev)
 
 
-class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W.QMainWindow):
+class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, SearchUi, BookmarkUi, ArrangeUi, AidsUi, SequenceUi,
+           W.QMainWindow):
     active_canvas_changed = QtCore.pyqtSignal()     # Main.cv is another canvas, or none
 
     def __init__(self, path=None, prefs=None):
@@ -589,28 +599,12 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
 
         bw = W.QWidget()
         bl = W.QVBoxLayout(bw)
-        self.toc = W.QTreeWidget(headerHidden=True)
-        self.toc.itemClicked.connect(lambda it, _: self.cv and self.cv.goto_page(it.data(0, QtCore.Qt.UserRole) - 1))
-        bl.addWidget(self.toc)
-        row = W.QHBoxLayout()
-        for text, icon, tip, fn in (("Add", "add", "Add a bookmark for the current page", self.add_bookmark),
-                                    ("Remove", "delete", "Remove the selected bookmark", self.remove_bookmark),
-                                    ("Auto", "auto", "Make bookmarks from the sheet numbers", self.auto_bookmarks)):
-            b = W.QPushButton(tool_icon(icon, 18), text)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, f=fn: f())
-            row.addWidget(b)
-        bl.addLayout(row)
+        self._build_bookmarks(bl)
         self._add_panel(self.left_tabs, bw, "Bookmarks", "bookmark")
 
         sw = W.QWidget()
         sl = W.QVBoxLayout(sw)
-        self.search_edit = W.QLineEdit(placeholderText="Search text, then press Enter")
-        self.search_edit.returnPressed.connect(self.do_search)
-        self.search_list = W.QListWidget()
-        self.search_list.itemClicked.connect(self._goto_hit)
-        sl.addWidget(self.search_edit)
-        sl.addWidget(self.search_list)
+        self._build_search(sl)
         self._add_panel(self.left_tabs, sw, "Search", "search")
 
         lw = W.QWidget()
@@ -932,6 +926,9 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         self._act(e, "Format painter", self.start_painter, icon=tool_icon("Painter"))
         self._act(e, "Flip horizontally", lambda: self.cv and self.cv.flip_selection(True))
         self._act(e, "Flip vertically", lambda: self.cv and self.cv.flip_selection(False))
+        self.add_arrange_actions(e.addMenu("Arrange"))
+        self._act(e, "Sequence settings…", self.sequence_settings)
+        self._act(e, "Renumber selection…", self.renumber_markups)
         e.addSeparator()
         self._act(e, "Find…", lambda: (self.show_panel("Search"), self.search_edit.setFocus()), "Ctrl+F", tool_icon("search"))
         self._act(e, "Next result", self.next_hit, "F3")
@@ -943,6 +940,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         self.act_snap = self._act(v, "Snap to drawing (F8)", lambda: self.cv and self.cv.set_snap_enabled(self.act_snap.isChecked()))
         self.act_snap.setCheckable(True)
         self.act_snap.setToolTip('Hold Alt to bypass snapping. Shift constrains angles to 45° increments.')
+        self.add_aid_actions(v)
         self.act_highlight = self._act(v, "Highlight form fields", self._toggle_highlight)
         self.act_highlight.setCheckable(True)
         self.act_highlight.setChecked(pref_on(self.prefs.get("highlight_fields", "on")))
@@ -983,7 +981,10 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
                          ("Apply redactions", self.apply_redactions),
                          ("Redact text matches…", self.redact_text), ("OCR (needs tesseract)…", self.ocr),
                          ("Auto-bookmark sheets", self.auto_bookmarks), ("Auto-link sheet references", self.auto_links),
-                         ("Properties…", self.metadata), ("Compare with another PDF…", self.compare),
+                         ("Properties…", self.metadata), ("Compare documents…", lambda: compare_ui.compare_documents(self)),
+                         ("Compare to a difference PDF…", self.compare),
+                         ("Overlay pages…", lambda: overlay_ui.overlay_pages(self)),
+                         ("Overlay layers…", lambda: overlay_ui.overlay_layers(self)),
                          ("Layers…", self.layers_dialog)):
             self._act(d, text, fn)
         d.addSeparator()
@@ -1103,7 +1104,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         tools = self.glass.tools
         button = self._bar_button
 
-        for name in ("Select", "Pan"):
+        for name in ("Select", "Pan", "Lasso"):
             a = self._make_tool_action(name)
             self.tool_group.addAction(a)
             self.tool_actions[name] = a
@@ -1317,6 +1318,7 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         self.lbl_claude.setStyleSheet("padding: 0 10px;")
         sb.addPermanentWidget(self.lbl_claude)
         self.lbl_claude.hide()
+        self.build_aid_buttons(sb)
         self.lbl_scale, self.lbl_page, self.lbl_zoom = W.QLabel(), W.QLabel(), W.QLabel()
         for lbl in (self.lbl_scale, self.lbl_page, self.lbl_zoom):
             lbl.setStyleSheet("padding: 0 10px;")
@@ -1437,12 +1439,16 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         cv.context_requested.connect(self._canvas_menu)
         cv.escaped.connect(self.views.leave_full_screen)
         cv.form_changed.connect(lambda c=cv: self._form_filled(c))
+        cv.file_requested.connect(self.open_at)
         cv.field_mode_changed.connect(self._sync_field_actions)
         cv.field_drawn.connect(lambda kind, pno, rect, c=cv: self._field_drawn(c, kind, pno, rect))
         cv.field_moved.connect(lambda field, rect, c=cv: self._field_moved(c, field, rect))
         cv.field_request.connect(self._field_request)
         cv.field_menu.connect(self.show_field_menu)
         cv.set_highlight_fields(self.act_highlight.isChecked())
+        cv.numbering = self.numbering
+        cv.aids = self.aids
+        cv.apply_aids()
         cv.stamp_library, cv.custom_stamp = self.stamp_library, self._custom_stamp
         cv.color, cv.fill, cv.width, cv.opacity = self.color, self.fill_color, self.w_width.value(), self.w_opacity.value()
         cv.stamp_text, cv.count_group, cv.depth = self._stamp_text, self.w_group.text(), self.w_depth.value()
@@ -1467,6 +1473,16 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         b.clicked.connect(lambda _=False: self.close_view(cv))
         b.installEventFilter(self._activate)
         pane.tabBar().setTabButton(i, side, b)
+
+    def open_at(self, path, pno):
+        """Open a PDF that a link or bookmark names, at its page. The question was asked there."""
+        view = self._open_document(path)
+        if view is None:
+            self.open(path)
+            view = self._open_document(path)
+        if view is not None:
+            self.show_canvas(view)
+            view.goto_page(pno)
 
     def new_from_images(self):
         ps, _ = W.QFileDialog.getOpenFileNames(self, "Images", "", "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)")
@@ -2017,21 +2033,6 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         if self._thumb_next < d.page_count:
             QtCore.QTimer.singleShot(5, self._thumb_tick)
 
-    def refresh_toc(self):
-        self.toc.clear()
-        d = self.doc
-        if not d:
-            return
-        stack: list = []
-        for lvl, title, page in d.toc():
-            item = W.QTreeWidgetItem([title])
-            item.setData(0, QtCore.Qt.UserRole, max(1, page))
-            while len(stack) >= lvl:
-                stack.pop()
-            (stack[-1] if stack else self.toc.invisibleRootItem()).addChild(item)
-            stack.append(item)
-        self.toc.expandAll()
-
     def refresh_layers(self):
         self.layer_list.blockSignals(True)
         self.layer_list.clear()
@@ -2276,6 +2277,8 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
             menu.addAction(tool_icon("delete"), "Delete cutout").triggered.connect(self.delete_selected)
             return menu
         if markup is None:
+            if pt is not None:
+                self.cv.add_link_actions(menu, pno, pt)
             a = menu.addAction("Paste here")
             a.setEnabled(self.clipboard is not None)
             a.triggered.connect(lambda: self.paste_markup(pno, pt))
@@ -2290,6 +2293,9 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
         menu.addAction(tool_icon("copy"), "Copy").triggered.connect(self.copy_markup)
         menu.addAction(tool_icon("duplicate"), "Duplicate").triggered.connect(self.duplicate_selected)
         menu.addAction(tool_icon("delete"), "Delete").triggered.connect(self.delete_selected)
+        arrange_menu = menu.addMenu("Arrange")
+        round_menu(arrange_menu)
+        self.add_arrange_actions(arrange_menu)
         menu.addAction("Flatten selected…").triggered.connect(lambda _=False: self.flatten(selected=True))
         menu.addSeparator()
         sm = menu.addMenu("Set status")
@@ -2353,48 +2359,6 @@ class Main(ChestOps, SplitView, DocumentOps, FormOps, MarkupEdit, ListActions, W
             else:
                 self.statusBar().showMessage("Nothing to redo.")
 
-    # ---------- bookmarks / tool chest / search ----------
-    def add_bookmark(self):
-        if self._need_doc():
-            t, ok = W.QInputDialog.getText(self, "Bookmark", "Title:")
-            if ok and t:
-                if self._run(self.doc.add_bookmark, t, self.cv.current_page()):
-                    self.refresh_toc()
-
-    def remove_bookmark(self):
-        it = self.toc.currentItem()
-        if it and self._need_doc():
-            toc = [e for e in self.doc.toc() if not (e[1] == it.text(0) and e[2] == it.data(0, QtCore.Qt.UserRole))]
-            if self._run(self.doc.set_toc, toc):
-                self.refresh_toc()
-
-    def do_search(self):
-        if not self._need_doc() or not self.search_edit.text():
-            return
-        self._hits, self._hits_doc = self.doc.search(self.search_edit.text()), self.doc
-        self.search_list.clear()
-        for p, r in self._hits:
-            self.search_list.addItem(f"Page {p + 1}   ({r.x0:.0f}, {r.y0:.0f})")
-        self.cv.set_hits(self._hits)
-        self.statusBar().showMessage(f"{len(self._hits)} match(es)")
-        if self._hits:
-            self._goto_hit_idx(0)
-
-    def _goto_hit_idx(self, i):
-        p, r = self._hits[i]
-        if self.split_open:
-            if self.doc is not self._hits_doc:
-                return self.statusBar().showMessage("These results are from another PDF. Press Enter to search this one.")
-            self.cv.set_hits(self._hits)
-        self.search_list.setCurrentRow(i)
-        self.cv.goto_page(p, max(0, r.y0 - 100))
-
-    def _goto_hit(self, it):
-        self._goto_hit_idx(self.search_list.row(it))
-
-    def next_hit(self):
-        if self._hits:
-            self._goto_hit_idx((self.search_list.currentRow() + 1) % len(self._hits))
 
 
 def install_excepthook(parent_getter=lambda: None):

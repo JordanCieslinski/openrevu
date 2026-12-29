@@ -212,8 +212,11 @@ Press **Ctrl+Z** to undo and **Ctrl+Y** to redo. OpenRevu keeps the last 30 step
 
 The **Insert** group has **Image**, **Snapshot** (copies a region to the clipboard as a picture),
 **Copy text** (copies the text under a region), and **Link**.
-Click a link with **Select** or **Pan** to follow it. Page links and web links are followed.
-Links to files and programs are never opened.
+Click a link with **Select** or **Pan** to follow it. A link can go to a page (with a view), to a web or
+e-mail address, or to another PDF. Web addresses (`http`, `https`, `mailto`) and other files are shown and
+confirmed first. Programs and other kinds of file are never opened.
+With the **Link** tool, click a link to move or resize it (**Delete** removes it) and double-click it to
+change where it goes.
 
 ### Measure a drawing
 
@@ -268,6 +271,27 @@ Lengths can be `12'`, `12'-6"`, `6 1/2"`, `12ft 6in`, `3.5m`, `350cm`, `800mm` o
 - Wall area is (length or perimeter x height, less openings) x sides. Volume is plan area x depth. Openings larger than the wall are refused.
 - **Polylength** measures an open run. **Wall area** measures a run and multiplies it by the height in the toolbar.
 - With the **Count** tool, pick a symbol, size and colour in the toolbar. Click a mark to remove it. Right-click a count and choose **Resume count** to add to it.
+
+## Editing and navigation
+
+- **Search** (left panel): match case, whole words, page text, markups; this page, this document, all open
+  documents or a folder of PDFs (cancel at any time; a file that cannot be read is listed). Tick results and
+  use **With ticked** to highlight, underline, strike out, mark for redaction or add a link.
+- **Bookmarks**: **Add** takes the view on screen; drag to nest and reorder; **F2** renames; **Delete**
+  removes a bookmark and those under it; **More** changes the target, and exports or imports a file.
+  **Auto** can add sheet bookmarks to the ones you have or replace them.
+- **Edit, Arrange** (also on the right-click menu): **Multiply** in rows and columns, **Offset** a line or
+  shape by a typed distance, **Rotate** by an angle, **Same width, height or size** (the last one clicked
+  gives the size). Or drag the round handle above the selection to rotate (**Shift**: steps of 15 degrees).
+  Rectangles and ellipses turn by quarter turns only; text, stamps and images do not turn.
+- **Selection**: Shift- or Ctrl-drag to the right selects what is fully inside, to the left what the box
+  touches. The **Lasso** tool selects what you draw around.
+- **Drawing aids** (View menu and status bar): snap to the drawing, to markups and to a grid, a grid
+  (**View, Grid spacing**, in drawing units) and rulers. **Dim the page content** and **Thicken thin lines**
+  change the screen only. MuPDF cannot draw lines thinner than they are.
+- **Sequence** tool (Text & Review): each click places the next number, such as A-101. Set the prefix, first
+  number, step and digits under **Edit, Sequence settings**; **Renumber selection** numbers the selected
+  labels again in reading order. Copies of a label are plain text boxes.
 
 ## Features
 
@@ -417,16 +441,40 @@ Header and footer, watermarks and Bates numbers are under **Document > Stamp pag
 
 ### Compare two versions
 
-**Document > Compare with another PDF** pairs the sheets by sheet number, or by page position.
-It reports each sheet as changed, unchanged, added, or removed. For a changed sheet it shows:
+**Document > Compare documents** marks what changed as cloud markups on the new version.
 
-- the share of the drawing that changed. A difference of one pixel is ignored.
-- the words that were added and removed.
+1. Choose the old and the new file (open ones or from disk) and, if wanted, page ranges.
+2. Sheets are paired by sheet number or page label, or by page order. Change a pair in its drop-down list.
+3. Set the sensitivity, the smallest speck and change that count, how close changes are joined into one
+   cloud, a margin or boxes to ignore, and whether markups are compared too.
+4. Press **Compare**. It runs in a separate process and can be cancelled.
 
-Choose automatic translation alignment, manual offsets in points, clouds only or a plain overlay. Check the reported shifts and editable revision clouds; this does not correct rotation or rescaling. Comparison, symbol matching and OCR run in cancellable worker processes.
+Each cloud has your colour and subject, and a comment that says added, removed or changed. The clouds are in the
+Markups List, where they can be deleted and given a status. One Undo takes back the whole result. Running it again
+replaces the clouds on the sheets compared, unless you untick that. Neither file changes until you save.
 
-Comparison also makes an overlay PDF (red = only in the old version, blue = only in the new version)
-and a CSV report. The command `openrevu-cli compare` does the same.
+The **Changed sheets** window lists the pairs and the number of changes. Click a sheet to go there, step through
+the changes, or show the old and new sheet side by side in the split view. It says which sheets could not be
+compared. Look over the drawings yourself before you rely on a result: the comparison is of pixels, so a change
+smaller than the limits above, or a change between two colours, can be missed.
+
+**Alignment.** Scanned or shifted sheets are lined up automatically (move, turn, scale). If that is not
+reliable the sheet is reported and left out. Press **3 points** in its row and click the same three places on
+both sheets; points snap to lines. Comparing and overlaying need NumPy (`pip install openrevu[fill]`).
+
+**Document > Compare to a difference PDF** makes a separate PDF (red = only in the old version, blue = only in
+the new version) and a CSV report, as before. The command `openrevu-cli compare` does the same. It can shift
+sheets but not turn or rescale them.
+
+### Overlay pages
+
+**Document > Overlay pages** puts two or more sheets, from one or several files, on one page. Each has its own
+colour and its own PDF layer; lines that agree turn dark. Line the sheets up automatically, by three points, or
+not at all. The result is a new document or a new page. It stays vector drawing.
+
+Switch layers in the **Layers** panel. **Document > Overlay layers** changes colour, opacity, visibility and
+order, and saves them in the file. Because the colours are multiplied, the order does not change how the page
+looks. Source layers that were switched off appear in the overlay.
 
 ### PDF/A
 

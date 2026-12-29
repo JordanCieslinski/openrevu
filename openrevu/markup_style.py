@@ -12,7 +12,7 @@ from PyQt5 import QtCore, QtWidgets as W
 
 from . import markup_shapes as ms
 from ._util import undo_step
-from .markup_shapes import is_locked, rebuild
+from .markup_shapes import is_locked
 
 FONT_LABELS = {"helvetica": "Helvetica", "times": "Times", "courier": "Courier"}
 LOCKED = "This markup is locked. Unlock it first."
@@ -68,15 +68,10 @@ def apply_style(m, *, pattern=None, start=None, end=None, fontsize=None):
             a.set_border(style="D" if dashes else "S", dashes=list(dashes))
         if ends is not None:
             a.set_line_ends(*ends)
-        if m.kind == "PolyLine" and any(a.line_ends):
-            # PyMuPDF 1.26.5 Annot.update draws a second pair of polyline
-            # endpoints over MuPDF's own. Use its native appearance pass only.
-            a._update_appearance(opacity=a.opacity, blend_mode=a.blendmode, fill_color=a.colors['fill'])
-            if a.border['dashes']:
-                a._setAP(a._getAP().replace(b"\nS\n", b"\nS\n[] 0 d\n", 1))
-            rebuild(a)
+        if fontsize is None:
+            a.update()
         else:
-            a.update(fontsize=fontsize or 0)
+            a.update(fontsize=fontsize)
     return True
 
 

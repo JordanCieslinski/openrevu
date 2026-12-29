@@ -17,6 +17,7 @@ FOOT = Scale("ft", 1 / 12)
 def foot(win):
     win.doc.set_scale(FOOT)
     win._after_change()
+    win.cv.set_zoom(1.0)                 # a click is on a whole pixel: here that is a whole point
     pump()
     return win
 

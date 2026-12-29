@@ -529,7 +529,14 @@ if not getattr(fitz.Annot.update, "_openrevu", False):
     _mupdf_update = fitz.Annot.update
 
     def _update(self, *args, **kwargs):
-        result = _mupdf_update(self, *args, **kwargs)
+        if not args and not kwargs and self.type[0] == fitz.PDF_ANNOT_POLY_LINE and any(self.line_ends or ()):
+            # PyMuPDF 1.26.5 draws a second pair of polyline ends over MuPDF's own. Use MuPDF's appearance only.
+            result = self._update_appearance(opacity=self.opacity, blend_mode=self.blendmode,
+                                             fill_color=self.colors["fill"])
+            if self.border["dashes"]:                    # the ends themselves are not dashed
+                self._setAP(self._getAP().replace(b"\nS\n", b"\nS\n[] 0 d\n", 1))
+        else:
+            result = _mupdf_update(self, *args, **kwargs)
         rebuild(self)
         return result
 

@@ -262,13 +262,6 @@ class DocumentOps:
         if n is not None:
             self.statusBar().showMessage(f"OCR added a text layer to {n} page(s)")
 
-    def auto_bookmarks(self):
-        if self._need_doc():
-            n = self._run(self.doc.auto_bookmarks)
-            if n is not None:
-                self.refresh_toc()
-                self.statusBar().showMessage(f"{n} sheet bookmark(s) created" if n else "No sheet numbers found")
-
     def auto_links(self):
         if self._need_doc():
             n = self._run(self.doc.auto_hyperlinks)
