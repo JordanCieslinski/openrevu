@@ -2,10 +2,12 @@
 import pymupdf as fitz
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QImage
 
 from openrevu.core import Document
 
 from conftest import Hand, make_pdf, pump
+from test_images import write
 from test_tabs import draw, names, two  # noqa: F401  (two is a fixture)
 
 
@@ -127,3 +129,25 @@ def test_an_answer_to_a_question_saves_its_own_tab(two):
     b._activate(b._tabs[1])
     b.answerUnsaved("save")
     assert len(Document(paths[0]).markups()) == 1 and names(b) == ["two"]
+
+
+@pytest.mark.parametrize("tail", [".", ". "], ids=["dot", "dot-space"])
+def test_a_picture_is_not_written_over_by_a_name_windows_shortens(backend, tmp_path, tail):
+    path = write(tmp_path / "a.png")
+    before = (tmp_path / "a.png").read_bytes()
+    backend.openFile(path)
+    backend.saveCopy(path + tail, False)
+    backend.saveAs(path + tail)
+    assert (tmp_path / "a.png").read_bytes() == before and backend.document.path is None
+
+
+def test_pictures_that_cannot_be_opened_say_why(backend, tmp_path):
+    said = []
+    backend.message.connect(said.append)
+    (tmp_path / "drawing.png").write_bytes(open(make_pdf(tmp_path / "x.pdf"), "rb").read())
+    backend.openFile(str(tmp_path / "drawing.png"))
+    large = QImage(10000, 8000, QImage.Format_RGB32)
+    large.fill(QColor("white"))
+    assert large.save(str(tmp_path / "huge.webp"))
+    backend.openFile(str(tmp_path / "huge.webp"))
+    assert "not a picture" in said[0] and "too large" in said[1] and not backend.hasDocument

@@ -441,7 +441,8 @@ class Backend(QObject):
 
     def _cannot_write(self, path):
         """Why the shown document must not be written to `path`, or ""."""
-        if images.is_image(path):
+        # Windows drops trailing dots and spaces from a name, and a link leads to another one
+        if images.is_image(os.path.realpath(path).rstrip(". ")):
             return "Choose a name ending in .pdf: a picture is never written over."
         for tab in self._tabs:
             if tab is not self._current and tab.holds(path):
