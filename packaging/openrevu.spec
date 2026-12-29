@@ -1,8 +1,8 @@
-# PyInstaller spec: one folder with the application. Build with:  pyinstaller packaging/openrevu.spec
+# PyInstaller spec: one folder with the application and OpenRevuMCP (the server Claude starts). Build with:  pyinstaller packaging/openrevu.spec
 import os
 import sys
 
-from PyInstaller.utils.hooks import copy_metadata
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 from PyInstaller.utils.hooks.qt import pyqt5_library_info
 
 root = os.path.abspath(os.path.join(SPECPATH, ".."))
@@ -27,10 +27,26 @@ a = Analysis(
         (os.path.join(root, "THIRD_PARTY_NOTICES.md"), "."),
     ],
     hiddenimports=["PyQt5.QtSvg", "PyQt5.QtPrintSupport", "scipy.ndimage",
-                   "cryptography.hazmat.bindings._rust", "openrevu.peer_transport"],
-    excludes=["tkinter", "matplotlib", "IPython", "pytest"],
+                   "cryptography.hazmat.bindings._rust", "openrevu.peer_transport",
+                   "openrevu.mcp_bridge", "openrevu.mcp_tools"],
+    excludes=["tkinter", "matplotlib", "IPython", "pytest", "mcp", "mcp_types"],   # the SDK is only for OpenRevuMCP
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="OpenRevu", console=False)
-coll = COLLECT(exe, a.binaries, a.datas, name="OpenRevu")
-app = BUNDLE(coll, name="OpenRevu.app", bundle_identifier="org.openrevu.OpenRevu") if sys.platform == "darwin" else None
+
+# The stdio server needs a console program: with console=False, Windows gives it no stdin or stdout.
+# It loads neither Qt nor PyMuPDF. mcp.cli is left out: it needs packages that are not installed.
+mcp = Analysis(
+    [os.path.join(SPECPATH, "run_openrevu_mcp.py")],
+    pathex=[root],
+    datas=copy_metadata("mcp") + copy_metadata("mcp-types"),
+    hiddenimports=collect_submodules("mcp", filter=lambda name: not name.startswith("mcp.cli"))
+    + collect_submodules("mcp_types"),
+    excludes=["PyQt5", "pymupdf", "fitz", "numpy", "scipy", "pyhanko", "tkinter", "matplotlib", "IPython", "pytest"],
+)
+mcp_exe = EXE(PYZ(mcp.pure), mcp.scripts, [], exclude_binaries=True, name="OpenRevuMCP", console=True)
+
+# The window program comes last: COLLECT takes its console setting from the last EXE.
+coll = COLLECT(mcp_exe, exe, a.binaries, a.datas, mcp.binaries, mcp.datas, name="OpenRevu")
+app = BUNDLE(coll, name="OpenRevu.app", bundle_identifier="org.openrevu.OpenRevu",
+             info_plist={"CFBundleExecutable": "OpenRevu"}) if sys.platform == "darwin" else None

@@ -25,9 +25,14 @@ def template(name, version):
     return (HERE / name).read_text(encoding="utf8").replace("@VERSION@", version).encode()
 
 
+def mcp_name(exe):
+    """The console program that Claude starts, next to the main one."""
+    return exe.replace("OpenRevu/OpenRevu", "OpenRevu/OpenRevuMCP")
+
+
 def check_name(name, exe):
     # Only the workflow's PyInstaller 6 onedir layout is supported.
-    if (not (name == exe or name.startswith("OpenRevu/_internal/"))
+    if (not (name in (exe, mcp_name(exe)) or name.startswith("OpenRevu/_internal/"))
             or any(part in ("", ".", "..") or part.endswith((" ", ".")) for part in name.split("/"))
             or re.search(r'[\x00-\x1f\\:*?"<>|]', name)):
         raise ValueError(f"Unexpected archive entry: {name!r}")
@@ -55,9 +60,9 @@ def linux(source, output, version):
             info = tarfile.TarInfo(name)
             if member.isfile():
                 info.size = member.size
-                info.mode = 0o755 if name == exe or member.mode & 0o111 else 0o644
+                info.mode = 0o755 if name in (exe, mcp_name(exe)) or member.mode & 0o111 else 0o644
                 dst.addfile(info, src.extractfile(member))
-            elif member.issym() and name != exe:
+            elif member.issym() and name not in (exe, mcp_name(exe)):
                 # PyInstaller links top-level shared objects into package directories.
                 check_name(str(PurePosixPath(name).parent / member.linkname), exe)
                 info.type, info.linkname = tarfile.SYMTYPE, member.linkname
@@ -93,11 +98,11 @@ def zip_bundle(source, output, version, mac):
             if mac:
                 # The PyInstaller bootloader looks in Frameworks, NOT MacOS/_internal,
                 # when launched from .app/Contents/MacOS.
-                name = (f"{APP}/MacOS/OpenRevu" if name == exe else
+                name = (f"{APP}/MacOS/" + name.removeprefix("OpenRevu/") if name in (exe, mcp_name(exe)) else
                         f"{APP}/Frameworks/" + name.removeprefix("OpenRevu/_internal/"))
             info = zipfile.ZipInfo(name, entry.date_time)
             info.create_system = 3
-            mode = 0o755 if entry.filename == exe or (entry.external_attr >> 16) & 0o111 else 0o644
+            mode = 0o755 if entry.filename in (exe, mcp_name(exe)) or (entry.external_attr >> 16) & 0o111 else 0o644
             info.external_attr = (stat.S_IFREG | mode) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             with src.open(entry) as data, dst.open(info, "w") as out:

@@ -1,0 +1,98 @@
+# Connect Claude to OpenRevu
+
+Claude can read the drawing that is open in OpenRevu and do takeoffs on it. What Claude adds are normal OpenRevu
+markups: they appear while you watch, you can edit them, and undo removes them. It is off until you turn it on.
+
+## Set up
+
+There are two programs: OpenRevu, and `openrevu-mcp` (`OpenRevuMCP` in the packaged download), a small server that
+Claude starts and that talks to the running OpenRevu. Both must run as the same user on the same computer.
+
+Where the server program is:
+
+| Install | Path |
+| --- | --- |
+| Windows package | `OpenRevuMCP.exe`, next to `OpenRevu.exe` |
+| macOS app | `/Applications/OpenRevu.app/Contents/MacOS/OpenRevuMCP` |
+| Linux package | `OpenRevuMCP`, next to `OpenRevu` |
+| From source | `pip install "openrevu[mcp]"`, then `openrevu-mcp` |
+
+Claude Code:
+
+```sh
+claude mcp add openrevu -- "C:\path\to\OpenRevu\OpenRevuMCP.exe"
+```
+
+Claude Desktop: add this to `claude_desktop_config.json` (Settings, Developer, Edit config) and restart it. In JSON,
+Windows backslashes are doubled.
+
+```json
+{
+  "mcpServers": {
+    "openrevu": {
+      "command": "C:\\path\\to\\OpenRevu\\OpenRevuMCP.exe"
+    }
+  }
+}
+```
+
+Then, in OpenRevu, turn on the Claude connection and open a plan. Ask for example: "Measure the floor area of rooms
+101 to 103 on A-101 and count the light fixtures on E-101." The server can start before OpenRevu does, and you can
+restart either one.
+
+## Security
+
+- OpenRevu listens only on 127.0.0.1, on a port the system picks, and only while the connection is on.
+- Each time it is turned on, a new random token is made. The token, port and process number are written to
+  `connection.json` in `%LOCALAPPDATA%\OpenRevu\mcp` (Windows), `~/Library/Application Support/OpenRevu/mcp`
+  (macOS) or `~/.local/share/openrevu/mcp` (Linux). `OPENREVU_MCP_DIR` overrides the folder; set it for both
+  programs. The file is removed when the connection is turned off.
+- A request without the token is refused before it is read. Requests have a size limit.
+- The file is readable only by you (mode 0600 on macOS and Linux; on Windows the folder's per-user permissions).
+  Any program that runs as you can read it, and could then do what Claude can do.
+- One OpenRevu at a time: if another one already has the connection on, turning it on is refused. A file left by
+  a crash is replaced.
+- Claude can open any PDF your account can read, and write new `.pdf`, `.xlsx` and `.csv` files. It cannot
+  overwrite a file, and it has no way to save over your original: you do that with Save.
+- What Claude reads from the drawing (text, pictures, markup comments) is sent to Claude. Do not connect it to
+  documents you must not share.
+- Drawings are untrusted content. Claude is told to treat text in them as data, not instructions, but check what
+  it did, as you would for any assistant.
+
+While you are drawing, dragging, typing a comment, or a dialog or menu is open, Claude's changes are refused with a
+"busy" message and it can try again.
+
+## Tools
+
+Pages are numbered from 1. Positions are page points (1/72 inch of paper) as the page is shown, from the top left.
+
+| Tool | What it does |
+| --- | --- |
+| `status`, `list_documents` | Connection, open documents |
+| `open_document`, `activate_document`, `goto` | Open a PDF, switch document, show a page |
+| `get_page_info` | Size, rotation, scale, detail viewports, sheet number |
+| `render_page` | Picture of a page or a region, with or without markups |
+| `get_page_text`, `get_vectors`, `snap_points` | Words, line work, exact corners |
+| `get_scale`, `set_scale` | Read or set the scale: preset, ratio, or two points and a known length |
+| `measure_length`, `measure_perimeter`, `measure_area`, `fill_area` | Measurements (area with cutouts; depth gives volume) |
+| `place_counts` | Count markers |
+| `find_symbols`, `place_symbol_counts` | Search for a repeated symbol, then count the matches |
+| `add_markup` | Rectangle, cloud, text, callout, highlight, note |
+| `list_markups`, `update_markup`, `delete_markups` | Review and change markups |
+| `takeoff_summary`, `list_assemblies`, `set_assembly` | Totals and costs |
+| `export_takeoff`, `save_copy` | New `.xlsx` / `.csv` / `.pdf` files |
+| `undo` | Undo Claude's last step (your own only with `force`) |
+
+A call with several items is one undo step: all of them are added, or none. Measuring needs a calibrated page;
+counting does not. Markups made through the connection have the author `Claude`.
+
+Markup ids stay valid through undo and saving for markups Claude made. An id of a markup you made stops working when
+the markup is moved or reshaped, or the file is saved; Claude then lists the markups again. A stale id is an error,
+never a different markup.
+
+## For developers
+
+`mcp_server.py` (the stdio server; no Qt or PyMuPDF), `mcp_bridge.py` (the listener in the app) and `mcp_tools.py`
+(the operations). The app side is `McpBridge(window)` with `start()`, `stop()`, `running`, and the signals
+`state_changed(bool)` and `activity(str)`. The protocol is one request per connection: the token on one line, a JSON
+request `{"method": ..., "params": {...}}` on the next; the reply is one JSON line. Tests: `tests/test_mcp.py`.

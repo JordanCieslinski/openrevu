@@ -28,6 +28,7 @@ def test_actions_zips(tmp_path):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as payload:
             payload.writestr("OpenRevu/" + binary, b"binary")
+            payload.writestr("OpenRevu/" + binary.replace("Revu", "RevuMCP"), b"server")
             payload.writestr("OpenRevu/_internal/library", b"runtime")
         with zipfile.ZipFile(downloads / f"OpenRevu-{system}.zip", "w") as wrapper:
             wrapper.writestr(f"OpenRevu-1.2.3-{system}.zip", buf.getvalue())
@@ -37,11 +38,14 @@ def test_actions_zips(tmp_path):
         exe = plistlib.loads(app.read(base + "Info.plist"))["CFBundleExecutable"]
         assert (app.getinfo(base + "MacOS/" + exe).external_attr >> 16) & 0o111
         assert app.read(base + "Frameworks/library") == b"runtime"
+        assert app.read(base + "MacOS/OpenRevuMCP") == b"server"
+        assert (app.getinfo(base + "MacOS/OpenRevuMCP").external_attr >> 16) & 0o111
     with zipfile.ZipFile(out / "OpenRevu-1.2.3-Windows-Install.zip") as win:
         cmd = win.read("Install.cmd")
         assert b"@VERSION@" not in cmd and b"1.2.3" in cmd
         assert b"CreateShortcut" in cmd and b"Bypass" not in cmd
         assert win.read("OpenRevu/OpenRevu.exe") == b"binary"
+        assert win.read("OpenRevu/OpenRevuMCP.exe") == b"server"
     make(downloads, ok=False)  # never overwrite
 
 

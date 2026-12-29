@@ -1,6 +1,6 @@
 # Desktop packages
 
-Build on each target OS using the release workflow's `pip install ".[fill]" pyinstaller`
+Build on each target OS using the release workflow's `pip install ".[fill,mcp]" pyinstaller`
 and `pyinstaller --noconfirm packaging/openrevu.spec`. The desktop build includes cryptography and pyHanko. Run the built executable with `--selftest`.
 
 ## Windows Setup

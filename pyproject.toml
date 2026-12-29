@@ -15,11 +15,13 @@ dependencies = ["pymupdf==1.26.5", "PyQt5>=5.15", "numpy", "cryptography>=42"]
 sign = ["pyhanko>=0.25"]
 fill = ["numpy", "scipy", "pyhanko>=0.25"]
 ocr = []  # needs the system tesseract binary
-test = ["pytest", "pyhanko>=0.25", "cryptography", "numpy", "scipy"]
+mcp = ["mcp>=2.4,<3"]  # for openrevu-mcp, the server Claude starts
+test = ["pytest", "pyhanko>=0.25", "cryptography", "numpy", "scipy", "mcp>=2.4,<3"]
 
 [project.scripts]
 openrevu = "openrevu.gui:main"
 openrevu-cli = "openrevu.cli:main"
+openrevu-mcp = "openrevu.mcp_server:main"
 
 [tool.setuptools]
 packages = ["openrevu"]
