@@ -585,6 +585,45 @@ def _cloud_part(m, t):
     return type(m)(a, m.page_no, m._page, m.d)
 
 
+def cloud_part(m, t):
+    """The "cloudbox", "leader" or "cloudplus" Markup of the grouped Cloud+ that `m` belongs to, or None."""
+    spec = read(m.d.doc, m.xref)
+    if spec and spec["t"] in ("cloudplus", "cloudbox", "leader"):
+        return _cloud_part(m, t)
+    return None
+
+
+def whole(m):
+    """The markup that stands for `m`: the cloud of a grouped Cloud+, otherwise `m` itself."""
+    return cloud_part(m, "cloudplus") or m
+
+
+def without_parts(markups):
+    """`markups` without the text box and leader of each Cloud+ whose cloud is among them: one entry per Cloud+."""
+    found, clouds = [], set()
+    for m in markups:
+        spec = read(m.d.doc, m.xref)
+        t = spec and spec["t"]
+        key = (m.page_no, group_id(m)) if t in ("cloudplus", "cloudbox", "leader") else None
+        if key and key[1] is None:
+            key = None
+        if key and t == "cloudplus":
+            clouds.add(key)
+        found.append((m, None if t == "cloudplus" else key))
+    return [m for m, key in found if key is None or key not in clouds]
+
+
+def near_dimension(m, point, tol=4):
+    """False only for a dimension whose line is well away from `point`: a slanted one has a large empty box."""
+    if m.kind != "Line":
+        return True
+    spec = read(m.d.doc, m.xref)
+    if not spec or spec["t"] != "dimension":
+        return True
+    pts = m.points()
+    return len(pts) < 2 or _near(point, [pts[0], pts[-1]], tol + spec["size"])
+
+
 def sync_text(m):
     """A Cloud+ shows one text in its box and as the cloud's comment."""
     spec = read(m.d.doc, m.xref)

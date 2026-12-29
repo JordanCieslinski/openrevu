@@ -119,10 +119,10 @@ def test_placement_failure_rolls_back_parent_and_label(chest, monkeypatch):
 
 def test_reject_non_tools_and_invalid_geometry(chest):
     src = sheet()
-    src.add_stamp(0, (0, 0, 100, 50))
+    src.mark_redaction(0, (0, 0, 100, 50))
     src.add_length(0, [(0, 0), (50, 50)])
-    stamp, length, label = src.markups(include_children=True)
-    for unsupported in (stamp, label):
+    redaction, length, label = src.markups(include_children=True)
+    for unsupported in (redaction, label):
         assert not chest.can_add(unsupported)
         with pytest.raises(ValueError):
             chest.add('bad', unsupported)

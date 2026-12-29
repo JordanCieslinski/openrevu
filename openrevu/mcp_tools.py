@@ -16,7 +16,7 @@ import tempfile
 import pymupdf as fitz
 from PyQt5 import QtCore, QtWidgets as W
 
-from . import __version__, scale_setup, takeoff_model, visual_match
+from . import __version__, markup_shapes, scale_setup, takeoff_model, visual_match
 from ._util import undo_step
 from .canvas import Canvas
 from .core import STATUSES, UNITS, Document, Scale, _xget
@@ -284,7 +284,9 @@ class Tools:
         if any(cv._mode for cv in canvases):
             return "the user is dragging"
         if write:
-            if any(cv._start is not None or cv._pts for cv in canvases):
+            if any(cv.text_editor for cv in canvases):
+                return "the user is typing the text of a markup"
+            if any(cv.drawing() for cv in canvases):
                 return "the user is drawing a markup"
             if any(cv.forms.editing for cv in canvases):
                 return "the user is filling in a form field"
@@ -873,9 +875,9 @@ class Tools:
             if status is not None:
                 m.set_status(status)
             if col is not None:
+                m.check_unlocked()
                 if m.kind == "FreeText":
-                    m.d.checkpoint()
-                    m.annot.update(text_color=col)
+                    m.set_colors(stroke=col)
                 else:
                     filled = m.annot.colors.get("fill")
                     m.set_colors(stroke=col, fill=col if filled else None)
@@ -892,7 +894,13 @@ class Tools:
         ids = list(dict.fromkeys(string(i, "markup id", 100) for i in listing(ids, "ids", 1, 1000)))
         cv, found = self._resolve(ids)
         doc = cv.doc
-        self._write(cv, lambda: [doc.delete(m) for m in found], reload=True)
+        whole = {}                                   # a Cloud+ is one markup: any part deletes all three
+        for m in found:
+            parts = [markup_shapes.cloud_part(m, t) for t in ("cloudplus", "cloudbox", "leader")]
+            whole.update({(p.page_no, p.xref): p for p in [m, *parts] if p is not None})
+        if any(map(markup_shapes.is_locked, whole.values())):
+            raise Refused("a markup is locked; nothing was deleted")
+        self._write(cv, lambda: [doc.delete(m) for m in whole.values()], reload=True)
         return {"document": doc_id(doc), "deleted": len(found)}
 
     # ---------- takeoff ----------

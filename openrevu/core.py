@@ -1352,6 +1352,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         """Topmost markup on page whose bounds contain the point (for selection)."""
         pt = fitz.Point(point)
         hits = [m for m in self.markups(page_no=pno) if (m.rect + (-tol, -tol, tol, tol)).contains(pt)]
+        hits = [m for m in hits if markup_shapes.near_dimension(m, point, tol)]
         # Space boundaries often enclose the whole drawing. Prefer the markup inside.
         for m in reversed(hits):
             if not _xget(self.doc, m.xref, 'OR_Space'):
@@ -1396,7 +1397,7 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
             w = csv.writer(f)
             w.writerow(["page", "type", "subject", "author", "status", "comment", "replies", "measure", "value", "unit"]
                        + [c["name"] for c in self.columns])
-            for m in self.markups():
+            for m in markup_shapes.without_parts(self.markups()):
                 r = m.measurement()
                 cv = values(m)
                 w.writerow([m.page_no + 1, m.kind, m.subject, m.author, m.status, m.comment,

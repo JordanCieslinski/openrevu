@@ -14,6 +14,8 @@ from . import __version__
 from .glass import BUTTON, GlassOverlay, RailBar, add_glass_action, pref_on, round_menu  # noqa: F401  (add_glass_action re-exported)
 from .appearance import HistoryCanvas as Canvas, install, prepare, tool_icon
 from .icons import MEASURE_TOOLS
+from . import markup_shapes as ms
+from ._util import undo_step
 from .core import STATUSES, Document
 from .gui_ops import ERRORS, FIELD_LABELS, DocumentOps, FormOps, parse_pages, plain  # noqa: F401
 from .filesafety import same_file
@@ -26,23 +28,28 @@ from .reference import toggle_reference
 from .projects import open_project
 from .peer_ui import open_review
 from .visual_search import start_search
-from .toolchest import ToolChest
+from .toolchest import ToolChest, snapshot
 
 # tool groups shown as drop-down buttons (each remembers the last tool you used)
 TOOL_GROUPS = {
-    "Shapes": ["Rectangle", "Ellipse", "Line", "Arrow", "Polyline", "Cloud", "Pen"],
-    "Text & Review": ["Text", "Callout", "Note", "Highlight", "Underline", "Strikeout", "Squiggly"],
+    "Shapes": ["Rectangle", "Ellipse", "Line", "Arrow", "Polyline", "Polygon", "Arc", "Cloud", "PolyCloud",
+               "CloudPlus", "Dimension", "Pen", "Eraser", "Painter"],
+    "Text & Review": ["Text", "Callout", "Note", "Highlight", "Highlighter", "Underline", "Strikeout", "Squiggly"],
     "Stamp & Sign": ["Stamp", "Signature", "Redact"],
     "Insert": ["Image", "Snapshot", "CopyText", "Link"],
     "Measure": ["Calibrate", "Length", "Perimeter", "Area", "Fill", "RectArea", "EllipseArea", "Volume",
                 "Diameter", "Angle", "Count", "Viewport"],
 }
 LABELS = {"CopyText": "Copy text", "RectArea": "Rectangle area", "EllipseArea": "Ellipse area", "Fill": "Fill (room area)",
-          "Calibrate": "Calibrate scale", "Length": "Length", "Viewport": "Viewport scale"}
+          "Calibrate": "Calibrate scale", "Length": "Length", "Viewport": "Viewport scale",
+          "PolyCloud": "Cloud polygon", "CloudPlus": "Cloud+", "Highlighter": "Freehand highlighter",
+          "Painter": "Format painter"}
 SHORTCUTS = {"Select": "V", "Pan": "H", "Rectangle": "R", "Ellipse": "E", "Line": "L", "Arrow": "A",
              "Polyline": "Y", "Cloud": "C", "Pen": "P", "Text": "T", "Callout": "O", "Note": "N",
-             "Highlight": "I", "Stamp": "S", "Length": "M", "Count": "K", "Fill": "F"}
-PERSISTENT_TOOLS = {"Count"}  # these stay active after each placement
+             "Highlight": "I", "Stamp": "S", "Length": "M", "Count": "K", "Fill": "F",
+             "Polygon": "Shift+P", "Arc": "Shift+C", "Dimension": "Shift+L", "CloudPlus": "Shift+K",
+             "Highlighter": "Shift+I", "Eraser": "Shift+E", "Painter": "Shift+F"}
+PERSISTENT_TOOLS = {"Count", "Eraser", "Painter"}  # these stay active after each placement
 MANAGE_STAMPS = "Manage stamps…"
 STAMPS = ["APPROVED", "REVIEWED", "REJECTED", "DRAFT", "FOR CONSTRUCTION", "VOID", "AS BUILT", "CONFIDENTIAL"]
 ZOOMS = [25, 50, 75, 100, 125, 150, 200, 300, 400]
@@ -55,6 +62,14 @@ TOOL_HINTS = {
     "Area": "Click each corner. Double-click to finish.",
     "Volume": "Click each corner. Double-click to finish. The volume uses the Depth value.",
     "Polyline": "Click each point. Double-click to finish.",
+    "Polygon": "Click each corner. Double-click or press Enter to close.",
+    "PolyCloud": "Click each corner. Double-click or press Enter to close.",
+    "CloudPlus": "Click each corner, double-click or press Enter, drag the text box, then type.",
+    "Arc": "Click the start, the end, then a point on the curve.",
+    "Dimension": "Drag, or click both ends, then type the text. Enter finishes.",
+    "Highlighter": "Drag to highlight freehand.",
+    "Eraser": "Drag over pen or highlighter lines. Esc ends.",
+    "Painter": "Click the markup to copy from, then each markup to change. Esc ends.",
     "Angle": "Click three points. The second point is the vertex.",
     "Fill": "Click inside a closed room. Columns are subtracted.",
     "Viewport": "Drag a region that has its own scale, then enter the ratio (paper inches : real length : unit).",
@@ -410,6 +425,8 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
     def commit_form(self, cv=None) -> bool:
         """Write a form value that is still being typed. False (and a message) if it was refused: do not go on."""
         cv = cv or self.cv
+        if cv is not None:
+            cv.commit_text()
         if cv is None or cv.forms.commit():
             return True
         W.QMessageBox.warning(self, "Form field", plain(cv.last_form_error or "That value was not accepted."))
@@ -627,6 +644,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         pl.addRow(self.p_custom_form)
         for lbl, w in (("Replies", self.p_replies), ("", self.p_reply)):
             pl.addRow(lbl, w)
+        self._build_shape_props(pl)
         self.p_subject.editingFinished.connect(lambda: self._prop(lambda m: m.set_subject(self.p_subject.text())))
         self.p_comment.installEventFilter(self)
         self.p_status.activated.connect(lambda i: self._prop(lambda m: m.set_status(STATUSES[i])))
@@ -719,6 +737,154 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         self.resizeDocks([self.left_dock, self.right_dock], [230, 290], QtCore.Qt.Horizontal)
         self.resizeDocks([self.d_markups], [160], QtCore.Qt.Vertical)      # about three rows
 
+    def _build_shape_props(self, pl):
+        """Hatch, text format, order and lock rows. Only those that apply are put into the form, above Replies:
+        a QFormLayout keeps the spacing of a hidden row."""
+        def row(*widgets):
+            box = W.QWidget()
+            line = W.QHBoxLayout(box)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(4)
+            for w, stretch in widgets:
+                line.addWidget(w, stretch)
+            return box
+
+        def toggle(text, tip, key, font):
+            b = W.QToolButton(text=text, checkable=True)
+            b.setToolTip(tip)
+            b.setAccessibleName(tip)
+            f = b.font()
+            getattr(f, font)(True)
+            b.setFont(f)
+            b.setMinimumWidth(28)
+            b.clicked.connect(lambda on: self.format_selection(**{key: on}))
+            return b
+
+        self.p_hatch = W.QComboBox()
+        for name in (None, *ms.HATCHES):
+            self.p_hatch.addItem(name.capitalize() if name else "None", name)
+        self.p_hatch.activated.connect(lambda i: self.set_hatch(self.p_hatch.itemData(i)))
+        self.p_font = W.QComboBox()
+        for key, label in markup_style.FONT_LABELS.items():
+            self.p_font.addItem(label, key)
+        self.p_font.activated.connect(lambda i: self.format_selection(font=self.p_font.itemData(i)))
+        self.p_size = W.QDoubleSpinBox(minimum=1, maximum=288, decimals=1, suffix=" pt")
+        self.p_size.setKeyboardTracking(False)
+        self.p_size.setAccessibleName("Text size")
+        self.p_size.valueChanged.connect(lambda v: self.format_selection(size=v))
+        self.p_bold = toggle("B", "Bold", "bold", "setBold")
+        self.p_italic = toggle("I", "Italic", "italic", "setItalic")
+        self.p_italic.setStyleSheet('font-family: "Times New Roman", serif')     # a bare slanted stroke reads as "/"
+        self.p_align = W.QComboBox()
+        for name in ms.ALIGN:
+            self.p_align.addItem(name.capitalize(), name)
+        self.p_align.setAccessibleName("Text alignment")
+        self.p_align.activated.connect(lambda i: self.format_selection(align=self.p_align.itemData(i)))
+        self.p_front, self.p_back = W.QPushButton("To front"), W.QPushButton("To back")
+        self.p_front.clicked.connect(lambda: self.reorder_selection(True))
+        self.p_back.clicked.connect(lambda: self.reorder_selection(False))
+        self.p_locked = W.QCheckBox("Locked")
+        self.p_locked.clicked.connect(self.lock_selection)
+        self.p_text_row = row((self.p_bold, 0), (self.p_italic, 0), (self.p_align, 1))
+        self.p_order_row = row((self.p_front, 1), (self.p_back, 1))
+        self.p_form, self._shape_shown = pl, []
+        self._shape_rows = [(W.QLabel(label), w) for label, w in
+                            (("Hatch", self.p_hatch), ("Font", self.p_font), ("Size", self.p_size),
+                             ("Style", self.p_text_row), ("Order", self.p_order_row), ("", self.p_locked))]
+        for pair in self._shape_rows:
+            for w in pair:
+                w.setParent(self.p_replies.parentWidget())
+                w.hide()
+
+    def _show_shape_rows(self, wanted):
+        if wanted == self._shape_shown:
+            return
+        for label, w in self._shape_rows:
+            if w in self._shape_shown:
+                self.p_form.takeRow(w)
+                label.hide()
+                w.hide()
+        at = self.p_form.getWidgetPosition(self.p_replies)[0]
+        for label, w in self._shape_rows:
+            if w in wanted:
+                self.p_form.insertRow(at, label, w)
+                label.show()
+                w.show()
+                at += 1
+        self._shape_shown = wanted
+
+    def _load_shape_props(self, m):
+        try:
+            hatch = m is not None and ms.can_hatch(m)
+            fmt = m is not None and markup_style.text_formats(m)
+            wanted = [self.p_hatch] if hatch else []
+            if fmt:
+                wanted += [self.p_font, self.p_size, self.p_text_row]
+            if m is not None:
+                wanted += [self.p_order_row, self.p_locked]
+            self._show_shape_rows(wanted)
+            if hatch:
+                self.p_hatch.setCurrentIndex(self.p_hatch.findData((ms.hatch_of(m) or {}).get("pattern")))
+            if fmt:
+                self.p_size.blockSignals(True)
+                self.p_font.setCurrentIndex(self.p_font.findData(fmt["font"]))
+                self.p_size.setValue(fmt["size"])
+                self.p_size.blockSignals(False)
+                self.p_bold.setChecked(fmt["bold"])
+                self.p_italic.setChecked(fmt["italic"])
+                self.p_align.setVisible("align" in fmt)
+                if "align" in fmt:
+                    self.p_align.setCurrentIndex(self.p_align.findData(fmt["align"]))
+            if m is not None:
+                self.p_locked.setChecked(ms.is_locked(m))
+        except (RuntimeError, ValueError):      # a stale handle: the selection is about to be refreshed
+            pass
+
+    # ---------- hatch, text format, order, lock, format painter ----------
+    def set_hatch(self, pattern):
+        def apply(m):
+            old = ms.hatch_of(m) or {}
+            ms.set_hatch(m, pattern, **{k: old[k] for k in ("color", "spacing", "width") if pattern and k in old})
+        self._prop(apply)
+
+    def format_selection(self, **kw):
+        self._prop(lambda m: ms.format_text(m, **kw))
+
+    def reorder_selection(self, front):
+        if not (self.cv and self.cv.selection and self.commit_form()):
+            return
+        keys = [(m.page_no, m.xref) for m in self.cv.selection]
+        try:
+            (ms.bring_to_front if front else ms.send_to_back)(self.doc, self.cv.selection)
+        except ERRORS as e:
+            self.statusBar().showMessage(str(e))
+        self.cv.reselect(keys)                  # reordering reloads the document: old handles are stale
+        self._after_change()
+
+    def lock_selection(self, locked):
+        if not (self.cv and self.cv.selection and self.commit_form()):
+            return
+        items = self.cv.selection
+        try:
+            with undo_step(self.doc):
+                for m in items:
+                    ms.set_locked(m, locked)
+        except ERRORS as e:
+            self.statusBar().showMessage(str(e))
+            return self.cv.reload()
+        self.cv.invalidate([items[0].page_no])
+        self._after_change()
+        self.statusBar().showMessage("Locked." if locked else "Unlocked.")
+
+    def start_painter(self):
+        """Format painter; the selected markup, if there is one, is the one to copy from."""
+        if not self._need_doc():
+            return
+        source = self._selected()
+        self.set_tool("Painter")
+        if source is not None:
+            self.cv.paint_from(source)
+
     def show_panel(self, name: str):
         """Bring a panel to the front: Thumbnails, Bookmarks, Search, Layers, Properties, Tool Chest, Measurements."""
         for tabs, dock in ((self.left_tabs, self.left_dock), (self.right_tabs, self.right_dock)):
@@ -782,6 +948,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         self._act(e, "Paste markup", self.paste_markup, "Ctrl+V")
         self._act(e, "Duplicate markup", self.duplicate_selected, "Ctrl+D", tool_icon("duplicate"))
         self._act(e, "Delete markup", self.delete_selected, "Delete", tool_icon("delete"))
+        self._act(e, "Format painter", self.start_painter, icon=tool_icon("Painter"))
         e.addSeparator()
         self._act(e, "Find…", lambda: (self.show_panel("Search"), self.search_edit.setFocus()), "Ctrl+F", tool_icon("search"))
         self._act(e, "Next result", self.next_hit, "F3")
@@ -1198,6 +1365,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         cv.page_changed.connect(lambda _i: self._update_status_widgets())
         cv.zoom_changed.connect(lambda _z: self._update_status_widgets())
         cv.tool_done.connect(self._tool_done)
+        cv.tool_ended.connect(lambda: self.set_tool("Select"))
         cv.context_requested.connect(self._canvas_menu)
         cv.form_changed.connect(lambda c=cv: self._form_filled(c))
         cv.field_mode_changed.connect(self._sync_field_actions)
@@ -1390,6 +1558,8 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
 
     # ---------- tools & the Properties toolbar ----------
     def set_tool(self, name, announce=True):
+        if self.cv:
+            self.cv.commit_text(keep_tool=True)
         if name in self.tool_actions:
             self.tool_actions[name].setChecked(True)
         grp = self.tool_to_group.get(name)
@@ -1435,7 +1605,8 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
     def _set_stroke(self, rgb):
         """Selected markup if there is one, otherwise the default for new markups."""
         if self._selected() is not None:
-            self._prop(lambda m: m.set_colors(stroke=rgb))
+            if not self._prop(lambda m: m.set_colors(stroke=rgb)):
+                return
         else:
             self.color = rgb
             self._each_canvas("color", rgb)
@@ -1443,8 +1614,8 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
 
     def _set_fill(self, rgb):
         if self._selected() is not None:
-            if rgb is not None:
-                self._prop(lambda m: m.set_colors(fill=rgb))
+            if rgb is None or not self._prop(lambda m: m.set_colors(fill=rgb)):
+                return
         else:
             self.fill_color = rgb
             self._each_canvas("fill", rgb)
@@ -1463,6 +1634,9 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
     def _tab_changed(self, _i):
         old, cv = self._shown_cv, self.cv
         if old is not cv and old is not None and not sip.isdeleted(old) and self.tabs.indexOf(old) >= 0:
+            if old.commit_text(keep_tool=True) and old.doc.modified:
+                i = self.tabs.indexOf(old)
+                self.tabs.setTabText(i, "*" + self.tabs.tabText(i).lstrip("*"))
             if not old.forms.commit():          # stay with the field whose value was refused
                 self.tabs.setCurrentWidget(old)
                 self.commit_form(old)
@@ -1718,7 +1892,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         if d:
             q, st = self.mk_filter.text().lower(), self.mk_status.currentIndex()
             totals, groups = {}, {}
-            for m in markups:
+            for m in ms.without_parts(markups):
                 r = m.measurement()
                 if r:
                     kind, value, unit = r
@@ -1951,6 +2125,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
             self._paint_swatch(self.btn_fill, self.fill_color)
             self.w_width.setValue(self.cv.width if self.cv else 1.5)
             self.w_opacity.setValue(self.cv.opacity if self.cv else 1.0)
+        self._load_shape_props(m)
         self._busy = False
         for w in panel + (self.w_width, self.w_opacity):
             w.blockSignals(False)
@@ -1968,6 +2143,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
             return self._load_props()          # put the stored value back into the field that was refused
         self.cv.invalidate([m.page_no])
         self._after_change()
+        return True
 
     def _rebuild_custom_fields(self):
         """One editor per custom column in the Properties panel. Rebuilt only when the columns change."""
@@ -2100,17 +2276,22 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
             self._after_change()
 
     # ---------- edit ----------
+    def _reload_history(self):
+        painter = self.cv._painter                 # the format painter keeps its source across Undo
+        self.cv.reload(); self._after_change(); self.refresh_thumbs(); self.refresh_toc(); self.refresh_layers()
+        self.cv._painter = painter
+
     def undo(self):
         if self._need_doc():
             if self.doc.undo():
-                self.cv.reload(); self._after_change(); self.refresh_thumbs(); self.refresh_toc(); self.refresh_layers()
+                self._reload_history()
             else:
                 self.statusBar().showMessage("Nothing to undo.")
 
     def redo(self):
         if self._need_doc():
             if self.doc.redo():
-                self.cv.reload(); self._after_change(); self.refresh_thumbs(); self.refresh_toc(); self.refresh_layers()
+                self._reload_history()
             else:
                 self.statusBar().showMessage("Nothing to redo.")
 
@@ -2118,19 +2299,18 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
         m = self._selected()
         if m is None:
             return False
-        if not m.can_copy:
-            self.statusBar().showMessage(f"A {m.subject or m.kind} markup cannot be copied. Place a new one instead.")
-            return False
         try:
-            self.clipboard = m.to_dict()
-        except ERRORS as e:
-            self.statusBar().showMessage(str(e))
+            self.clipboard = snapshot(m)
+        except (*ERRORS, TypeError, OverflowError):
+            self.statusBar().showMessage(f"A {m.subject or m.kind} markup cannot be copied. Place a new one instead.")
             return False
         return True
 
     def cut_markup(self):
-        if self.cv and len(self.cv.selection) > 1:
+        if self.cv and len(self.cv.selection) > 1 and not self.cv.single_markup():
             return self.statusBar().showMessage("Select a single markup to cut.")
+        if self.cv and self.cv.selected and ms.is_locked(self.cv.selected):
+            return self.statusBar().showMessage(markup_style.LOCKED)
         if self.copy_markup():                  # nothing is removed that could not be copied
             self.cv.delete_selection()
 
@@ -2146,7 +2326,7 @@ class Main(DocumentOps, FormOps, W.QMainWindow):
             return
         page = self.cv.current_page() if pno is None else pno
         off = (12, 12) if pt is None else (pt[0] - self.clipboard["rect"][0], pt[1] - self.clipboard["rect"][1])
-        self._run(self.doc.add_from_dict, page, self.clipboard, off, msg="Pasted")
+        self._run(ms.paste_markup, self.doc, page, self.clipboard, off, msg="Pasted")
 
     def delete_selected(self):
         if self.cv and self.cv.field_mode:

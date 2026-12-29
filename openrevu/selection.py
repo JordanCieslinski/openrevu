@@ -4,8 +4,9 @@ from uuid import uuid4
 
 import pymupdf as fitz
 
+from . import markup_shapes
 from ._util import undo_step
-from .geometry import vertex_action, write_vertices
+from .geometry import vertex_action
 
 GROUP_KEY = 'OpenRevuGroup'
 
@@ -21,10 +22,36 @@ class SelectionOps:
         """Primary markup used by the existing properties and review panels."""
         return self.selection[-1] if self.selection else None
 
+    @staticmethod
+    def _primary_last(items):
+        """A Cloud+ is edited through its cloud: if its box or leader is primary, make the cloud primary."""
+        items = list(items)
+        if items:
+            cloud = markup_shapes.whole(items[-1])
+            if cloud.xref != items[-1].xref:
+                items = [m for m in items if m.xref != cloud.xref] + [cloud]
+        return tuple(items)
+
+    def single_markup(self) -> bool:
+        """One markup is selected: a plain one, or all the parts of one Cloud+."""
+        if len(self.selection) < 2:
+            return bool(self.selection)
+        parts = markup_shapes.cloud_part(self.selected, "cloudbox")
+        return bool(parts) and len(markup_shapes.without_parts(self.selection)) == 1
+
     def _set_selection(self, items):
-        self.selection = tuple(items)
+        self.selection = self._primary_last(items)
         self._draw_selection()
         self.selection_changed.emit()
+
+    def reselect(self, keys):
+        """Draw the pages again and select the (page, xref) pairs, after the document was reloaded."""
+        self.selection = ()
+        self.invalidate()
+        found = {}
+        for pno in {pno for pno, _ in keys}:
+            found.update({(pno, m.xref): m for m in self._page_markups(pno)})
+        self._set_selection([found[k] for k in keys if k in found])
 
     def _page_markups(self, pno):
         return self.doc.markups(page_no=pno)
@@ -57,11 +84,15 @@ class SelectionOps:
         groups = {group_id(m) for m in items if m.xref in chosen} - {None}
         self._set_selection([m for m in items if m.xref in chosen or group_id(m) in groups])
 
-    def _edit_selection(self, operation, *, deleting=False):
+    def _edit_selection(self, operation, *, deleting=False, items=None):
         if not self.selection:
             return False
-        items = self.selection
+        items = self.selection if items is None else items
         pno = items[0].page_no
+        if any(map(markup_shapes.is_locked, items)):       # before the step, so that nothing is reloaded
+            self.status.emit('This markup is locked. Unlock it first.')
+            self._draw_selection()
+            return False
         if deleting:
             self._set_selection([])
         try:
@@ -84,12 +115,22 @@ class SelectionOps:
     def group_selection(self):
         if len(self.selection) < 2:
             return self.status.emit('Select at least two markups on the same page.')
+        if sum(bool(markup_shapes.cloud_part(m, "cloudbox")) and markup_shapes.whole(m).xref == m.xref
+               for m in self.selection) > 1:
+            return self.status.emit('Two Cloud+ markups cannot be in one group.')
         group = f'({uuid4().hex})'
         self._edit_selection(lambda m: self.doc.doc.xref_set_key(m.xref, GROUP_KEY, group))
 
     def ungroup_selection(self):
-        if any(map(group_id, self.selection)):
-            self._edit_selection(lambda m: self.doc.doc.xref_set_key(m.xref, GROUP_KEY, 'null'))
+        if self._can_ungroup():
+            # the parts of a Cloud+ are one markup: they leave the group together
+            keep = {m.xref: f'({uuid4().hex})' for m in self.selection if markup_shapes.cloud_part(m, "cloudbox")
+                    and markup_shapes.whole(m).xref == m.xref}
+            group = {m.xref: keep.get(markup_shapes.whole(m).xref, 'null') for m in self.selection}
+            self._edit_selection(lambda m: self.doc.doc.xref_set_key(m.xref, GROUP_KEY, group[m.xref]))
+
+    def _can_ungroup(self) -> bool:
+        return any(map(group_id, self.selection)) and not (len(self.selection) > 1 and self.single_markup())
 
     def move_selection(self, dx, dy):
         return self._edit_selection(lambda m: m.move(dx, dy))
@@ -133,8 +174,8 @@ class SelectionOps:
         self._edit_selection(move)
 
     def set_vertices(self, points):
-        if len(self.selection) == 1:
-            return self._edit_selection(lambda m: write_vertices(m, list(points)))
+        if self.single_markup():
+            return self._edit_selection(lambda m: m.reshape(points), items=[self.selected])
 
     def _apply_vertex_action(self, action):
         _, i, point = action
@@ -149,15 +190,15 @@ class SelectionOps:
         """Append canvas actions to the host's markup context menu."""
         if not self.selection:
             return
-        if len(self.selection) == 1 and pt is not None:
+        if self.single_markup() and pt is not None:
             action = vertex_action(self.selected, pt, 8 / self.zoom)
             if action:
                 menu.addAction(action[0], lambda: self._apply_vertex_action(action))
-        if len(self.selection) > 1:
+        if len(self.selection) > 1 and not self.single_markup():
             menu.addAction('Group\tCtrl+G', self.group_selection)
             sub = menu.addMenu('Align / distribute')
             for direction in ('left', 'right', 'top', 'bottom', 'horizontal', 'vertical'):
                 label = ('Distribute ' if direction in ('horizontal', 'vertical') else 'Align ') + direction
                 sub.addAction(label, lambda checked=False, d=direction: self.align_selection(d))
-        if any(map(group_id, self.selection)):
+        if self._can_ungroup():
             menu.addAction('Ungroup\tCtrl+Shift+G', self.ungroup_selection)

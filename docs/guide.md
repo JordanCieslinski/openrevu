@@ -164,7 +164,25 @@ Press **Ctrl+Z** to undo and **Ctrl+Y** to redo. OpenRevu keeps the last 30 step
 | A | Arrow | M | Length |
 | Y | Polyline | K | Count |
 | C | Cloud | F | Room fill |
-| P | Pen | | |
+| P | Pen | Shift+P | Polygon |
+| Shift+C | Arc | Shift+K | Cloud+ |
+| Shift+L | Dimension | Shift+I | Freehand highlighter |
+| Shift+E | Eraser | Shift+F | Format painter |
+
+**Cloud polygon** has no key. It is in the **Shapes** group.
+
+### Shapes, text and order
+
+- **Polygon** and **Cloud polygon**: click each corner. Double-click or press **Enter** to close.
+- **Arc**: click the start, the end, then a point on the curve.
+- **Dimension**: drag, or click both ends. Type the text and press **Enter**. The text is what you type. It is not measured.
+- **Cloud+**: draw the outline like a cloud polygon, drag the text box, then type. **Ctrl+Enter** or a click elsewhere finishes. The Markups List and the CSV export show it as one item.
+- **Freehand highlighter**: drag. **Eraser**: drag over pen or highlighter lines. It does not erase other markups.
+- **Format painter**: click the markup to copy from, then each markup to change.
+- **Esc** cancels a shape that you are drawing, and ends the eraser and the format painter.
+- Double-click a text box, a dimension or a Cloud+ with **Select** to edit its text.
+- Right-click a markup, or use the **Properties** panel, for **Hatch** (preset patterns on rectangles, ellipses and polygons), **Text format** (Helvetica, Times or Courier, bold, italic, alignment), **Bring to front**, **Send to back** and **Lock**. Which entries appear depends on the markup.
+- A locked markup cannot be moved, changed or deleted until you unlock it. A lock is not a protection: other programs and people can remove it.
 
 The **Insert** group has **Image**, **Snapshot** (copies a region to the clipboard as a picture),
 **Copy text** (copies the text under a region), and **Link**.
@@ -206,8 +224,11 @@ The walls must form a closed shape. If there is a gap, OpenRevu shows an error.
 
 ### Markup
 
-- Rectangle, ellipse, line, arrow, polyline, and revision cloud
-- Freehand pen
+- Rectangle, ellipse, line, arrow, polyline, polygon, and arc
+- Revision cloud (rectangle or polygon) and Cloud+ (cloud with a text box and leader)
+- Dimension line with typed text
+- Freehand pen, highlighter, and eraser
+- Hatch fills and format painter
 - Highlight, underline, strikeout, and squiggly underline
 - Text box, callout, and note
 - Stamps with name and date, and image stamps
@@ -223,7 +244,8 @@ Other viewers may ignore these keys. OpenRevu also reads supported rectilinear P
 ### Edit
 
 - Select, move, resize, and delete a markup
-- Copy, paste, and duplicate (shapes, lines, pens, and text boxes)
+- Cut, copy, paste, and duplicate (also highlights, stamps, and measurements)
+- Bring to front, send to back, lock, and unlock
 - Right-click menu
 - Change color, fill, width, opacity, subject, and comment in the **Properties** panel
 - Undo and redo
@@ -233,7 +255,7 @@ Other viewers may ignore these keys. OpenRevu also reads supported rectilinear P
 1. Everyone opens a byte-identical, saved PDF in OpenRevu 1.0. The host can invite seven guests on a trusted LAN or VPN. The host relays edits; no external service or account is required. Older review clients cannot join.
 2. Choose **File → Peer review**. The host picks their reachable IPv4 address, starts hosting, then copies the invitation. Share it privately. The temporary TCP port must be reachable from each guest.
 3. On each guest computer choose **Join**, paste the invitation, and click Join. Check the member count. Hide the dialog to draw; the status bar button reopens it.
-4. New shapes, clouds, ink, notes and text boxes sync, including edits, deletion, comments, author, replies and statuses. Existing annotations, measurements, groups, custom fields, stamps, spaces, highlights and document changes are not shared. Keep the review tab active and avoid changing the underlying pages. Save each copy separately.
+4. New shapes, clouds, ink, notes and text boxes sync, including edits, deletion, comments, author, replies and statuses. Hatching, cloud scallops, dimension text drawing and text formatting are not shared: the others get the plain markup. Existing annotations, measurements, groups, custom fields, stamps, spaces, text highlights and document changes are not shared. Keep the review tab active and avoid changing the underlying pages. Save each copy separately.
 5. During network loss keep the applications and review sessions open. A guest can **Reconnect** to merge offline changes. Concurrent edits to the same markup resolve as a whole by version counter, then writer ID (host wins ties); use Undo promptly to restore a replaced version. A full session (2,000 records including replies and deletions, or about 800 KB) requires starting over with one agreed saved copy. Disconnect before closing to invalidate the invitation.
 
 Transport uses ephemeral X25519, pairing-code authentication and ChaCha20-Poly1305. Anyone with the invitation can act as a peer until hosting stops. This protocol has not had an independent security audit. The PDF itself is not transmitted. Protect the invitation and your local copies.
@@ -266,7 +288,7 @@ Transport uses ephemeral X25519, pairing-code authentication and ChaCha20-Poly13
 
 ### Tool Chest
 
-Right-click a shape or measurement and select **Add to Tool Chest**. Place it later from **My Tools**. Measurement presets use the destination scale, retain compatible custom fields and preserve physical volume depth. Presets are stored in a local JSON file.
+Right-click a markup and select **Add to Tool Chest**. Shapes, text boxes, highlights, stamps and measurements can be saved, with their hatching and text format. Place it later from **My Tools**. Measurement presets use the destination scale, retain compatible custom fields and preserve physical volume depth. Presets are stored in a local JSON file.
 
 ### Sheets
 
@@ -413,7 +435,7 @@ OpenRevu has these limits:
 - Comparison works on rendered pixels and words. It does not understand the drawing. It is slow on very large sheets.
 - The **Fill** tool needs a closed boundary. A curved wall becomes many short straight segments.
 - A count marker has a fixed size. You cannot resize it.
-- Highlight, underline, strikeout and stamp markups cannot be copied or saved as tools. Measurements can be saved as tools but not copied via the clipboard.
+- Redaction marks cannot be copied or saved as tools. A stamp that is saved as a tool keeps its picture, so a dynamic stamp does not update its date.
 - Undo and redo retain up to 64 MiB of snapshot bytes per document in memory. Additional snapshots use private temporary files; large PDFs can still use significant disk space and transient memory. Protected documents retain encryption. Closing a tab releases the history.
 - Signature checks use only the certificates that you supply. OpenRevu does not use the system trust store.
   It does not check for revoked certificates.

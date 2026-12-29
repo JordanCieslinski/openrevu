@@ -270,7 +270,7 @@ def test_context_menu_actions(win, monkeypatch):
     m = w.doc.markups()[0]; w.cv.select(m)
     menu = w.build_context_menu(m)
     labels = [a.text() for a in menu.actions() if not a.isSeparator()]
-    assert labels == ["Line style…", "Properties", "Copy", "Duplicate", "Delete", "Set status", "Reply…", "Add to Tool Chest…"]
+    assert labels == ["Line style…", "Hatch", "Format painter", "Bring to front", "Send to back", "Lock", "Properties", "Copy", "Duplicate", "Delete", "Set status", "Reply…", "Add to Tool Chest…"]
     status_menu = [a for a in menu.actions() if a.text() == "Set status"][0].menu()
     [a for a in status_menu.actions() if a.text() == "Rejected"][0].trigger()
     assert w.doc.markups()[0].status == "Rejected"
@@ -300,8 +300,9 @@ def test_tool_chest_panel_activates_tools_stamps_and_saved(win, monkeypatch, tmp
     w._chest_clicked(rejected); assert w.cv.tool == "Stamp" and w.cv.stamp_text == "REJECTED"
     click(w, 0, 300, 300)
     assert any(m.comment == "REJECTED" for m in w.doc.markups())
-    # a stamp cannot be saved as a tool: the user gets a message, not a failing tool
-    w.cv.select([m for m in w.doc.markups() if m.subject == "Stamp"][0])
+    # a redaction mark cannot be saved as a tool: the user gets a message, not a failing tool
+    w.set_tool("Redact"); drag(w, 0, (100, 600), (200, 640))
+    w.cv.select([m for m in w.doc.markups() if m.kind == "Redact"][0])
     w.chest_add()
     assert "cannot be saved as a tool" in w.statusBar().currentMessage() and w.chest.items == {}
     w.copy_markup()

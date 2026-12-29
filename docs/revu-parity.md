@@ -20,17 +20,17 @@ Compare are still to be checked.
 | Rectangle, ellipse, line, arrow, polyline, pen | Yes | Shapes group |
 | Text box, callout, note | Yes | Text formatting is below |
 | Highlight, underline, strikeout, squiggly | Yes | |
-| Cloud | Partly | Rectangles only. Building: clouds on any polygon |
-| Cloud+ (cloud with a callout) | Building | |
-| Polygon, arc, dimension | Building | |
-| Freehand highlighter, eraser | Building | |
-| Hatch fills | Building | Preset patterns. Custom pattern sets: Later |
-| Format painter | Building | |
-| Font, bold, italic, alignment | Building | Size and color exist |
+| Cloud | Yes | Rectangle and polygon. A moved corner redraws the scallops |
+| Cloud+ (cloud with a callout) | Yes | One item in the list and CSV. The text box has a fixed leader; its elbow cannot be dragged |
+| Polygon, arc, dimension | Yes | Dimension text is typed, not measured. An arc is reshaped by its three points |
+| Freehand highlighter, eraser | Yes | The eraser works on pen and highlighter lines only |
+| Hatch fills | Yes | Preset patterns, on rectangles, ellipses and polygons. Custom pattern sets: Later |
+| Format painter | Yes | |
+| Font, bold, italic, alignment | Partly | Helvetica, Times and Courier only. Whole box, not single words |
 | Line styles and line ends | Yes | Right-click menu |
 | Group, align, distribute, edit vertices | Yes | |
-| Bring to front, send to back, lock | Building | |
-| Copy highlights, stamps and measurements | Building | Shapes, lines, pens and text can be copied today |
+| Bring to front, send to back, lock | Yes | Order is among the markups of one page |
+| Copy highlights, stamps and measurements | Yes | Also saved to the Tool Chest |
 | Images, snapshot, links | Yes | Image from camera or scanner: Later |
 | Flip, lasso select, spelling check | Later | |
 

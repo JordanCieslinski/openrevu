@@ -10,8 +10,12 @@ import re
 import pymupdf as fitz
 from PyQt5 import QtCore, QtWidgets as W
 
+from . import markup_shapes as ms
 from ._util import undo_step
 from .markup_shapes import is_locked, rebuild
+
+FONT_LABELS = {"helvetica": "Helvetica", "times": "Times", "courier": "Courier"}
+LOCKED = "This markup is locked. Unlock it first."
 
 
 PATTERNS = {"Solid": (), "Dashed": (6, 3), "Dotted": (1, 3),
@@ -123,7 +127,17 @@ class StyleDialog(W.QDialog):
                 for key, widget in self.fields.items()}
 
 
+def text_formats(markup):
+    """text_format of a markup that has text to format, else None."""
+    try:
+        return ms.text_format(markup)
+    except (ValueError, RuntimeError):
+        return None
+
+
 def style_dialog(window, markup):
+    if is_locked(markup):
+        return window.statusBar().showMessage(LOCKED)
     dialog = StyleDialog(window, markup)
     before = dialog.values()
     try:
@@ -238,10 +252,47 @@ def add_stamp_action(window, menu):
     return menu.addAction('Dynamic stamp…', lambda: stamp_dialog(window))
 
 
+def _checked(menu, text, on, fn):
+    a = menu.addAction(text)
+    a.setCheckable(True)
+    a.setChecked(on)
+    a.triggered.connect(lambda _=False, f=fn: f())
+    return a
+
+
 def add_context_actions(window, menu, markup, pno=None, pt=None):
+    """Style, hatch, text, order, lock and format painter entries for `markup`."""
     if markup is None:
         if pno is not None and pt is not None:
             return menu.addAction('Dynamic stamp here…', lambda: stamp_dialog(window, pno, pt))
-    elif markup.kind in STROKES or _plain_text(markup):
+        return
+    style = None                  # returned to the caller, which may trigger it
+    if markup.kind in STROKES or _plain_text(markup):
         label = 'Text size…' if markup.kind == 'FreeText' else 'Line style…'
-        return menu.addAction(label, lambda: style_dialog(window, markup))
+        style = menu.addAction(label, lambda: style_dialog(window, markup))
+    if ms.can_hatch(markup):
+        sub = menu.addMenu('Hatch')
+        current = (ms.hatch_of(markup) or {}).get('pattern')
+        for name in (None, *ms.HATCHES):
+            _checked(sub, name.capitalize() if name else 'None', name == current,
+                     lambda n=name: window.set_hatch(n))
+    fmt = text_formats(markup)
+    if fmt:
+        sub = menu.addMenu('Text format')
+        for key, label in FONT_LABELS.items():
+            _checked(sub, label, fmt['font'] == key, lambda k=key: window.format_selection(font=k))
+        sub.addSeparator()
+        _checked(sub, 'Bold', fmt['bold'], lambda: window.format_selection(bold=not fmt['bold']))
+        _checked(sub, 'Italic', fmt['italic'], lambda: window.format_selection(italic=not fmt['italic']))
+        if 'align' in fmt:
+            sub.addSeparator()
+            for name in ms.ALIGN:
+                _checked(sub, 'Align ' + name, fmt['align'] == name, lambda n=name: window.format_selection(align=n))
+    menu.addAction('Format painter', window.start_painter)
+    menu.addSeparator()
+    menu.addAction('Bring to front', lambda: window.reorder_selection(True))
+    menu.addAction('Send to back', lambda: window.reorder_selection(False))
+    locked = is_locked(markup)
+    menu.addAction('Unlock' if locked else 'Lock', lambda: window.lock_selection(not locked))
+    menu.addSeparator()
+    return style

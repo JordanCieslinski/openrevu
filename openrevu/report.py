@@ -6,6 +6,8 @@ import re
 
 import pymupdf as fitz  # PyMuPDF
 
+from .markup_shapes import without_parts
+
 PAGE_W, PAGE_H, MARGIN = 612, 792, 40
 IMG_W, IMG_H = 130, 84
 LINE = 11.5
@@ -45,7 +47,7 @@ def _wrap(text: str, width: float, size: float = 9, style: str = "") -> list[str
 def markup_summary_pdf(doc, path: str, include_images: bool = True, statuses=None, title: str | None = None,
                        encryption: dict | None = None) -> int:
     """Write the report. statuses: only list markups with these statuses ("" means no status). Returns the count."""
-    items = [m for m in doc.markups() if statuses is None or m.status in statuses]
+    items = [m for m in without_parts(doc.markups()) if statuses is None or m.status in statuses]
     items.sort(key=lambda m: (m.page_no, m.rect.y0, m.rect.x0))
     out = fitz.open()
     name = title or (doc.path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] if doc.path else "Untitled")

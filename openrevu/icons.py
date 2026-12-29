@@ -55,6 +55,24 @@ def _svg_for(name: str, color: str) -> str | None:
     return re.sub(r'stroke-width="[^"]*"', f'stroke-width="{STROKE}"', text, count=1)
 
 
+_DRAWN = {   # the shape tools
+    "Polygon": '<path d="M4 9 L12 3 L21 9 L17 20 L6 18 Z"/>',
+    "PolyCloud": ('<path d="M6 7 a3.4 3.4 0 0 1 6 -1.5 a3.4 3.4 0 0 1 6.5 2 a3.4 3.4 0 0 1 0.5 6.5'
+                  ' a3.4 3.4 0 0 1 -3.5 5 a3.6 3.6 0 0 1 -6.500 0 a3.4 3.4 0 0 1 -5 -4.500 a3.600 3.600 0 0 1 2 -7.500 Z"/>'),
+    "CloudPlus": ('<path d="M4 5 a2.5 2.5 0 0 1 4.500 -1 a2.500 2.500 0 0 1 4.500 1 a2.500 2.500 0 0 1 0 4.500'
+                  ' a2.500 2.500 0 0 1 -4.500 1.500 a2.500 2.500 0 0 1 -4.500 -1.500 a2.500 2.500 0 0 1 0 -4.500 Z"/>'
+                  '<path d="M11 11 L14 14"/><rect x="11" y="14" width="10" height="7" rx="1"/>'),
+    "Arc": ('<path d="M4 18 A 13 13 0 0 1 20 9"/><circle cx="4" cy="19" r="1.500" fill="INK"/>'
+            '<circle cx="20.500" cy="10" r="1.500" fill="INK"/>'),
+    "Dimension": '<path d="M3 7 V21 M21 7 V21 M3 15 H21 M6 12 L3 15 L6 18 M18 12 L21 15 L18 18 M8 7 H16"/>',
+    "Highlighter": ('<path d="M3.500 17 c3 -8 6 4 9 -3 s5 -5 8 -7" stroke-width="5.500" stroke-opacity="0.4"/>'
+                    '<path d="M3.500 17 c3 -8 6 4 9 -3 s5 -5 8 -7"/>'),
+    "Eraser": '<path d="M8 20 L3.500 15.500 L13.500 5.500 L20.500 12.500 L13 20 Z M8.500 10.500 L15.500 17.500 M8 20 H21"/>',
+    "Painter": ('<rect x="4" y="3" width="13" height="6" rx="1.500"/><path d="M17 6 H20.500 V12 H11.500 V15"/>'
+                '<rect x="10" y="15" width="3" height="6" rx="1"/>'),
+}
+
+
 def _custom_svg(name: str, color: str) -> str | None:
     """Icons that Lucide does not have, in the same style."""
     head = (f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" '
@@ -64,6 +82,8 @@ def _custom_svg(name: str, color: str) -> str | None:
                        '<path d="M3 20 q1.5 -2 3 0 t3 0 t3 0 t3 0 t3 0 t3 0"/></svg>')
     if name == "check":  # the tick in menus
         return head + '<path d="M5 12.5 L10 17.5 L19 7"/></svg>'
+    if name in _DRAWN:
+        return head + _DRAWN[name].replace("INK", color) + "</svg>"
     if name == "Redact":  # a black bar over two text lines
         return head + ('<path d="M4 6 H20 M4 18 H14"/><rect x="3" y="9.5" width="18" height="5" rx="1" '
                        f'fill="{color}"/></svg>')

@@ -3,6 +3,8 @@ from collections import defaultdict
 from itertools import combinations
 from math import dist, floor, isfinite, sqrt
 
+from . import markup_shapes
+
 
 def project(pt, a, b):
     dx, dy = b[0] - a[0], b[1] - a[1]
@@ -116,6 +118,8 @@ def vertex_action(m, pt, radius):
     measurement = m.measurement()
     if not pts or m.kind == 'Line' or (measurement and measurement[0] == 'angle'):
         return
+    if (markup_shapes.read(m.d.doc, m.xref) or {}).get('t') == 'arc':
+        return                                   # an arc is exactly three points
     closed = m.kind == 'Polygon'
     i = min(range(len(pts)), key=lambda i: dist(pt, pts[i]))
     if dist(pt, pts[i]) <= radius:
