@@ -392,16 +392,40 @@ Header and footer, watermarks and Bates numbers are under **Document > Stamp pag
 
 ### Compare two versions
 
-**Document > Compare with another PDF** pairs the sheets by sheet number, or by page position.
-It reports each sheet as changed, unchanged, added, or removed. For a changed sheet it shows:
+**Document > Compare documents** marks what changed as cloud markups on the new version.
 
-- the share of the drawing that changed. A difference of one pixel is ignored.
-- the words that were added and removed.
+1. Choose the old and the new file (open ones or from disk) and, if wanted, page ranges.
+2. Sheets are paired by sheet number or page label, or by page order. Change a pair in its drop-down list.
+3. Set the sensitivity, the smallest speck and change that count, how close changes are joined into one
+   cloud, a margin or boxes to ignore, and whether markups are compared too.
+4. Press **Compare**. It runs in a separate process and can be cancelled.
 
-Choose automatic translation alignment, manual offsets in points, clouds only or a plain overlay. Check the reported shifts and editable revision clouds; this does not correct rotation or rescaling. Comparison, symbol matching and OCR run in cancellable worker processes.
+Each cloud has your colour and subject, and a comment that says added, removed or changed. The clouds are in the
+Markups List, where they can be deleted and given a status. One Undo takes back the whole result. Running it again
+replaces the clouds on the sheets compared, unless you untick that. Neither file changes until you save.
 
-Comparison also makes an overlay PDF (red = only in the old version, blue = only in the new version)
-and a CSV report. The command `openrevu-cli compare` does the same.
+The **Changed sheets** window lists the pairs and the number of changes. Click a sheet to go there, step through
+the changes, or show the old and new sheet side by side in the split view. It says which sheets could not be
+compared. Look over the drawings yourself before you rely on a result: the comparison is of pixels, so a change
+smaller than the limits above, or a change between two colours, can be missed.
+
+**Alignment.** Scanned or shifted sheets are lined up automatically (move, turn, scale). If that is not
+reliable the sheet is reported and left out. Press **3 points** in its row and click the same three places on
+both sheets; points snap to lines. Comparing and overlaying need NumPy (`pip install openrevu[fill]`).
+
+**Document > Compare to a difference PDF** makes a separate PDF (red = only in the old version, blue = only in
+the new version) and a CSV report, as before. The command `openrevu-cli compare` does the same. It can shift
+sheets but not turn or rescale them.
+
+### Overlay pages
+
+**Document > Overlay pages** puts two or more sheets, from one or several files, on one page. Each has its own
+colour and its own PDF layer; lines that agree turn dark. Line the sheets up automatically, by three points, or
+not at all. The result is a new document or a new page. It stays vector drawing.
+
+Switch layers in the **Layers** panel. **Document > Overlay layers** changes colour, opacity, visibility and
+order, and saves them in the file. Because the colours are multiplied, the order does not change how the page
+looks. Source layers that were switched off appear in the overlay.
 
 ### PDF/A
 

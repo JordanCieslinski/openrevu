@@ -14,7 +14,7 @@ from . import __version__
 from .glass import BUTTON, GlassOverlay, RailBar, add_glass_action, pref_on, round_menu  # noqa: F401  (add_glass_action re-exported)
 from .appearance import HistoryCanvas as Canvas, install, prepare, tool_icon
 from .icons import MEASURE_TOOLS
-from . import markup_shapes as ms
+from . import compare_ui, markup_shapes as ms, overlay_ui
 from ._util import undo_step
 from .core import STATUSES, Document
 from .gui_ops import ERRORS, FIELD_LABELS, DocumentOps, FormOps, parse_pages, plain  # noqa: F401
@@ -1039,7 +1039,10 @@ class Main(SplitView, DocumentOps, FormOps, W.QMainWindow):
                          ("Apply redactions", self.apply_redactions),
                          ("Redact text matches…", self.redact_text), ("OCR (needs tesseract)…", self.ocr),
                          ("Auto-bookmark sheets", self.auto_bookmarks), ("Auto-link sheet references", self.auto_links),
-                         ("Properties…", self.metadata), ("Compare with another PDF…", self.compare),
+                         ("Properties…", self.metadata), ("Compare documents…", lambda: compare_ui.compare_documents(self)),
+                         ("Compare to a difference PDF…", self.compare),
+                         ("Overlay pages…", lambda: overlay_ui.overlay_pages(self)),
+                         ("Overlay layers…", lambda: overlay_ui.overlay_layers(self)),
                          ("Layers…", self.layers_dialog)):
             self._act(d, text, fn)
         d.addSeparator()
