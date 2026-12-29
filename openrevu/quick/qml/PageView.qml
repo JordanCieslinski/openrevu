@@ -112,16 +112,18 @@ Item {
             visible: root.over.preview.length > 1
             path: root.over.preview
         }
-        Repeater {
-            model: root.over.highlights
-            delegate: Rectangle {
-                required property var modelData
-                z: 9
-                x: modelData[0]
-                y: modelData[1]
-                width: modelData[2]
-                height: modelData[3]
-                color: Theme.textSelection
+        // One shape for every selected line: an item each made a full page of text crawl.
+        Shape {
+            z: 9
+            visible: root.over.highlights.length > 0
+            ShapePath {
+                strokeColor: "transparent"
+                fillColor: Theme.textSelection
+                fillRule: ShapePath.WindingFill
+                PathMultiline {
+                    paths: root.over.highlights.map(r => [Qt.point(r[0], r[1]), Qt.point(r[0] + r[2], r[1]),
+                        Qt.point(r[0] + r[2], r[1] + r[3]), Qt.point(r[0], r[1] + r[3]), Qt.point(r[0], r[1])])
+                }
             }
         }
         Rectangle {
@@ -223,12 +225,15 @@ Item {
         readonly property bool shown: at.length === 4
         readonly property real above: shown ? at[1] * root.view.zoom - root.view.sy - height - Theme.gap : 0
         readonly property real below: shown ? at[3] * root.view.zoom - root.view.sy + Theme.gap : 0
-        visible: shown
+        // gone while the selection is off screen, not left stuck at an edge
+        visible: shown && at[3] * root.view.zoom - root.view.sy > root.topSpace
+                 && at[1] * root.view.zoom - root.view.sy < root.height
+                 && at[2] * root.view.zoom - root.view.sx > 0 && at[0] * root.view.zoom - root.view.sx < root.width
         width: textActions.width + 2 * 5
         height: Theme.barHeight
         x: shown ? Math.round(Math.max(root.leftSpace + Theme.gap, Math.min(root.width - root.rightSpace - width - Theme.gap,
                    (at[0] + at[2]) / 2 * root.view.zoom - root.view.sx - width / 2))) : 0
-        y: Math.round(Math.max(Theme.gap, Math.min(root.height - height - Theme.gap, above >= root.topSpace ? above : below)))
+        y: Math.round(Math.max(root.topSpace + Theme.gap, Math.min(root.height - height - Theme.gap, above >= root.topSpace ? above : below)))
         fill: Theme.panelSolid
         Row {
             id: textActions

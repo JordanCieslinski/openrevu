@@ -367,8 +367,11 @@ class PageView(QObject):
 
     def glide_zoom(self, factor, px, py, world=None, smooth=True):
         """zoom_at, over a few frames: what was at (px, py), or the point `world`, ends up there."""
+        aim = self._zooming[0] * self._zooming[1] if self._zoomer.isActive() else self._zoom
         self._zoomer.stop()
-        factor = min(ZOOM_MAX, max(ZOOM_MIN, self._zoom * factor)) / self._zoom
+        self._glider.stop()                        # a wheel still gliding would end the zoom partway
+        self._glide = [0.0, 0.0]
+        factor = min(ZOOM_MAX, max(ZOOM_MIN, aim * factor)) / self._zoom
         if factor == 1:
             return
         self._zooming = (self._zoom, factor, (px, py), world or self.to_world(px, py), time.perf_counter())

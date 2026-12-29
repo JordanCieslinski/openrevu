@@ -221,7 +221,8 @@ class Backend(QObject):
         self._tsel = tab.text if tab and self._tool == "textSelect" else None
         if self._tsel:
             self._want_text(self._tsel["page"])
-        self._selection = [s for s in tab.selection if editor.find(self.document, *s)] if tab else []
+        self._selection = ([s for s in tab.selection if editor.find(self.document, *s)]
+                           if tab and self._tool != "textSelect" else [])
         self._update_selection()
         self._refresh_marks()
         if not tab:
@@ -611,8 +612,8 @@ class Backend(QObject):
         elif self._draft:
             self._draft = None
             self._build_overlay()
-        elif self._tsel:
-            self._tsel = None
+        elif self.selectedText or (self._tsel and self._page_text(self._tsel["page"]) is None):
+            self._tsel = None                       # one that shows nothing must not take the key
             self._build_overlay()
         elif self._selection:
             self._selection = []
@@ -751,6 +752,8 @@ class Backend(QObject):
         if not self._current:
             return
         self._page_texts[self._current.id, pno] = text = PageText(lines)
+        if self._tsel and (self._current.id, self._tsel["page"]) in self._page_texts:
+            self._page_texts.move_to_end((self._current.id, self._tsel["page"]))     # never drop the selected page
         while len(self._page_texts) > TEXT_PAGES:
             self._page_texts.popitem(last=False)
         if self._tsel and self._tsel["page"] == pno and not text:
@@ -775,7 +778,10 @@ class Backend(QObject):
                 and math.hypot(third[1] - x, third[2] - y) <= GRAB):
             self._tsel = {"page": pno, "from": point, "to": point, "mode": "line"}
             return
-        if shift and self._tsel and self._tsel["page"] == pno and self._tsel["mode"] == "char":
+        if shift and self._tsel and self._tsel["page"] == pno:
+            found = self._text_range()
+            if found and self._tsel["mode"] in ("word", "line", "all"):     # extend from what is selected
+                self._tsel = {"page": pno, "from": None, "mode": "extend", "span": found[1:]}
             self._tsel["to"] = point
         else:
             self._tsel = {"page": pno, "from": point, "to": point, "mode": "char"}
@@ -787,7 +793,10 @@ class Backend(QObject):
         text = sel and self._page_text(sel["page"])
         if not text:
             return None
-        if sel["mode"] == "all":
+        if sel["mode"] == "extend":
+            at = text.position(sel["to"])
+            start, end = min(sel["span"][0], at), max(sel["span"][1], at)
+        elif sel["mode"] == "all":
             start, end = 0, text.count
         elif sel["mode"] == "word":
             start, end = text.word(sel["from"])
@@ -906,7 +915,7 @@ class Backend(QObject):
             hover = self._point(x, y, drag["page"] if drag else None)
             if hover:
                 self._want_text(hover[0])
-            if drag:
+            if drag and self._tsel:                 # it is gone if the page turned out to have no text
                 self._tsel["to"] = hover[1]
                 self._build_overlay()
             return
