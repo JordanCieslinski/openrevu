@@ -8,6 +8,7 @@ Item {
     id: sheets
     readonly property bool busy: remove.visible || blank.visible || insertFiles.visible || secret.visible || labels.visible
                                   || flat.visible || gray.visible || working.visible || notice.visible
+                                  || printSheet.visible || progress.visible
 
     function count(n, word) { return n + " " + word + (n === 1 ? "" : "s") }
 
@@ -399,13 +400,104 @@ Item {
         property var about: ({})
         title: about.title || ""
         message: about.message || ""
+        onOpened: ok.forceActiveFocus()         // after a sheet that was still closing has let go
         onClosed: backend.pageTools.cancel("notice")
-        buttons: [ TextButton { text: "OK"; primary: true; focus: true; onClicked: notice.close() } ]
+        buttons: [ TextButton { id: ok; text: "OK"; primary: true; onClicked: notice.close() } ]
+    }
+
+    Sheet {
+        id: printSheet
+        objectName: "printSheet"
+        property var about: ({})
+        property bool actual: false
+        property bool markups: true
+        property string problem: ""
+        readonly property string what: ["all", "current", "picked", "range"][whichPages.currentIndex]
+        title: "Print"
+        onOpened: {
+            problem = ""
+            actual = false
+            markups = true
+            range.text = ""
+            whichPages.currentIndex = about.picked > 1 ? 2 : 0
+            next.forceActiveFocus()
+        }
+        onClosed: backend.pageTools.cancel("print")
+        function accept() {
+            problem = backend.pageTools.printPages(what, range.text, actual, markups)
+            if (!problem) close()
+        }
+        Picker {
+            id: whichPages
+            objectName: "printWhat"
+            width: parent.width
+            model: ["Whole document (" + sheets.count(printSheet.about.pages || 0, "page") + ")",
+                    "Current page (" + (printSheet.about.page + 1) + ")",
+                    "Selected pages (" + printSheet.about.picked + ")", "Page numbers…"]
+            Accessible.name: "What to print"
+            onActivated: if (currentIndex === 3) range.forceActiveFocus()
+            Keys.onReturnPressed: (e) => { if (popup.visible) e.accepted = false; else printSheet.accept() }
+            Keys.onEnterPressed: (e) => { if (popup.visible) e.accepted = false; else printSheet.accept() }
+        }
+        Field {
+            id: range
+            objectName: "printRange"
+            visible: printSheet.what === "range"
+            width: parent.width
+            label: "Pages to print"
+            placeholderText: "For example 1-3, 7, 10-"
+            onAccepted: printSheet.accept()
+        }
+        Picker {
+            id: size
+            objectName: "printSize"
+            width: parent.width
+            model: ["Fit to the paper", "Actual size (to scale)"]
+            currentIndex: printSheet.actual ? 1 : 0
+            onActivated: printSheet.actual = currentIndex === 1
+            Accessible.name: "Size"
+            Keys.onReturnPressed: (e) => { if (popup.visible) e.accepted = false; else printSheet.accept() }
+            Keys.onEnterPressed: (e) => { if (popup.visible) e.accepted = false; else printSheet.accept() }
+        }
+        Tick {
+            objectName: "printMarkups"
+            text: "Print the markups"
+            checked: printSheet.markups
+            onClicked: printSheet.markups = !printSheet.markups
+        }
+        Problem { text: printSheet.problem }
+        buttons: [
+            TextButton { text: "Cancel"; onClicked: printSheet.close() },
+            TextButton { id: next; objectName: "printNext"; text: "Print…"; primary: true; onClicked: printSheet.accept() }
+        ]
+    }
+
+    Sheet {
+        id: progress
+        objectName: "printingSheet"
+        property real done: 0
+        property string words: ""
+        title: "Printing…"
+        message: words
+        closePolicy: Popup.NoAutoClose
+        onOpened: stop.forceActiveFocus()
+        Rectangle {
+            width: parent.width
+            height: 6
+            radius: 3
+            color: Theme.press
+            Rectangle { width: parent.width * progress.done; height: parent.height; radius: 3; color: Theme.accent }
+        }
+        buttons: [ TextButton { id: stop; objectName: "cancelPrint"; text: "Cancel"; onClicked: backend.pageTools.cancelPrint() } ]
     }
 
     Connections {
         target: backend.pageTools
-        function onFinished(sheet) { if (sheet === "working") working.close() }
+        function onFinished(sheet) {
+            if (sheet === "working") working.close()
+            else progress.close()
+        }
+        function onPrintProgress(done, words) { progress.done = done; progress.words = words }
         function onFilesWanted(after) { choose.after = after; choose.open() }
         function onAsked(sheet, about) {
             if (sheet === "delete") { remove.about = about; remove.open() }
@@ -415,6 +507,8 @@ Item {
             else if (sheet === "grayscale") { gray.about = about; gray.open() }
             else if (sheet === "working") { working.about = about; working.open() }
             else if (sheet === "notice") { notice.about = about; notice.open() }
+            else if (sheet === "print") { printSheet.about = about; printSheet.open() }
+            else if (sheet === "printing") progress.open()
             else if (sheet === "insert") { insertFiles.about = about; insertFiles.open() }
             else if (sheet === "sourcePassword") { secret.about = about; secret.open() }
         }

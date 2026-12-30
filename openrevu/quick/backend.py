@@ -402,6 +402,9 @@ class Backend(QObject):
         """True if the window may close now."""
         if self._pending or self._replace:
             return False
+        if self.page_tools.printing:
+            self.message.emit("Printing is still going. Wait for it, or cancel it, before closing.")
+            return False
         self._finish_typing()
         return self._close_all(set())
 
@@ -1876,6 +1879,7 @@ class Backend(QObject):
             self.overlayChanged.emit()
 
     def shutdown(self):
+        self.page_tools.shutdown()
         if self._snapper:
             self._snapper.shutdown(wait=0.2)        # it may be busy reading a page, and holds nothing to lose
         self.view.shutdown()

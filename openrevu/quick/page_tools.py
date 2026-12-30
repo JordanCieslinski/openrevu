@@ -4,11 +4,13 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtPrintSupport import QAbstractPrintDialog, QPrintDialog, QPrinter
 
-from openrevu import page_clip
+from openrevu import page_clip, printing
 from openrevu.filesafety import PasswordRequired
 
 from . import page_ops
+from .print_job import PrintRun
 
 COMMANDS = {"cutPages", "copyPages", "pastePages", "deletePages", "insertBlank", "insertPdf", "pageLabels",
             "flatten", "grayscale", "print"}
@@ -25,6 +27,7 @@ class PageTools(QObject):
     asked = Signal(str, "QVariantMap")      # a question for the person: which sheet, and what it shows
     filesWanted = Signal(int)               # the window asks which files to insert after this page
     finished = Signal(str)                  # the sheet that only waits can go
+    printProgress = Signal(float, str)      # how much is done (0 to 1), and in words
 
     def __init__(self, backend):
         super().__init__(backend)
@@ -32,6 +35,7 @@ class PageTools(QObject):
         self._focused = False           # the sidebar's page list has the keys
         self._anchor = 0                # where a Shift-click starts from
         self._ask = None                # (which sheet, what it is about) while one is open
+        self._printing = None           # the PrintRun under way
         backend.view.pageChanged.connect(self._scrolled)
 
     # --- which pages ---
@@ -116,7 +120,7 @@ class PageTools(QObject):
             self.insertPdf(-1)
         elif command == "pageLabels":
             self.ask("labels", self.pages(), label=self.b.pageLabel(self.pages()[0]))
-        elif command in ("flatten", "grayscale"):
+        elif command in ("flatten", "grayscale", "print"):
             self.ask(command, self.pages())
 
     @property
@@ -402,6 +406,93 @@ class PageTools(QObject):
                 self.b.message.emit(f"Converted {_pages(count)} to grayscale.")
             self.b._drain()
         QTimer.singleShot(100, self, convert)
+
+    # --- printing ---
+    @property
+    def printing(self) -> bool:
+        return self._printing is not None
+
+    @Slot(str, str, bool, bool, result=str)
+    def printPages(self, what, text, actual, markups):
+        """`what`: "all", "current", "picked" or "range" (`text`, such as "1-3, 7"). Returns why it cannot be done,
+        or ""; the system's print dialog comes next."""
+        if not self._ask or self._ask[0] != "print":
+            return ""
+        count = len(self.b.view.pages)
+        try:
+            pages = (list(range(count)) if what == "all" else [self.b.view.currentPage] if what == "current"
+                     else self._ask[1] if what == "picked" else printing.parse_range(text, count))
+        except ValueError as error:
+            text = str(error)
+            return text[:1].upper() + text[1:]
+        self._answer("print")
+        self._ask = "printing", None                    # from now until the job has gone
+        options = dict(pages=pages, scale="actual" if actual else "fit",
+                       content="markups" if markups else "document")
+        tab = self.b._current
+        QTimer.singleShot(0, self, lambda: self._print(tab, options))      # once the sheet has closed
+        return ""
+
+    def choose_printer(self, printer) -> bool:
+        """The system's print dialog. False if the person cancels it."""
+        dialog = QPrintDialog(printer)
+        option = QAbstractPrintDialog.PrintDialogOption             # the pages have been chosen already
+        dialog.setOptions(option.PrintToFile | option.PrintCollateCopies | option.PrintShowPageSize)
+        accepted = dialog.exec() == QPrintDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        return accepted
+
+    def _print(self, tab, options):
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setDocName(tab.name)
+        if tab is self.b._current and self.choose_printer(printer):
+            self.start_print(printer, **options)
+        else:
+            self._print_over()
+
+    def start_print(self, printer, pages=None, scale="fit", content="markups"):
+        """Print the shown document on `printer`, already set up. The window stays usable."""
+        try:
+            run = PrintRun(printer, self.b.document, self.b._current.password, pages, scale, content, self)
+        except Exception as error:
+            self._print_over()
+            self.ask("notice", title="Could not print", message=str(error))
+            return
+        self._ask = "printing", None
+        self._printing = run
+        run.progressed.connect(lambda done, total, sheet, sheets: self.printProgress.emit(
+            done / total, f"Sheet {sheet} of {sheets}"))
+        run.ended.connect(self._printed)
+        self.asked.emit("printing", {"title": "Printing…"})
+        self.printProgress.emit(0.0, "Getting ready…")
+
+    def _printed(self, how, why):
+        run, self._printing = self._printing, None
+        self._print_over()
+        if how == "failed":
+            self.ask("notice", title="Could not print", message=why)
+        elif how == "cancelled":
+            self.b.message.emit("Printing cancelled.")
+        else:
+            said = "PDF saved." if run.printer.outputFileName() else "Sent to the printer."
+            self.b.message.emit(" ".join([said, *run.notes]))
+        run.deleteLater()
+
+    def _print_over(self):
+        self._ask = None
+        self.finished.emit("printing")
+        self.b._drain()
+
+    @Slot()
+    def cancelPrint(self):
+        if self._printing:
+            self._printing.cancel()
+
+    def shutdown(self):
+        if self._printing:
+            self._printing.ended.disconnect()
+            self._printing.cancel()
+            self._printing = None
 
     def _land(self, page, picked):
         """Show `page`, and pick `picked`, after pages were added or taken away."""
