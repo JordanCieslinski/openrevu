@@ -66,9 +66,9 @@ QtObject {
     readonly property int shadowBlur: 18
     readonly property int shadowOffset: 4
     readonly property int handleSize: 8
-    readonly property int zoomBoxWidth: 130
-    readonly property int zoomBoxHeight: 256
-    readonly property int zoomBoxRadius: 18
+    readonly property int zoomBoxWidth: 92
+    readonly property int zoomBoxHeight: 180
+    readonly property int zoomBoxRadius: 14
 
     readonly property int smallText: 11
     readonly property int noteText: 12

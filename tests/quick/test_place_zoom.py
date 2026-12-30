@@ -223,7 +223,7 @@ def test_the_zoom_box_in_the_window(window):
     world = view.to_world(700, 420)
     double_in_window(w, 700, 420)
     item = w.root.findChild(QObject, "zoomBox")
-    assert item.property("visible") and (item.width(), item.height()) == (130, 256)
+    assert item.property("visible") and (item.width(), item.height()) == (92, 180)
     assert w.centre(item) == QPoint(700, 420)
     plus = next(w.items(lambda i: i.objectName() == "zoomIn"))
     minus = next(w.items(lambda i: i.objectName() == "zoomOut"))
