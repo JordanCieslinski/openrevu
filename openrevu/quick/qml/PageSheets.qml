@@ -6,7 +6,7 @@ import "."
 // The questions about pages.
 Item {
     id: sheets
-    readonly property bool busy: remove.visible || blank.visible || insertFiles.visible || secret.visible
+    readonly property bool busy: remove.visible || blank.visible || insertFiles.visible || secret.visible || labels.visible
 
     function count(n, word) { return n + " " + word + (n === 1 ? "" : "s") }
 
@@ -202,12 +202,110 @@ Item {
         ]
     }
 
+    // Which pages a change is for: the picked ones, or all of them.
+    component Scope: Picker {
+        property var about: ({})
+        readonly property bool everything: currentIndex === 1
+        readonly property int chosen: everything ? (about.pages || 0) : (about.picked || 0)
+        model: [about.picked === 1 ? "This page" : "The " + about.picked + " selected pages",
+                "Whole document (" + sheets.count(about.pages || 0, "page") + ")"]
+        Accessible.name: "Which pages"
+    }
+
+    Sheet {
+        id: labels
+        objectName: "labelSheet"
+        property var about: ({})
+        property string problem: ""
+        readonly property string what: ["number", "name", "clear"][kind.currentIndex]
+        title: "Page labels"
+        message: "What each page is called in the sidebar and at the bottom of the window."
+        onOpened: {
+            problem = ""
+            which.currentIndex = 0
+            kind.currentIndex = about.picked === 1 ? 1 : 0
+            prefix.text = ""
+            first.text = "1"
+            digits.currentIndex = 0
+            name.text = about.label
+            if (kind.currentIndex === 1) { name.forceActiveFocus(); name.selectAll() } else prefix.forceActiveFocus()
+        }
+        onClosed: backend.pageTools.cancel("labels")
+        function accept() {
+            problem = backend.pageTools.labelPages(what, which.everything, what === "name" ? name.text : prefix.text,
+                                                   first.text, digits.currentIndex === 0 ? 0 : digits.currentIndex + 1)
+            if (!problem) close()
+        }
+        function example(n) {
+            const text = String((parseInt(first.text) || 0) + n)
+            return prefix.text + (digits.currentIndex === 0 ? text : text.padStart(digits.currentIndex + 1, "0"))
+        }
+        Scope { id: which; objectName: "labelScope"; width: parent.width; about: labels.about }
+        Picker {
+            id: kind
+            objectName: "labelKind"
+            width: parent.width
+            model: ["Number them in order", "Give one page a name", "Use plain page numbers again"]
+            Accessible.name: "What to do"
+        }
+        Row {
+            visible: labels.what === "number"
+            width: parent.width
+            spacing: Theme.gap
+            Field {
+                id: prefix
+                objectName: "labelPrefix"
+                width: (parent.width - 2 * Theme.gap) * 0.36
+                label: "Text before the number"
+                placeholderText: "Prefix, A-"
+                onAccepted: labels.accept()
+            }
+            Field {
+                id: first
+                objectName: "labelStart"
+                width: (parent.width - 2 * Theme.gap) * 0.24
+                label: "Start at"
+                placeholderText: "Start"
+                inputMethodHints: Qt.ImhDigitsOnly
+                onAccepted: labels.accept()
+            }
+            Picker {
+                id: digits
+                objectName: "labelDigits"
+                width: (parent.width - 2 * Theme.gap) * 0.4
+                model: ["1, 2, 3", "01, 02, 03", "001, 002, 003"]
+                Accessible.name: "Leading zeros"
+            }
+        }
+        Label_ {
+            objectName: "labelExample"
+            anchors.verticalCenter: undefined
+            visible: labels.what === "number"
+            color: Theme.soft
+            text: labels.example(0) + ", " + labels.example(1) + ", " + labels.example(2) + "…"
+        }
+        Field {
+            id: name
+            objectName: "labelName"
+            visible: labels.what === "name"
+            width: parent.width
+            label: "Name of the page"
+            onAccepted: labels.accept()
+        }
+        Problem { text: labels.problem }
+        buttons: [
+            TextButton { text: "Cancel"; onClicked: labels.close() },
+            TextButton { objectName: "applyLabels"; text: "Apply"; primary: true; onClicked: labels.accept() }
+        ]
+    }
+
     Connections {
         target: backend.pageTools
         function onFilesWanted(after) { choose.after = after; choose.open() }
         function onAsked(sheet, about) {
             if (sheet === "delete") { remove.about = about; remove.open() }
             else if (sheet === "blank") { blank.about = about; blank.open() }
+            else if (sheet === "labels") { labels.about = about; labels.open() }
             else if (sheet === "insert") { insertFiles.about = about; insertFiles.open() }
             else if (sheet === "sourcePassword") { secret.about = about; secret.open() }
         }

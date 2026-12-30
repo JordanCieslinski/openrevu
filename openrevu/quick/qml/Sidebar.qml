@@ -65,6 +65,8 @@ Panel {
         Accessible.name: "Pages"
         keyNavigationEnabled: false
         Keys.onPressed: (e) => {
+            if (!side.hasKeys)              // left over from the name being typed
+                return
             const view = backend.pageView
             if (e.key === Qt.Key_Down || e.key === Qt.Key_Up)
                 view.page_step(e.key === Qt.Key_Down ? 1 : -1)
@@ -86,6 +88,16 @@ Panel {
             required property string title
             required property string thumb
             readonly property bool picked: backend.pageTools.selected.indexOf(index) >= 0
+            property bool renaming: false
+            function finishRename(keep) {
+                if (!renaming)
+                    return
+                const text = rename.text, page = index
+                renaming = false
+                list.forceActiveFocus()
+                if (keep)
+                    backend.pageTools.rename(page, text)
+            }
             width: list.width
             height: 66
             focusPolicy: Qt.TabFocus
@@ -110,6 +122,15 @@ Panel {
                 z: 1
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                // twice on the name: type another one in its place
+                onDoubleClicked: (mouse) => {
+                    if (mouse.button !== Qt.LeftButton || mouse.x < names.x + row.leftPadding)
+                        return
+                    row.renaming = true
+                    rename.text = row.number
+                    rename.forceActiveFocus()
+                    rename.selectAll()
+                }
                 onClicked: (mouse) => {
                     list.forceActiveFocus()
                     if (mouse.button === Qt.RightButton) {
@@ -154,6 +175,8 @@ Panel {
                     }
                 }
                 Column {
+                    id: names
+                    visible: !row.renaming
                     anchors.left: frame.right
                     anchors.leftMargin: Theme.edge - 2
                     anchors.right: parent.right
@@ -175,6 +198,21 @@ Panel {
                         elide: Text.ElideRight
                     }
                 }
+            }
+            Field {
+                id: rename
+                objectName: "rename"
+                z: 2
+                visible: row.renaming
+                x: names.x + row.leftPadding
+                anchors.verticalCenter: parent.verticalCenter
+                width: row.width - x - Theme.gap
+                label: "Page name"
+                onAccepted: row.finishRename(true)
+                onActiveFocusChanged: if (!activeFocus) row.finishRename(true)
+                Keys.onEscapePressed: row.finishRename(false)
+                Keys.onReturnPressed: row.finishRename(true)
+                Keys.onEnterPressed: row.finishRename(true)
             }
             Tip { visible: (row.visualFocus || row.hovered) && !pageMenu.visible; text: "Go to " + row.Accessible.name; x: row.width }
         }

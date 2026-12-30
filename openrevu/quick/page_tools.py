@@ -113,6 +113,8 @@ class PageTools(QObject):
             self.insertBlank(-1)
         elif command == "insertPdf":
             self.insertPdf(-1)
+        elif command == "pageLabels":
+            self.ask("labels", self.pages(), label=self.b.pageLabel(self.pages()[0]))
 
     @property
     def waiting(self) -> bool:
@@ -318,6 +320,37 @@ class PageTools(QObject):
         new = self.b.edit_pages(lambda document: page_ops.insert_sources(document, after - 1, job["sources"]))
         if new:
             self._land(new[0], new)
+        self.b._drain()
+        return ""
+
+    # --- page labels ---
+    @Slot(int, str)
+    def rename(self, page, text):
+        """Call page `page` `text`; nothing gives it its number again."""
+        if not 0 <= page < len(self.b.view.pages) or text.strip() == self.b.pageLabel(page):
+            return
+        self.b.edit_pages(lambda document: page_ops.set_labels(document, {page: text}), areas={})
+
+    @Slot(str, bool, str, str, int, result=str)
+    def labelPages(self, what, everything, text, start, digits):
+        """`what`: "number" (`text` is the prefix), "name" (one page), or "clear". Returns why it cannot be done."""
+        if not self._ask or self._ask[0] != "labels":
+            return ""
+        pages = list(range(len(self.b.view.pages))) if everything else self._ask[1]
+        if what == "number" and not start.strip().isdigit():
+            return "Type the number to start at, for example 1 or 101."
+        if what == "name" and len(pages) != 1:
+            return "A name is for one page. Number several pages instead."
+        self._answer("labels")
+
+        def change(document):
+            if what == "number":
+                page_ops.number_pages(document, pages, text, int(start), digits)
+            elif what == "name":
+                page_ops.set_labels(document, {pages[0]: text})
+            else:
+                page_ops.clear_labels(document, pages)
+        self.b.edit_pages(change, areas={})
         self.b._drain()
         return ""
 
