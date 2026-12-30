@@ -128,4 +128,6 @@ def draw(d, pno, centre, text, colour, parent) -> bool:
     a.set_border(width=0)
     markup_shapes._write(d.doc, x, {"t": "box", "rot": page.rotation, "font": face, "size": size})
     a.update()
+    if page.rotation:                                   # drawn turned already; say so for whoever edits it next
+        d.doc.xref_set_key(x, "Rotate", str(page.rotation))
     return True

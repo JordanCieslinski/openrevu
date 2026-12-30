@@ -256,6 +256,8 @@ Item {
         onScaleChanged: (delta) => root.view.zoom_at(delta, centroid.position.x, centroid.position.y)
     }
 
+    ScaleWindows { view: root.view }
+
     // Opened by a double-click with Pan: drag in it, or click + and -, to zoom about its point.
     Item {
         id: zoomBox

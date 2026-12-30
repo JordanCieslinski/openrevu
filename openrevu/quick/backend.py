@@ -21,6 +21,7 @@ from .commands import COMMANDS, NEEDS_DOCUMENT
 from .edgeslide import EdgeSlide
 from .models import Rows
 from .render import RenderService
+from .scaleflow import ScaleFlow
 from .settings import Settings
 from .textselect import PageText
 from .view import PageView
@@ -158,6 +159,7 @@ class Backend(QObject):
         self._search_query = ""
         self._hits: dict = {}
         self._markups_open = False
+        self.scales = ScaleFlow(self)
         self._build_overlay()
 
     # --- properties ---
@@ -174,6 +176,7 @@ class Backend(QObject):
     markupTotals = Property(QObject, lambda self: self.totals, constant=True)
     tileModel = Property(QObject, lambda self: self.view.tiles, constant=True)
     sheetModel = Property(QObject, lambda self: self.view.sheets, constant=True)
+    scaling = Property(QObject, lambda self: self.scales, constant=True)
     edgeSlide = Property(QObject, lambda self: self.slide, constant=True)
     reducedMotion = Property(bool, lambda self: self._reduced_motion(), notify=appearanceChanged)
 
@@ -682,6 +685,7 @@ class Backend(QObject):
             self._toggle_snapping()
         elif command == "scale":
             self._calibration = None
+            self.scales.reset()
             self.scaleRequested.emit("")
         elif command.startswith("appearance"):
             self.appearance = command[len("appearance"):].lower()
@@ -1533,7 +1537,9 @@ class Backend(QObject):
         if not editor.enough(tool, points):
             return
         self._draft = None
-        if tool == "calibrate":
+        if tool == "scaleWindow":
+            self.scales.picked(pno, points[0], points[-1])
+        elif tool == "calibrate":
             self._calibration = (pno, points[0], points[-1])
             self.scaleRequested.emit(f"{math.dist(points[0], points[-1]) / 72:.2f} in on paper")
         else:
@@ -1701,26 +1707,25 @@ class Backend(QObject):
     # --- scale ---
     @Slot(str, str, result=str)
     def calibrate(self, length, unit):
-        """Set the scale of the page from the two points. Returns why it could not, or ""."""
+        """Set the scale from the two points, where Set Scale asked for it (else on their page). Returns why it
+        could not, or ""."""
         if not self._calibration:
             return "Draw a line of known length first."
         pno, a, b = self._calibration
         try:
             scale = Scale.from_calibration(a, b, parse_length(length, unit), unit)
-            self.document.set_scale(scale, page=pno)
         except Exception as error:
             return str(error)
         self._calibration = None
-        self._after_edit({})
-        self.setTool("pan")
+        self.scales.finish(scale, pno)
         return ""
 
     @Slot(str)
     def usePreset(self, name):
         if self.document and name in PRESETS:
             self._calibration = None
-            self.document.set_scale(PRESETS[name], page=self.view.currentPage)
-            self._after_edit({})
+            self.scales.reset()
+            self.scales.finish(PRESETS[name])
 
     # --- what is drawn over the pages ---
     def _update_selection(self):

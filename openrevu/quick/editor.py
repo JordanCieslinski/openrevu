@@ -9,7 +9,7 @@ import math
 
 import pymupdf as fitz
 
-from openrevu import markup_meta, markup_shapes, measure_extend, measure_label, measure_style, quantities, turn
+from openrevu import markup_meta, markup_shapes, measure_extend, measure_label, measure_style, quantities, scale_ops, turn
 from openrevu._util import undo_step
 from openrevu.core import PARENT_KEY, STATUSES, TEXT_MARKUP_TYPES, Document, Markup, _now, _xget, cloud_points
 from openrevu.geometry import ellipse_points, intersection
@@ -18,7 +18,7 @@ from openrevu.selection import group_id
 
 from . import textbox
 
-DRAG_TOOLS = {"pen", "rectangle", "ellipse", "line", "arrow", "cloud", "highlight", "text"}
+DRAG_TOOLS = {"pen", "rectangle", "ellipse", "line", "arrow", "cloud", "highlight", "text", "scaleWindow"}
 CLICK_TOOLS = {"polygon", "area", "perimeter"}            # a point per click
 TWO_POINT = {"line", "arrow", "length", "calibrate"}
 POINTING = {"pan", "select", "textSelect"}                # tools that draw nothing
@@ -27,7 +27,7 @@ TOOLS = {"note", "callout", "count"} | POINTING | DRAG_TOOLS | CLICK_TOOLS | TWO
 ONCE = TOOLS - POINTING - {"count", "calibrate"}
 # tools whose points snap to the drawing (the callout's only for its tip)
 SNAPPING = {"rectangle", "ellipse", "line", "arrow", "cloud", "polygon", "callout", "length", "area", "perimeter",
-            "count", "calibrate"}
+            "count", "calibrate", "scaleWindow"}
 HANDLES = ((0, 0), (.5, 0), (1, 0), (1, .5), (1, 1), (.5, 1), (0, 1), (0, .5))
 NUDGE = 14.0                                              # how far a duplicate lands from its original
 
@@ -161,7 +161,7 @@ def outline(tool, pts):
     """The line to preview for a tool and its points (visual coordinates): (points, closed)."""
     if len(pts) < 2:
         return list(pts), False
-    if tool in ("rectangle", "highlight", "text", "callout", "cloud", "ellipse"):
+    if tool in ("rectangle", "highlight", "text", "callout", "cloud", "ellipse", "scaleWindow"):
         r = fitz.Rect(pts[0], pts[-1]).normalize()
         if tool == "cloud" and r.width > 1 and r.height > 1:
             return cloud_points(r), True
@@ -194,7 +194,7 @@ def running_value(doc, pno, tool, pts, styles=None):
     else:
         closed = tool == "perimeter" and len(pts) > 2
         text = as_written(doc, "length", sc.length(pts + pts[:1] if closed else pts), sc.unit, styles)
-    return text if is_calibrated(doc, pno) else f"{text} (scale not set)"
+    return text if scale_ops.calibrated_at(doc, pno, pts) else f"{text} (scale not set)"
 
 
 def enough(tool, pts) -> bool:
