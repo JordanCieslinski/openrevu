@@ -283,11 +283,6 @@ def test_other_operations(plan, on, tmp_path):
                 )["results"][0]["value"] == 58
     wall = call("measure_length", page=1, items=[{"subject": "Wall", "points": [[72, 162], [360, 162]]}])
     assert wall["results"][0]["value"] == 16
-    fill = call("fill_area", page=1, items=[{"subject": "Fill", "point": [500, 370]}]) \
-        if _has("scipy") else None
-    assert fill is None or 100 < fill["results"][0]["value"] < 190
-    refused("fill_area", "scipy", page=1, items=[{"subject": "Fill", "point": [500, 370]}]) \
-        if not _has("scipy") else None
     wid = wall["results"][0]["id"]
     assert call("set_measurement", markup_id=wid, height=8, total_as="wall area")["value"] == 128
     assert call("set_units", area="sy")["units"]["area"] == "yd"
@@ -327,9 +322,10 @@ def test_other_operations(plan, on, tmp_path):
     assert any(m["id"] == wid for m in call("list_markups")["markups"])     # ids survive saving
 
 
-def _has(module):
-    from importlib.util import find_spec
-    return find_spec(module) is not None
+def test_fill_area(plan, on):
+    pytest.importorskip("scipy")
+    out = call("fill_area", page=1, items=[{"subject": "Fill", "point": [500, 370]}])
+    assert 100 < out["results"][0]["value"] < 190 and len(on.document.markups()) == 1
 
 
 @pytest.mark.parametrize("rotation", [90, 180, 270])

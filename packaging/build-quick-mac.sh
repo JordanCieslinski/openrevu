@@ -17,22 +17,27 @@ if [ ! -x "$tools/uv" ]; then
 fi
 "$tools/uv" venv --clear --python 3.12 "$tools/venv"
 "$tools/uv" pip install --python "$tools/venv/bin/python" \
-  pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy "cryptography>=42" pyinstaller
+  pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy scipy "cryptography>=42" "mcp>=2.4,<3" pyinstaller
 
 echo "2/4  Building the app"
 "$tools/venv/bin/python" -m PyInstaller --noconfirm --log-level WARN packaging/openrevu-quick.spec
 app="dist/OpenRevu Quick.app"
 codesign --verify --deep --strict "$app"
+codesign --verify --strict "$app/Contents/MacOS/OpenRevuMCP"   # the program Claude starts
 
 echo "3/4  Testing it (a window opens and closes by itself)"
 QT_QPA_PLATFORM=offscreen "$app/Contents/MacOS/OpenRevu Quick" --selftest
 "$app/Contents/MacOS/OpenRevu Quick" --selftest "$PWD/dist/selftest.png"
+# It answers Claude's first message
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"build","version":"1"}}}' \
+  | "$app/Contents/MacOS/OpenRevuMCP" | grep -q '"serverInfo"'
 
 echo "4/4  Putting it in your Applications folder"
 target="$HOME/Applications/OpenRevu Quick.app"
 mkdir -p "$HOME/Applications"
 # Replacing a running app would lose unsaved work, so wait for the person to quit it. It is never ended for them.
-while pgrep -f "$target/Contents/MacOS/" >/dev/null; do
+# (the app only: a running OpenRevuMCP belongs to Claude and does no harm)
+while pgrep -f "$target/Contents/MacOS/OpenRevu Quick" >/dev/null; do
   echo "OpenRevu Quick is open. Save your work, quit it (Cmd+Q), then press Return here."
   read -r _ || { echo "Quit OpenRevu Quick, then run this script again."; exit 1; }
 done
@@ -40,3 +45,5 @@ rm -rf "$target"                       # only an earlier build of this same app
 ditto "$app" "$target"
 open "$target"
 echo "Done: $target"
+echo "To connect Claude Code, run this once, then choose File > Allow Claude to Connect:"
+echo "  claude mcp add openrevu -- \"$target/Contents/MacOS/OpenRevuMCP\""
