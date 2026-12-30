@@ -70,3 +70,13 @@ def test_quick_workflow_is_valid():
     assert wf["permissions"] == {"contents": "read"}
     steps = " ".join(str(s.get("run", "")) for s in wf["jobs"]["macos"]["steps"])
     assert "openrevu-quick.spec" in steps and "--selftest" in steps and "codesign" in steps
+
+
+def test_quick_icon_files():
+    spec = (ROOT / "packaging" / "openrevu-quick.spec").read_text(encoding="utf-8")
+    icons = ROOT / "packaging" / "icon"
+    assert "openrevu.icns" in spec and "openrevu.ico" in spec and "icon.png" in spec
+    data = (icons / "openrevu.icns").read_bytes()
+    assert data[:4] == b"icns" and int.from_bytes(data[4:8], "big") == len(data)
+    assert (icons / "openrevu.ico").read_bytes()[:4] == b"\0\0\1\0"
+    assert (ROOT / "openrevu" / "quick" / "icon.png").read_bytes()[:4] == b"\x89PNG"

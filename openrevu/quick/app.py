@@ -89,8 +89,8 @@ def main(argv=None):
     app = QGuiApplication.instance() or QGuiApplication(argv)
     app.setApplicationName("OpenRevu")
     app.setOrganizationName("OpenRevu")
-    icon = QML.parent.parent / "icons_svg" / "openrevu.svg"
-    if icon.exists():
+    icon = QML.parent / "icon.png"
+    if icon.exists() and sys.platform != "darwin":        # there the app itself carries it
         app.setWindowIcon(QIcon(str(icon)))
     qInstallMessageHandler(lambda kind, context, text: print(text, file=sys.stderr))
     opener = _FileOpener()                               # before loading: Finder does not wait

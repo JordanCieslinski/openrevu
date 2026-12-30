@@ -14,6 +14,7 @@ a = Analysis(
     pathex=[root],
     datas=[
         (os.path.join(root, "openrevu", "quick", "qml"), os.path.join("openrevu", "quick", "qml")),
+        (os.path.join(root, "openrevu", "quick", "icon.png"), os.path.join("openrevu", "quick")),
         (os.path.join(root, "LICENSE"), "."),
         (os.path.join(root, "THIRD_PARTY_NOTICES.md"), "."),
     ],
@@ -21,9 +22,11 @@ a = Analysis(
     excludes=["PyQt5", "tkinter", "matplotlib", "IPython", "pytest"],
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="OpenRevu Quick", console=False)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="OpenRevu Quick", console=False,
+          icon=os.path.join(SPECPATH, "icon", "openrevu.icns" if sys.platform == "darwin" else "openrevu.ico"))
 coll = COLLECT(exe, a.binaries, a.datas, name="OpenRevu Quick")
-app = BUNDLE(coll, name="OpenRevu Quick.app", bundle_identifier="org.openrevu.OpenRevu.quick", version=version,
+app = BUNDLE(coll, name="OpenRevu Quick.app", icon=os.path.join(SPECPATH, "icon", "openrevu.icns"),
+             bundle_identifier="org.openrevu.OpenRevu.quick", version=version,
              info_plist={"CFBundleExecutable": "OpenRevu Quick", "NSHighResolutionCapable": True,
                          "CFBundleShortVersionString": version, "CFBundleVersion": version,
                          "NSRequiresAquaSystemAppearance": False,        # allow the dark appearance
