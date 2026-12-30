@@ -117,10 +117,10 @@ def opened(backend, tmp_path, request):
     return backend
 
 
-LEFT, MIDDLE, NONE = 1, 4, 0        # filled in below, when PySide6 is there
+LEFT, MIDDLE, NONE, RIGHT = 1, 4, 0, 2        # filled in below, when PySide6 is there
 if find_spec("PySide6"):
     from PySide6.QtCore import Qt
-    LEFT, MIDDLE, NONE = Qt.LeftButton, Qt.MiddleButton, Qt.NoModifier
+    LEFT, MIDDLE, NONE, RIGHT = Qt.LeftButton, Qt.MiddleButton, Qt.NoModifier, Qt.RightButton
 
 
 class Window:

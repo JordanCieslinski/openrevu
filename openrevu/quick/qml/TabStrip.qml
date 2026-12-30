@@ -10,10 +10,11 @@ Item {
     property real rightSpace: Theme.gap         // the caption buttons of Windows
     property real centre: height / 2
     signal openRequested()
+    signal newRequested()
     signal moveRequested()                      // the window is being dragged by the bare strip
     onMoveRequested: strip.Window.window.startSystemMove()
 
-    readonly property real room: width - leftSpace - rightSpace - Theme.tabHeight - 2 * Theme.gap
+    readonly property real room: width - leftSpace - rightSpace - 2 * Theme.tabHeight - Theme.half - 2 * Theme.gap
     readonly property real tabWidth: Math.floor(Math.max(Theme.tabMinWidth, Math.min(Theme.tabMaxWidth,
                                      room / Math.max(1, list.count) - Theme.half)))
 
@@ -158,5 +159,15 @@ Item {
         icon_: "plus"
         label: "Open in a new tab"
         onClicked: strip.openRequested()
+    }
+    IconButton {
+        objectName: "newBlank"
+        x: plus.x + plus.width + Theme.half
+        y: list.y
+        width: Theme.tabHeight
+        height: Theme.tabHeight
+        icon_: "newFile"
+        label: "New blank PDF"
+        onClicked: strip.newRequested()
     }
 }

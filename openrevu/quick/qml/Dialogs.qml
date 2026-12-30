@@ -5,9 +5,10 @@ import "."
 
 Item {
     id: dialogs
-    readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible
+    readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible || blank.visible
 
     function open() { openFile.open() }
+    function newBlank() { blank.open() }
     function saveAs() {
         // a picture is offered its own name with .pdf, in its own folder
         if (backend.savePath !== "") {
@@ -148,6 +149,86 @@ Item {
                     else { backend.usePreset(preset.currentText); scale.close() }
                 }
             }
+        ]
+    }
+
+    Sheet {
+        id: blank
+        objectName: "newSheet"
+        title: "New blank PDF"
+        property bool landscape: false
+        onOpened: {
+            const last = backend.newChoice()
+            paperSize.currentIndex = last.size
+            landscape = last.landscape
+            pageTotal.text = "1"
+            create.forceActiveFocus()
+        }
+        function accept() {
+            backend.newDocument(paperSize.currentIndex, landscape, parseInt(pageTotal.text) || 1)
+            close()
+        }
+        component Way: TextButton {
+            id: way
+            property bool chosen: false
+            flat: true
+            width: (blank.availableWidth - Theme.gap) / 2
+            Accessible.checkable: true
+            Accessible.checked: chosen
+            Keys.onReturnPressed: blank.accept()
+            Keys.onEnterPressed: blank.accept()
+            background: Rectangle {
+                radius: Theme.buttonRadius
+                color: way.chosen || way.hovered ? Theme.hover : "transparent"
+                border.width: way.chosen ? 2 : 1
+                border.color: way.chosen ? Theme.accent : Theme.line
+                FocusRing { control: way }
+            }
+        }
+        Picker {
+            id: paperSize
+            objectName: "paperSize"
+            width: parent.width
+            model: backend.pageSizes
+            Accessible.name: "Page size"
+            // an open list takes Enter for itself
+            Keys.onReturnPressed: (e) => { if (popup.visible) e.accepted = false; else blank.accept() }
+            Keys.onEnterPressed: (e) => { if (popup.visible) e.accepted = false; else blank.accept() }
+            Tip { visible: paperSize.hovered && !paperSize.popup.visible; text: "Page size" }
+        }
+        Row {
+            width: parent.width
+            spacing: Theme.gap
+            Way { objectName: "portrait"; text: "Portrait"; chosen: !blank.landscape; onClicked: blank.landscape = false }
+            Way { objectName: "landscape"; text: "Landscape"; chosen: blank.landscape; onClicked: blank.landscape = true }
+        }
+        Row {
+            width: parent.width
+            spacing: Theme.gap
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - pageTotal.width - Theme.gap
+                text: "Number of pages"
+                color: Theme.ink
+                font.pixelSize: Theme.bodyText
+            }
+            Field {
+                id: pageTotal
+                objectName: "pageTotal"
+                width: 80
+                label: "Number of pages"
+                inputMethodHints: Qt.ImhDigitsOnly
+                validator: IntValidator { bottom: 1; top: 500 }
+                selectByMouse: true
+                onActiveFocusChanged: if (activeFocus) selectAll()
+                // Enter must create even with the box left empty, which the validator would not report
+                Keys.onReturnPressed: blank.accept()
+                Keys.onEnterPressed: blank.accept()
+            }
+        }
+        buttons: [
+            TextButton { text: "Cancel"; onClicked: blank.close() },
+            TextButton { id: create; objectName: "create"; text: "Create"; primary: true; onClicked: blank.accept() }
         ]
     }
 
