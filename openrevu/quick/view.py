@@ -283,6 +283,11 @@ class PageView(QObject):
         return {"key": pno, "px": x, "py": y, "pw": w, "ph": h, "number": number,
                 "title": record.get("title") or "", "thumb": thumb}
 
+    def refresh_rows(self):
+        """Read the pages' names again: a label can change while the pages look the same."""
+        if self.document is not None:
+            self.sheets.sync([self._sheet_row(i, row["thumb"]) for i, row in enumerate(self.sheets.rows)])
+
     def clear(self):
         self.service.cancel()
         for timer in (self._glider, self._zoomer, self._tick, self._later, self._settle):

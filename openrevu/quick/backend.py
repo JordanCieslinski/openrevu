@@ -19,6 +19,7 @@ from openrevu.scale_setup import PRESETS
 from . import editor, images, snapping, textbox
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .models import Rows
+from .page_tools import PageTools
 from .render import RenderService
 from .settings import Settings
 from .textselect import PageText
@@ -56,6 +57,7 @@ class Tab:
         self.untitled, self.folder = untitled, folder    # of a new blank document: its name, and where to save it
         self.selection: list = []
         self.text = None                # what is selected of the page text
+        self.pages: set = set()         # picked in the sidebar
 
     @property
     def name(self) -> str:
@@ -154,6 +156,7 @@ class Backend(QObject):
         self._search_query = ""
         self._hits: dict = {}
         self._markups_open = False
+        self.page_tools = PageTools(self)
         self._build_overlay()
 
     # --- properties ---
@@ -168,6 +171,7 @@ class Backend(QObject):
     searchResults = Property(QObject, lambda self: self.results, constant=True)
     markupRows = Property(QObject, lambda self: self.marks, constant=True)
     markupTotals = Property(QObject, lambda self: self.totals, constant=True)
+    pageTools = Property(QObject, lambda self: self.page_tools, constant=True)
     tileModel = Property(QObject, lambda self: self.view.tiles, constant=True)
     sheetModel = Property(QObject, lambda self: self.view.sheets, constant=True)
     reducedMotion = Property(bool, lambda self: self._reduced_motion(), notify=appearanceChanged)
@@ -312,6 +316,7 @@ class Backend(QObject):
         if not tab:
             self._tool, self._locked = "pan", False
             self.toolChanged.emit()
+        self.page_tools.selectionChanged.emit()
         self.stateChanged.emit()
         self.switched.emit()
 
@@ -639,8 +644,10 @@ class Backend(QObject):
             if not self._blocked():
                 self.uiRequest.emit("new")
         elif command.startswith("rotate"):
-            page = -1 if command.startswith("rotateAll") else view.currentPage
-            self.rotatePages(page, -90 if command.endswith("Left") else 90 if command.endswith("Right") else 180)
+            pages = range(self.document.page_count) if command.startswith("rotateAll") else self.page_tools.pages()
+            self._rotate(pages, -90 if command.endswith("Left") else 90 if command.endswith("Right") else 180)
+        elif command == "selectAll" and self.page_tools.focused:
+            self.page_tools.selectAll()
         elif command == "delete":
             self.deleteSelection()
         elif command == "duplicate":
@@ -901,6 +908,7 @@ class Backend(QObject):
     def press(self, x, y, modifiers=0):
         if not self.document:
             return
+        self.page_tools.clear()                     # back on the drawing
         if self._text.get("active") or self._zoom_box:         # this click only finishes that
             self.commitText(self._text.get("text", ""))
             self.closeZoomBox()
@@ -1009,8 +1017,11 @@ class Backend(QObject):
 
     def _renew_pages(self):
         """After a step that may have turned pages: lay them out and draw them again."""
+        before = self.page_tools.snapshot()
         if not self.view.renew():
+            self.view.refresh_rows()                # their names may have changed
             return
+        self.page_tools.follow(before)
         self._pages_changed()
         if self._tool == "textSelect":
             self._want_text(self.view.currentPage)
@@ -1037,22 +1048,36 @@ class Backend(QObject):
         rows = self.view.sheets.rows
         return rows[pno]["number"] if 0 <= pno < len(rows) else ""
 
-    @Slot(int, int)
-    def rotatePages(self, page, degrees):
-        """Turn one page, or with -1 all of them, as one undo step."""
-        if not self.document or self._blocked() or not -1 <= page < self.document.page_count:
-            return
+    def edit_pages(self, action, areas=None):
+        """Run `action(document)`, a change to the pages themselves, as the window needs it done: what is half done
+        is put away first, and afterwards the screen is drawn again. `areas` is where markups changed too (None:
+        anywhere). Returns what `action` did, or None."""
+        if not self.document or self._blocked():
+            return None
         self._finish_typing()
         self._cancel_drag()                         # and whatever was half drawn
         self._calibration = self._pointer = self._double = None
         self._clicks, self._selection = [], []
         self._update_selection()
+        result = None
         try:
-            self.document.rotate_pages(range(self.document.page_count) if page < 0 else [page], degrees)
+            result = action(self.document)
         except Exception as error:
-            self.message.emit(str(error))
+            text = str(error)
+            self.message.emit(text[:1].upper() + text[1:])
         self._renew_pages()                         # also after a failure: the document was opened again
-        self._after_edit({})
+        self._after_edit(areas)
+        return result
+
+    def _rotate(self, pages, degrees):
+        pages = list(pages)
+        self.edit_pages(lambda document: document.rotate_pages(pages, degrees), areas={})
+
+    @Slot(int, int)
+    def rotatePages(self, page, degrees):
+        """Turn one page, or with -1 all of them, as one undo step."""
+        if self.document and -1 <= page < self.document.page_count:
+            self._rotate(range(self.document.page_count) if page < 0 else [page], degrees)
 
     # --- page text ---
     def _page_text(self, pno):

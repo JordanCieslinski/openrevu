@@ -1,11 +1,25 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Window
 import "."
 
 Panel {
     id: side
     property real headerHeight: 40
     signal hideRequested()
+    signal pageFocusLeft()              // the keys go back to the drawing
+    onVisibleChanged: if (!visible) backend.pageTools.clear()
+
+    // Ctrl+C, Ctrl+A and Delete are about pages only while the list itself has the keys.
+    readonly property bool hasKeys: {
+        let item = Window.activeFocusItem
+        if (item === null || item instanceof TextInput)
+            return false
+        while (item !== null && item !== list)
+            item = item.parent
+        return item === list
+    }
+    onHasKeysChanged: backend.pageTools.focused = hasKeys
 
     Row {
         anchors.left: parent.left
@@ -49,36 +63,60 @@ Panel {
         ScrollBar.vertical: ScrollBar { }
         Accessible.role: Accessible.List
         Accessible.name: "Pages"
+        keyNavigationEnabled: false
+        Keys.onPressed: (e) => {
+            const view = backend.pageView
+            if (e.key === Qt.Key_Down || e.key === Qt.Key_Up)
+                view.page_step(e.key === Qt.Key_Down ? 1 : -1)
+            else if (e.key === Qt.Key_PageDown || e.key === Qt.Key_PageUp)
+                view.page_step(e.key === Qt.Key_PageDown ? 1 : -1)
+            else return
+            e.accepted = true
+        }
         delegate: AbstractButton {
             id: row
             required property int index
             required property string number
             required property string title
             required property string thumb
+            readonly property bool picked: backend.pageTools.selected.indexOf(index) >= 0
             width: list.width
             height: 66
             focusPolicy: Qt.TabFocus
             hoverEnabled: true
             Accessible.role: Accessible.ListItem
+            Accessible.selected: picked
             Accessible.name: (/^\d+$/.test(number) ? "Page " + number : number) + " " + title
             Component.onCompleted: backend.pageView.want_thumb(index)
             onThumbChanged: if (thumb === "") backend.pageView.want_thumb(index)
-            onClicked: backend.pageView.go_to(index)
+            onClicked: backend.pageTools.click(index, 0)
             Keys.onReturnPressed: clicked()
-            TapHandler {
-                acceptedButtons: Qt.RightButton
-                onTapped: (point) => {
-                    const at = row.mapToItem(side, point.position.x, point.position.y)
-                    pageMenu.page = row.index
-                    pageMenu.x = at.x
-                    pageMenu.y = at.y
-                    pageMenu.open()
-                }
-            }
             background: Rectangle {
                 radius: Theme.rowRadius
-                color: row.ListView.isCurrentItem || row.down ? Theme.hover : row.hovered ? Theme.hover : "transparent"
+                color: row.picked ? Theme.marquee
+                       : row.ListView.isCurrentItem || row.down || row.hovered ? Theme.hover : "transparent"
+                border.width: row.picked ? 1.5 : 0
+                border.color: Theme.accent
                 FocusRing { control: row }
+            }
+            // over the button, which does not say which keys were held
+            MouseArea {
+                z: 1
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: (mouse) => {
+                    list.forceActiveFocus()
+                    if (mouse.button === Qt.RightButton) {
+                        backend.pageTools.rightClick(row.index)
+                        const at = mapToItem(side, mouse.x, mouse.y)
+                        pageMenu.page = row.index
+                        pageMenu.x = at.x
+                        pageMenu.y = at.y
+                        pageMenu.open()
+                    } else {
+                        backend.pageTools.click(row.index, mouse.modifiers)
+                    }
+                }
             }
             contentItem: Item {
                 Item {
