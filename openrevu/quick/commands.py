@@ -6,6 +6,7 @@ CONTROL = "Meta" if sys.platform == "darwin" else "Ctrl"
 
 # (id, title, key sequence, menu)
 COMMANDS = [
+    ("new", "New Blank PDF…", "Ctrl+N", "File"),
     ("open", "Open…", "Ctrl+O", "File"),
     ("save", "Save", "Ctrl+S", "File"),
     ("saveAs", "Save As…", "Ctrl+Shift+S", "File"),
@@ -31,6 +32,12 @@ COMMANDS = [
     ("appearanceSystem", "Appearance: Follow System", "", "View"),
     ("appearanceLight", "Appearance: Light", "", "View"),
     ("appearanceDark", "Appearance: Dark", "", "View"),
+    ("snap", "Snap to Drawing", "F8", "View"),
+    ("rotateLeft", "Rotate Page Left", "Ctrl+L", "Page"),
+    ("rotateRight", "Rotate Page Right", "Ctrl+R", "Page"),
+    ("rotateHalf", "Turn Page Upside Down", "", "Page"),
+    ("rotateAllLeft", "Rotate All Pages Left", "", "Page"),
+    ("rotateAllRight", "Rotate All Pages Right", "", "Page"),
     ("tool:pan", "Pan", "Shift+V", "Tools"),
     ("tool:select", "Select", "V", "Tools"),
     ("tool:textSelect", "Select Text", "Shift+T", "Tools"),
@@ -52,5 +59,5 @@ COMMANDS = [
     ("tool:calibrate", "Calibrate Scale…", "S", "Tools"),
     ("scale", "Set Scale…", "", "Tools"),
 ]
-NEEDS_DOCUMENT = {c[0] for c in COMMANDS} - {"open", "search", "sidebar", "appearanceSystem", "appearanceLight",
-                                             "appearanceDark"}
+NEEDS_DOCUMENT = {c[0] for c in COMMANDS} - {"new", "open", "search", "sidebar", "snap", "appearanceSystem",
+                                             "appearanceLight", "appearanceDark"}

@@ -11,7 +11,7 @@ MenuBar {
                                            || ["copy", "selectAll", "undo", "redo"].indexOf(command.id) >= 0)
     }
     Instantiator {
-        model: ["File", "Edit", "View", "Tools"]
+        model: ["File", "Edit", "View", "Page", "Tools"]
         delegate: Menu {
             id: menu
             required property string modelData

@@ -740,6 +740,12 @@ class Backend(QObject):
                 self._selection += [s for s in group if s not in self._selection]
         self._update_selection()
 
+    def _pages_changed(self):
+        """The pages themselves changed (turned, added): forget what was read from them."""
+        for key in [k for k in self._page_texts if self._current and k[0] == self._current.id]:
+            del self._page_texts[key]
+        self._tsel = None
+
     # --- page text ---
     def _page_text(self, pno):
         """The text of a page, or None while it has not arrived."""
