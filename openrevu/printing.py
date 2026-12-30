@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from typing import Callable
 
 import pymupdf as fitz
-from PyQt5 import QtCore, QtGui, QtPrintSupport
 
 from . import layers
+from ._qt import QtCore, QtGui, QtPrintSupport
 
 # Pixels for one page are rendered in horizontal bands of at most this many bytes (RGB), so a plotter
 # sheet at full printer resolution never needs the whole page in memory at once.

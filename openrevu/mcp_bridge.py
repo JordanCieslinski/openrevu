@@ -11,8 +11,7 @@ import secrets
 import socket
 import tempfile
 
-from PyQt5 import QtCore, QtNetwork, QtWidgets as W
-
+from ._qt import QtCore, QtNetwork, QtWidgets as W, Signal
 from ._util import replace_file
 from .mcp_server import MAX_REPLY, MAX_REQUEST, connection_file, read_connection
 from .mcp_tools import Pending, Refused, Tools
@@ -91,8 +90,8 @@ class _Connection(QtCore.QObject):
 class McpBridge(QtCore.QObject):
     """McpBridge(window): start(), stop(), running. state_changed(bool) follows start/stop (also emitted with False
     when start fails); activity(str) is a short line for the status bar."""
-    state_changed = QtCore.pyqtSignal(bool)
-    activity = QtCore.pyqtSignal(str)
+    state_changed = Signal(bool)
+    activity = Signal(str)
 
     def __init__(self, window):
         super().__init__(window)

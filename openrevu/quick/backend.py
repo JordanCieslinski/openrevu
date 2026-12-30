@@ -52,7 +52,6 @@ class Tab:
 
     def __init__(self, ident, document, password=None, source="", untitled="", folder=""):
         self.id, self.document, self.password = ident, document, password
-        self.pages = document.page_count        # as in the bytes it was opened from
         self.source = source            # the picture it was made from, until it has been saved as a PDF
         self.untitled, self.folder = untitled, folder    # of a new blank document: its name, and where to save it
         self.selection: list = []
@@ -566,6 +565,7 @@ class Backend(QObject):
             return
         self._current.source = ""
         self.settings.set("folder", os.path.dirname(os.path.abspath(path)))
+        self.view.saved()
         self._restore_selection(order)                  # saving renumbers the objects in the file
         self._placed = list(self._selection) if placed else []
         self._update_selection()
@@ -788,7 +788,7 @@ class Backend(QObject):
         if self._snapper.key != tab.id:
             def data():                     # saving it out takes a while, so only when the pages have changed
                 doc = tab.document.doc
-                if doc.stream is not None and doc.page_count == tab.pages:
+                if doc.stream is not None and not self.view.reshaped(tab.id):
                     return bytes(doc.stream)
                 return doc.tobytes()
             self._snapper.open(tab.id, data, tab.password)

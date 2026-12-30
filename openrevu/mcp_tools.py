@@ -14,9 +14,9 @@ import secrets
 import tempfile
 
 import pymupdf as fitz
-from PyQt5 import QtCore, QtWidgets as W
 
 from . import __version__, counting, markup_shapes, quantities, scale_setup, takeoff_model, turn, visual_match
+from ._qt import QtCore, QtWidgets as W
 from ._util import undo_step
 from .core import STATUSES, UNITS, Document, Markup, Scale, _xget
 from .markup_meta import status_names

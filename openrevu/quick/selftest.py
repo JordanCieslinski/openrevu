@@ -51,11 +51,12 @@ def selftest(picture=None) -> int:
 def _run(tmp, picture, steps, held):
     import pymupdf as fitz
     from PySide6.QtCore import QCoreApplication, qInstallMessageHandler
-    from PySide6.QtGui import QColor, QGuiApplication, QImage
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtWidgets import QApplication
 
     from .app import create
 
-    app = QGuiApplication.instance() or QGuiApplication([sys.argv[0]])
+    app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("OpenRevu")
     app.setOrganizationName("OpenRevu")
     printed, errors, arrived = [], [], []

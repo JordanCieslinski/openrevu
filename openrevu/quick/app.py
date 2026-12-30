@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
+from PySide6.QtWidgets import QApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
@@ -57,7 +58,7 @@ def ui_font() -> QFont:
 
 
 def create(backend=None):
-    """(engine, backend, warnings) with the window loaded. A QGuiApplication must exist."""
+    """(engine, backend, warnings) with the window loaded. A QApplication must exist."""
     warnings: list = []
     if QQuickStyle.name() != "Basic":              # it cannot be set again once controls are loaded
         QQuickStyle.setStyle("Basic")
@@ -86,7 +87,7 @@ def create(backend=None):
 
 def main(argv=None):
     argv = list(sys.argv if argv is None else argv)
-    app = QGuiApplication.instance() or QGuiApplication(argv)
+    app = QApplication.instance() or QApplication(argv)       # with widgets, for the print dialog
     app.setApplicationName("OpenRevu")
     app.setOrganizationName("OpenRevu")
     icon = QML.parent / "icon.png"

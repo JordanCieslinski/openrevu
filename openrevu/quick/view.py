@@ -34,18 +34,20 @@ TICK_BUDGET = 0.006                   # seconds of composing per event loop turn
 
 
 def page_state(document):
-    """(rotation, width, height) of every page as it is shown."""
+    """(rotation, width, height, content) of every page. `content` changes when what is drawn on the page does, or
+    when another page takes its place; markups are not part of it."""
     out = []
     for pno in range(document.page_count):
         page = document.doc[pno]
         rect = page.rect
-        out.append((page.rotation, rect.width, rect.height))
+        content = page.xref, document.doc.xref_get_key(page.xref, "Contents")[1]
+        out.append((page.rotation, rect.width, rect.height, content))
     return out
 
 
 def _layout(state):
     y, pages = 0.0, []
-    for _, width, height in state:
+    for _, width, height, _ in state:
         pages.append((-width / 2, y, width, height))
         y += height + GAP
     return pages
@@ -92,7 +94,7 @@ class PageView(QObject):
         self.pages: list = []                      # (x, y, width, height) in world units
         self.state: list = []                      # page_state of what is laid out
         self._password = None
-        self._reshaped: set = set()                # keys whose pages changed in number or size since opening
+        self._reshaped: set = set()                # keys whose pages are no longer those of the bytes they were opened from
         self.images: dict = {}                     # picture id -> QImage
         self.provider_store = self.images
         self.tiles = Rows(["key", "px", "py", "pw", "ph", "level", "source"], self)
@@ -164,7 +166,16 @@ class PageView(QObject):
         document, key = self.document, self._key
         # the bytes it was opened from, unless pages have been added or removed since
         data = document._dump if key in self._reshaped else lambda: bytes(document.doc.stream)
-        self.service.open(key, data, self._password, [rotation for rotation, _, _ in self.state])
+        self.service.open(key, data, self._password, [page[0] for page in self.state])
+
+    def reshaped(self, key) -> bool:
+        """Whether the pages of document `key` differ from the bytes it was opened from, turning aside."""
+        return key in self._reshaped
+
+    def saved(self):
+        """The document was written: saving renumbers its objects, but the pages look as they did."""
+        if self.document is not None:
+            self.state = page_state(self.document)
 
     def renew(self) -> bool:
         """Lay out and draw again what has changed about the pages themselves, keeping the reader on the same
@@ -180,10 +191,11 @@ class PageView(QObject):
         x, y, w, h = self.pages[pno]
         at = wx - x, wy - y
 
-        def paper(rotation, width, height):
-            return (height, width) if rotation % 180 else (width, height)
+        def paper(rotation, width, height, content):
+            return ((height, width) if rotation % 180 else (width, height)), content
         if len(state) != len(self.state) or any(paper(*a) != paper(*b) for a, b in zip(state, self.state)):
-            turned = set(range(max(len(state), len(self.state))))
+            count = max(len(state), len(self.state))
+            turned = {i for i in range(count) if state[i:i + 1] != self.state[i:i + 1]}
             self._reshaped.add(self._key)
             self.service.forget(self._key)                 # its copy has the wrong pages: send the file again
             pno = min(pno, len(state) - 1)

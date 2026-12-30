@@ -38,8 +38,8 @@ def qt_lifetime():
     if find_spec("PySide6") is None:
         yield None
         return
-    from PySide6.QtGui import QGuiApplication
-    yield QGuiApplication.instance() or QGuiApplication([])
+    from PySide6.QtWidgets import QApplication
+    yield QApplication.instance() or QApplication([])
 
 
 @pytest.fixture(autouse=True)
