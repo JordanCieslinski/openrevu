@@ -41,7 +41,13 @@ Item {
         "rotateLeft": "M5.500 8h4.500l2.500 2.500V16h-7zM10 8v2.500h2.500M13.500 5.500C11.500 2.500 7.500 2 5 4.500M4.500 1.500V5H8",
         "rotateRight": "M5.500 8h4.500l2.500 2.500V16h-7zM10 8v2.500h2.500M4.500 5.500C6.500 2.500 10.500 2 13 4.500M13.500 1.500V5H10",
         "newFile": "M10.500 2.500H4v13h10V6zM10.500 2.500V6H14M9 8.500v5M6.500 11h5",
-        "chevron": "M6.500 7.800L9 10.300l2.500-2.500"
+        "chevron": "M6.500 7.800L9 10.300l2.500-2.500",
+        "firstPage": "M5 4.500v9M12.500 5L8.500 9l4 4",
+        "previousPage": "M11 5L7 9l4 4",
+        "nextPage": "M7 5l4 4-4 4",
+        "lastPage": "M13 4.500v9M5.500 5l4 4-4 4",
+        "minus": "M4 9h10",
+        "fitPage": "M3 6.500V3h3.500M11.500 3H15v3.500M15 11.500V15h-3.500M6.500 15H3v-3.500M6.500 6.500h5v5h-5z"
     })
     implicitWidth: Theme.iconSize
     implicitHeight: Theme.iconSize

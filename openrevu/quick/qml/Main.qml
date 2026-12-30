@@ -76,7 +76,7 @@ ApplicationWindow {
         const top = rightGroup.y + rightGroup.height + gap
         const right = window.width - iw - Theme.edge - (listShown ? Theme.listWidth + Theme.edge : window.safeRight)
         const left = (sidebarVisible ? Theme.sidebarEdge + Theme.sidebarWidth : 0) + Theme.edge
-        inspectorRoom = window.height - top - Theme.edge
+        inspectorRoom = window.height - top - Theme.edge - window.barSpace
         const b = backend.selectionBounds
         if (b.length === 4 && backend.selectionPlaced) {
             // just placed: the page stays put; the inspector takes the clear side, or ends above the markup
@@ -348,6 +348,7 @@ ApplicationWindow {
 
     // Undo and redo keep to their own corner, out of the way of the tools.
     Panel {
+        id: history
         objectName: "history"
         visible: backend.hasDocument
         width: historyRow.width + 10
@@ -377,13 +378,29 @@ ApplicationWindow {
         }
     }
 
+    // Pages and zoom: centred under the drawing, or as near as Undo and Redo allow.
+    BottomBar {
+        id: bottomBar
+        objectName: "bottomBar"
+        visible: backend.hasDocument
+        readonly property real least: history.x + history.width + Theme.gap
+        readonly property real most: window.width - Theme.edge - window.safeRight
+        room: most - least
+        x: Math.round(Math.max(least, Math.min((window.width + (window.sidebarVisible ? history.x : 0)) / 2 - width / 2,
+                                               most - width)))
+        y: window.height - height - Theme.edge
+        onFinished: pages.forceActiveFocus()
+    }
+    // How far the panels on the right must stop above the bottom for the bar.
+    readonly property real barSpace: Theme.barHeight + Theme.edge
+
     MarkupsPanel {
         id: marks
         visible: x < window.width
         x: window.listShown ? window.width - width - Theme.edge : window.width + Theme.shadowBlur
         y: rightGroup.y + rightGroup.height + Theme.gap
         width: Theme.listWidth
-        height: window.height - y - Theme.edge
+        height: window.height - y - Theme.edge - window.barSpace
         onCloseRequested: window.listShown = false
         Behavior on x { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
     }
@@ -414,7 +431,7 @@ ApplicationWindow {
         width: toastText.width + 32
         height: toastText.height + 20
         x: Math.round((window.width - width) / 2)
-        y: window.height - height - 24
+        y: window.height - height - window.barSpace - 24
         visible: toastTimer.running
         fill: Theme.panelSolid
         Text {

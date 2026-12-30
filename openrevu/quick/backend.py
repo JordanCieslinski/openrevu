@@ -213,7 +213,7 @@ class Backend(QObject):
             return ""
         pno = min(self.view.currentPage, len(self.view.sheets.rows) - 1)
         number = self.view.sheets.rows[pno]["number"]
-        label = number if not number.isdigit() else f"Page {number} of {len(self.view.pages)}"
+        label = number if number != str(pno + 1) else f"Page {number} of {len(self.view.pages)}"
         return f"{label} · {editor.scale_text(self.document, pno)}"
 
     def _set_appearance(self, value):
@@ -673,6 +673,8 @@ class Backend(QObject):
             view.set_zoom(view.zoom / 1.25)
         elif command == "actualSize":
             view.set_zoom(1.0)
+        elif command in ("nextPage", "previousPage"):
+            view.page_step(1 if command == "nextPage" else -1)
         elif command == "snap":
             self._toggle_snapping()
         elif command == "scale":
@@ -1016,6 +1018,25 @@ class Backend(QObject):
             self.search(self._search_query)
 
     # --- pages ---
+    @Slot(str, result=bool)
+    def goToPage(self, text):
+        """Show the page with this label, or else with this number. False if there is none."""
+        text = text.strip().casefold()
+        rows = self.view.sheets.rows
+        found = next((i for i, row in enumerate(rows) if row["number"].casefold() == text), None)
+        if found is None and text.isdigit() and 1 <= int(text) <= len(rows):
+            found = int(text) - 1
+        if found is None:
+            return False
+        self.view.go_to(found)
+        return True
+
+    @Slot(int, result=str)
+    def pageLabel(self, pno):
+        """What the page is called: its label, or its number."""
+        rows = self.view.sheets.rows
+        return rows[pno]["number"] if 0 <= pno < len(rows) else ""
+
     @Slot(int, int)
     def rotatePages(self, page, degrees):
         """Turn one page, or with -1 all of them, as one undo step."""
