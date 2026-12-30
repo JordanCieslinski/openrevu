@@ -1659,7 +1659,7 @@ class Backend(QObject):
             return
         if hasattr(value, "toVariant"):
             value = value.toVariant()
-        if name in ("color", "fill"):
+        if name in ("color", "fill", "labelColor", "labelFill"):
             value = [round(float(v), 4) for v in value]
         if name == "format":                        # the last choice is what new measurements get
             self._keep_style(editor.selected(self.document, self._selection)[-1:], value)

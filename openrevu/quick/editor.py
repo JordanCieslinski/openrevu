@@ -9,7 +9,7 @@ import math
 
 import pymupdf as fitz
 
-from openrevu import markup_meta, markup_shapes, measure_style, quantities, turn
+from openrevu import markup_meta, markup_shapes, measure_label, measure_style, quantities, turn
 from openrevu._util import undo_step
 from openrevu.core import PARENT_KEY, STATUSES, TEXT_MARKUP_TYPES, Document, Markup, _now, _xget, cloud_points
 from openrevu.geometry import ellipse_points
@@ -52,7 +52,7 @@ class Drawing(Document):
     def _label(self, pno, center, text, color, parent):
         super()._label(pno, center, text, color, parent)
         page = self._page(pno)
-        if page.rotation:
+        if page.rotation and measure_label.look_at(self.doc, parent.xref) is None:
             label = page.load_annot(page.annot_xrefs()[-1][0])           # the one just added
             label.set_rotation(page.rotation)
             label.update()
@@ -256,6 +256,7 @@ def _dress(m, defaults):
         style = measure_style.DEFAULT_LENGTH if quantities.DIMS[kind] == 1 and unit in ("ft", "in") else ""
     if style:
         measure_style.put(m, style)
+    measure_label.put(m, defaults.get("label") or {})      # no white box unless one was chosen
     m._relabel(kind)
 
 
@@ -280,6 +281,8 @@ def mark_text(doc, kind, pno, quads, defaults=None):
 
 
 PROPERTIES = ("color", "fill", "width", "opacity", "fontsize")
+# of a measurement's label, as the interface names them
+LABEL = {"labelColor": "color", "labelFont": "font", "labelBold": "bold", "labelSize": "size", "labelFill": "fill"}
 
 
 def _apply_defaults(doc, pno, xref, leader, defaults):
@@ -311,6 +314,8 @@ def type_of(m) -> str:
 def defaults_of(m):
     """The properties of a markup that new ones of its type would take."""
     out = {name: _current(m, name) for name in PROPERTIES if _applies(m, name)}
+    if _labelled(m):
+        out["label"] = measure_label.look(m)
     if not 0 <= out.get("opacity", 1) <= 1:
         out["opacity"] = 1.0
     return out
@@ -325,6 +330,10 @@ def _applies(m, name) -> bool:
     if name == "width":
         return kind not in TEXT_MARKUP_TYPES and kind not in ("FreeText", "Text", "Stamp")
     return True
+
+
+def _labelled(m) -> bool:
+    return bool(m.measurement()) and any(c.subject == "Label" for c in m._children_markups())
 
 
 def can_resize(m) -> str:
@@ -441,7 +450,7 @@ def duplicate(doc, selection):
 
 def _copy_looks(source, copy):
     """What was chosen for a measurement, onto a copy of it."""
-    for key in (measure_style.KEY,):
+    for key in (measure_style.KEY, measure_label.KEY):
         value = _xget(source.d.doc, source.xref, key)
         if value:
             copy.d.doc.xref_set_key(copy.xref, key, f"({value})")
@@ -475,6 +484,8 @@ def set_property(doc, selection, name, value):
     if name == "format":                                    # only what measures the same kind of thing
         dim = _dim(value)
         items = [m for m in items if m.measurement() and dim(m)]
+    if name in LABEL:
+        items = [m for m in items if _labelled(m)]
     if not items or all(_same(_current(m, name), value) for m in items):
         return None
     wanted = [(m.page_no, m.xref) for m in items]
@@ -511,6 +522,8 @@ def _set(m, name, value):
     measured = m.measurement()
     if name == "format":
         measure_style.set_style(m, value)
+    elif name in LABEL:
+        measure_label.set_look(m, **{LABEL[name]: value})
     elif name == "subject":
         m.set_subject(value)
     elif name == "comment":
@@ -558,6 +571,9 @@ def _current(m, name):
         return getattr(m, name)
     if name == "format":
         return measure_style.current(m)
+    if name in LABEL:
+        value = measure_label.look(m)[LABEL[name]]
+        return value if value is not None else []          # [] is "as the line"
     if name == "color":
         return _colour_of(m)
     if name == "fill":
@@ -615,6 +631,7 @@ def info(doc, selection):
         "fontSize": next((textbox.style(x)[0] for x in [m, *reversed(items)] if textbox.is_box(x)), 0),
         "sizes": list(textbox.SIZES),
         "canDefault": one and bool(type_of(m)),
+        "label": _label_info(m) if measured and _labelled(m) else {},
         "value": value_text(m) if one else "",
         "format": measure_style.current(m) if measured else "",
         "formats": [{"id": i, "text": t} for i, t in measure_style.choices(m)] if measured else [],
@@ -632,6 +649,11 @@ def info(doc, selection):
         "author": m.author if one else "",
         "isText": kind == "FreeText" or kind == "Text",
     }
+
+
+def _label_info(m):
+    look = measure_label.look(m)
+    return {**look, "color": look["color"] or _colour_of(m), "matches": look["color"] is None}
 
 
 def scale_text(doc, pno):

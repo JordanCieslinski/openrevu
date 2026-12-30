@@ -1394,6 +1394,9 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     # --- measurements (takeoff) ---
     def _label(self, pno, center, text, color, parent):
+        from .measure_label import draw
+        if draw(self, pno, center, text, color, parent):     # a label whose look was chosen
+            return
         lines = text.split("\n")
         w, h = 6.2 * max(map(len, lines)) + 8, 8 + 6 * (len(lines) - 1)
         r = fitz.Rect(center[0] - w / 2, center[1] - h, center[0] + w / 2, center[1] + h)
