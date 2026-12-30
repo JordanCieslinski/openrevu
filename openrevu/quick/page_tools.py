@@ -105,6 +105,8 @@ class PageTools(QObject):
             self.paste(-1)
         elif command == "deletePages":
             self.delete()
+        elif command == "insertBlank":
+            self.insertBlank(-1)
 
     @property
     def waiting(self) -> bool:
@@ -192,6 +194,49 @@ class PageTools(QObject):
         self.b.edit_pages(lambda document: page_ops.delete_pages(document, pages))
         if self.b.document.page_count < count:
             self._land(pages[0], ())
+
+    # --- blank pages ---
+    @Slot(int)
+    def insertBlank(self, after):
+        """Ask what blank page to put after page `after` (-1: after the one being looked at)."""
+        if not self.b.document:
+            return
+        after = self.b.view.currentPage if after < 0 else after
+        self.ask("blank", after, after=after, landscape=self._wide(after))
+
+    def _wide(self, page):
+        width, height = self.b.view.pages[page][2:]
+        return width > height
+
+    @Slot(int, int, bool, str, str, result=str)
+    def addBlank(self, after, size, landscape, width, height):
+        """`size`: 0 is the size of the page the question was about, then page_ops.PAGE_SIZES, then a size typed in
+        inches. Returns why it cannot be done, or ""."""
+        if not self._ask or self._ask[0] != "blank":
+            return ""
+        page = self._ask[1]
+        if size > len(page_ops.PAGE_SIZES):                 # typed: it says itself which way round it is
+            try:
+                wide, high = (float(v.strip().replace(",", ".")) * 72 for v in (width, height))
+            except ValueError:
+                return "Type the width and height in inches, for example 24 and 36."
+        else:
+            if size == 0:
+                wide, high = self.b.view.pages[page][2:]
+            else:
+                _, wide, high = page_ops.PAGE_SIZES[size - 1]
+            if (wide > high) != landscape:
+                wide, high = high, wide
+        if not (page_ops.SMALLEST <= wide <= page_ops.LARGEST and page_ops.SMALLEST <= high <= page_ops.LARGEST):
+            return "A page can be from 0.05 to 200 inches on each side."
+        if not 0 <= after <= len(self.b.view.pages):
+            return f"Type a page from 0 to {len(self.b.view.pages)}."
+        self._answer("blank")
+        new = self.b.edit_pages(lambda document: page_ops.insert_blank(document, after - 1, wide, high))
+        if new:
+            self._land(new[0], new)
+        self.b._drain()
+        return ""
 
     def _land(self, page, picked):
         """Show `page`, and pick `picked`, after pages were added or taken away."""

@@ -19,6 +19,7 @@ from openrevu.scale_setup import PRESETS
 from . import editor, images, snapping, textbox
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .models import Rows
+from .page_ops import PAGE_SIZES
 from .page_tools import PageTools
 from .render import RenderService
 from .settings import Settings
@@ -34,10 +35,6 @@ SNAP_LINE = 6     # and a line
 SNAP_PAGES = 8    # pages whose lines are kept
 TEXT_PAGES = 30   # pages whose text is kept for selecting
 NO_TEXT = "No selectable text on this page"
-PAGE_SIZES = (("Letter  8.5 × 11 in", 612, 792), ("Tabloid  11 × 17 in", 792, 1224),   # portrait, in points
-              ("Arch C  18 × 24 in", 1296, 1728), ("Arch D  24 × 36 in", 1728, 2592),
-              ("Arch E1  30 × 42 in", 2160, 3024), ("A4  210 × 297 mm", 595, 842),
-              ("A3  297 × 420 mm", 842, 1191), ("A1  594 × 841 mm", 1684, 2384))
 MAX_NEW_PAGES = 500
 
 

@@ -17,6 +17,10 @@ from openrevu.sheets import read_record, write_record
 from . import images
 
 KEEP_ONE = "A PDF must keep at least one page."
+PAGE_SIZES = (("Letter  8.5 × 11 in", 612, 792), ("Tabloid  11 × 17 in", 792, 1224),   # portrait, in points
+              ("Arch C  18 × 24 in", 1296, 1728), ("Arch D  24 × 36 in", 1728, 2592),
+              ("Arch E1  30 × 42 in", 2160, 3024), ("A4  210 × 297 mm", 595, 842),
+              ("A3  297 × 420 mm", 842, 1191), ("A1  594 × 841 mm", 1684, 2384))
 SMALLEST, LARGEST = 3.0, 14400.0       # the sides a PDF page can have, in points
 
 
