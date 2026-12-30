@@ -11,16 +11,18 @@ import pymupdf as fitz
 from PySide6.QtCore import Property, QObject, QStandardPaths, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QTextBlockFormat, QTextCursor
 
-from openrevu import markup_shapes, turn
+from openrevu import markup_shapes, measure_extend, measure_style, quantities, turn
 from openrevu.core import Scale, parse_length
 from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
 
-from . import editor, images, snapping, textbox
+from . import editor, grab, images, snapping, textbox
 from .claude import Claude
 from .commands import COMMANDS, NEEDS_DOCUMENT
+from .edgeslide import EdgeSlide
 from .models import Rows
 from .render import RenderService
+from .scaleflow import ScaleFlow
 from .settings import Settings
 from .stamps import Stamps
 from .textselect import PageText
@@ -88,6 +90,7 @@ class Backend(QObject):
     overlayChanged = Signal()
     textChanged = Signal()
     zoomBoxChanged = Signal()
+    movableChanged = Signal()
     cueChanged = Signal()
     snappingChanged = Signal()
     appearanceChanged = Signal()
@@ -113,6 +116,7 @@ class Backend(QObject):
         self._tsel = None               # {"page", "from", "to", "mode"}: the selected page text
         self._clicks: list = []         # the last two presses of the Pan tool
         self._zoom_box = None           # the point of the drawing the zoom box zooms about
+        self._movable = False           # Pan is over a selected markup, which a drag would move
         self._locked = False            # the tool stays after placing
         self._placed: list = []         # the markups just placed, while they stay selected
         self._double = None             # (time, x, y) of a double-click on text
@@ -148,6 +152,7 @@ class Backend(QObject):
         self._marks_at: dict = {}                       # (tab, page) -> (revision, snapping.MarkupPoints)
         self._cue = None                                # (world x, world y, kind) of what the pointer snapped to
         self._hover = None                              # where the pointer last was, to snap when lines arrive
+        self.slide = EdgeSlide(self)
         saved = self.settings.get("appearance")
         self._appearance = saved if saved in ("system", "light", "dark") else "system"
         self._pending = None            # (tab, then, discard) while the unsaved-changes question is open
@@ -158,6 +163,7 @@ class Backend(QObject):
         self._search_query = ""
         self._hits: dict = {}
         self._markups_open = False
+        self.scales = ScaleFlow(self)
         self._build_overlay()
 
     # --- properties ---
@@ -176,6 +182,8 @@ class Backend(QObject):
     markupTotals = Property(QObject, lambda self: self.totals, constant=True)
     tileModel = Property(QObject, lambda self: self.view.tiles, constant=True)
     sheetModel = Property(QObject, lambda self: self.view.sheets, constant=True)
+    scaling = Property(QObject, lambda self: self.scales, constant=True)
+    edgeSlide = Property(QObject, lambda self: self.slide, constant=True)
     reducedMotion = Property(bool, lambda self: self._reduced_motion(), notify=appearanceChanged)
 
     @staticmethod
@@ -337,6 +345,7 @@ class Backend(QObject):
         self.closeZoomBox()
         self._show_cue(None)
         self._stamps.hide_ghost()
+        self.scales.leave()
         self._calibration = self._pointer = self._hover = None
         self._current.selection, self._selection = self._selection, []
         self._current.text, self._tsel = self._tsel, None
@@ -694,6 +703,7 @@ class Backend(QObject):
             self._toggle_snapping()
         elif command == "scale":
             self._calibration = None
+            self.scales.reset()
             self.scaleRequested.emit("")
         elif command.startswith("appearance"):
             self.appearance = command[len("appearance"):].lower()
@@ -712,6 +722,7 @@ class Backend(QObject):
         self.closeZoomBox()
         self._show_cue(None)
         self._clicks = []
+        self.slide.stop()
         if tool != self._tool:
             self._locked = False
         self._tool = tool
@@ -756,7 +767,21 @@ class Backend(QObject):
     # --- what new markups look like ---
     def _defaults(self, kind):
         value = self.settings.get("default/" + kind)
-        return value if isinstance(value, dict) else {}
+        value = dict(value) if isinstance(value, dict) else {}
+        if kind in editor.MEASURES:
+            value["format"] = self._styles().get(editor.MEASURES[kind])
+        return value
+
+    def _styles(self):
+        """The ways of writing lengths (1), areas (2) and volumes (3) that were last chosen."""
+        return {dim: self.settings.get(f"format/{dim}") for dim in (1, 2, 3)}
+
+    def _keep_style(self, items, style):
+        for m in items:
+            r = m.measurement() and quantities.reported(m)
+            if r and r[0] in quantities.DIMS:
+                self.settings.set(f"format/{quantities.DIMS[r[0]]}", style)
+                return
 
     @Slot(QObject, float)
     def setLineHeight(self, document, height):
@@ -778,6 +803,8 @@ class Backend(QObject):
         if not kind:
             return
         self.settings.set("default/" + kind, editor.defaults_of(m))
+        if m.measurement():
+            self._keep_style([m], measure_style.current(m))
         self.message.emit(f"New {'text box' if kind == 'text' else kind} markups will look like this one.")
 
     # --- snapping ---
@@ -900,6 +927,7 @@ class Backend(QObject):
 
     @Slot()
     def pointerLeft(self):
+        self.slide.stop()
         self._hover = None
         self._stamps.hide_ghost()
         self._show_cue(None)
@@ -934,7 +962,12 @@ class Backend(QObject):
             held = not shift and self._press_handle(x, y)
             self._clicks = [*self._clicks[-1:], (x, y, self.view.to_world(x, y), before, held)]
             if not held:
-                self._drag = {"kind": "pan", "screen": (x, y), "last": (x, y), "moved": False, "shift": shift}
+                where = None if shift else self._on_selected(x, y)
+                if where:                               # let go without dragging, it is a click all the same
+                    self._drag = {"kind": "move", "page": where[0], "from": where[1], "screen": (x, y),
+                                  "moved": False, "delta": (0.0, 0.0), "click": True}
+                else:
+                    self._drag = {"kind": "pan", "screen": (x, y), "last": (x, y), "moved": False, "shift": shift}
         elif self._tool == "textSelect":
             self._press_text(x, y, shift)
         elif self._tool == "select":
@@ -953,10 +986,13 @@ class Backend(QObject):
                     return True
                 pno, xref = self._selection[0]
                 m = editor.find(self.document, pno, xref)
+                if i == 2 and measure_extend.can_extend(m):
+                    return self._press_extend(x, y, m)
                 self._drag = {"kind": self._handle_kind, "page": pno, "xref": xref, "handle": i,
                               "from": self._point(x, y, pno)[1], "rect": tuple(m.rect),
                               "points": m.points() if self._handle_kind == "points" else [], "moved": False,
-                              "screen": (x, y), "closed": m.kind == "Polygon"}
+                              "screen": (x, y), "closed": m.kind == "Polygon",
+                              "pulled": measure_extend.extension(m)}
                 if self._handle_kind == "box":
                     # pen strokes and text boxes are not snapped
                     self._drag["keep"] = m.kind == "Stamp"
@@ -966,6 +1002,20 @@ class Backend(QObject):
                         self._drag["frame"] = snapping.vertex_bounds(m)
                 return True
         return False
+
+    def _press_extend(self, x, y, m):
+        """Take the handle in the middle of a length's line. False where the line is too short to have one."""
+        a, b = (self.view.page_to_screen(m.page_no, p) for p in m.points())
+        if math.dist(a, b) < 5 * GRAB:
+            return False
+        self._drag = {"kind": "extend", "page": m.page_no, "xref": m.xref, "from": self._point(x, y, m.page_no)[1],
+                      "points": m.points(), "base": measure_extend.extension(m), "moved": False, "screen": (x, y)}
+        return True
+
+    def _extension(self, drag):
+        nx, ny = measure_extend.normal(drag["points"])
+        dx, dy = drag["to"][0] - drag["from"][0], drag["to"][1] - drag["from"][1]
+        return drag["base"] + dx * nx + dy * ny
 
     def _press_select(self, x, y, shift):
         if not shift and self._press_handle(x, y):
@@ -998,6 +1048,22 @@ class Backend(QObject):
             self._update_selection()
         self._drag = {"kind": "move", "page": pno, "from": point, "screen": (x, y), "moved": False,
                       "delta": (0.0, 0.0)}
+
+    def _on_selected(self, x, y):
+        """(page, point) when the pointer is on one of the selected markups, else None."""
+        where = self._selection and self._point(x, y)
+        if not where:
+            return None
+        here = [s for s in self._selection if s[0] == where[0]]
+        hit = any(grab.on(m, where[1], self._tol()) for m in editor.selected(self.document, here))
+        return where if hit else None
+
+    movable = Property(bool, lambda self: self._movable, notify=movableChanged)
+
+    def _set_movable(self, value):
+        if value != self._movable:
+            self._movable = value
+            self.movableChanged.emit()
 
     def _click(self, x, y, shift):
         """A click of the Pan tool that did not drag: it picks the markup under it."""
@@ -1229,6 +1295,7 @@ class Backend(QObject):
         if self._tool == "stamp":
             self._move_ghost(x, y)
         drag = self._drag
+        self._set_movable(bool(self._tool == "pan" and not drag and self._on_selected(x, y)))
         if drag and not drag["moved"]:
             sx, sy = drag["screen"]
             if math.hypot(x - sx, y - sy) < SLOP:
@@ -1238,6 +1305,7 @@ class Backend(QObject):
                 self._lift(drag["page"])
             elif drag["kind"] == "textbox" and drag["handle"] in textbox.CORNERS:
                 self.view.set_floating(drag["page"], {drag["xref"]})       # stretched as the corner is pulled
+        self.slide.pointer(x, y)                    # after the drag above is known to be one
         if drag and drag["kind"] == "pan":
             self.view.scroll_by(drag["last"][0] - x, drag["last"][1] - y)
             drag["last"] = (x, y)
@@ -1278,7 +1346,7 @@ class Backend(QObject):
                 self._draft = (pno, [points[0], point])
         elif drag and drag["kind"] == "move":
             drag["delta"] = (point[0] - drag["from"][0], point[1] - drag["from"][1])
-        elif drag and drag["kind"] in ("box", "points", "marquee", "textbox"):
+        elif drag and drag["kind"] in ("box", "points", "marquee", "textbox", "extend"):
             drag["to"] = point
         elif not self._draft:
             return
@@ -1351,6 +1419,8 @@ class Backend(QObject):
                 self._update_selection()
         elif drag["moved"]:
             self._commit_drag(drag)
+        elif drag.get("click"):
+            self._click(x, y, False)
         if drag["kind"] in ("box", "points"):
             self._hover = None
             self._show_cue(None)
@@ -1360,6 +1430,10 @@ class Backend(QObject):
         try:
             if drag["kind"] == "move":
                 areas = editor.move(self.document, self._selection, *drag["delta"])
+            elif drag["kind"] == "extend":
+                if "to" not in drag:
+                    return
+                areas = editor.extend(self.document, drag["page"], drag["xref"], self._extension(drag))
             elif drag["kind"] == "textbox":
                 if "to" not in drag:
                     return
@@ -1495,7 +1569,11 @@ class Backend(QObject):
 
     @Slot()
     def finish(self):
-        self._finish()
+        """Enter: close the shape being drawn, or be done counting."""
+        if self._tool == "count":
+            self.setTool("pan")
+        else:
+            self._finish()
 
     def _finish(self, text=""):
         if not self._draft:
@@ -1505,7 +1583,9 @@ class Backend(QObject):
         if not editor.enough(tool, points):
             return
         self._draft = None
-        if tool == "calibrate":
+        if tool == "scaleWindow":
+            self.scales.picked(pno, points[0], points[-1])
+        elif tool == "calibrate":
             self._calibration = (pno, points[0], points[-1])
             self.scaleRequested.emit(f"{math.dist(points[0], points[-1]) / 72:.2f} in on paper")
         else:
@@ -1559,10 +1639,15 @@ class Backend(QObject):
                 look = markup_shapes.text_format(m)
                 size, colour, fill = look["size"], look["color"], look["fill"]
                 pad = textbox.style(m)[1]
+                if not fill:                            # its own text would show through the one being typed
+                    self.view.hide(pno, {xref}, tuple(m.rect))
+                    fill = ()
 
         def web(c):
             return "" if not c or len(c) != 3 else "#" + "".join(f"{round(v * 255):02x}" for v in c)
-        return {"size": float(size), "color": web(colour), "fill": web(fill), "pad": float(pad)}
+        # "" is white paper; a box without a fill shows the drawing behind the typing
+        ground = "transparent" if fill is not None and not len(fill) else web(fill)
+        return {"size": float(size), "color": web(colour), "fill": ground, "pad": float(pad)}
 
     @Slot(str)
     def setDraftText(self, text):
@@ -1576,6 +1661,7 @@ class Backend(QObject):
             return
         self._text = {"active": False}
         self.textChanged.emit()
+        self.view.unhide()
         self._draft = None
         pno, box = state["page"], state["box"]
         if state["create"]:
@@ -1595,6 +1681,7 @@ class Backend(QObject):
         if self._text.get("active"):
             self._text = {"active": False}
             self._draft = None
+            self.view.unhide()
             self.textChanged.emit()
             self._build_overlay()
 
@@ -1664,8 +1751,10 @@ class Backend(QObject):
             return
         if hasattr(value, "toVariant"):
             value = value.toVariant()
-        if name in ("color", "fill"):
+        if name in ("color", "fill", "labelColor", "labelFill"):
             value = [round(float(v), 4) for v in value]
+        if name == "format":                        # the last choice is what new measurements get
+            self._keep_style(editor.selected(self.document, self._selection)[-1:], value)
         self._apply(self._selection, name, value)
 
     @Slot()
@@ -1676,26 +1765,25 @@ class Backend(QObject):
     # --- scale ---
     @Slot(str, str, result=str)
     def calibrate(self, length, unit):
-        """Set the scale of the page from the two points. Returns why it could not, or ""."""
+        """Set the scale from the two points, where Set Scale asked for it (else on their page). Returns why it
+        could not, or ""."""
         if not self._calibration:
             return "Draw a line of known length first."
         pno, a, b = self._calibration
         try:
             scale = Scale.from_calibration(a, b, parse_length(length, unit), unit)
-            self.document.set_scale(scale, page=pno)
         except Exception as error:
             return str(error)
         self._calibration = None
-        self._after_edit({})
-        self.setTool("pan")
+        self.scales.finish(scale, pno)
         return ""
 
     @Slot(str)
     def usePreset(self, name):
         if self.document and name in PRESETS:
             self._calibration = None
-            self.document.set_scale(PRESETS[name], page=self.view.currentPage)
-            self._after_edit({})
+            self.scales.reset()
+            self.scales.finish(PRESETS[name])
 
     # --- what is drawn over the pages ---
     def _update_selection(self):
@@ -1707,7 +1795,7 @@ class Backend(QObject):
             items = editor.selected(self.document, self._selection)
             for m in items:
                 if m.kind in ("Line", "Polygon", "PolyLine") and m.subject != "Cloud":
-                    points, closed = m.points(), m.kind == "Polygon"
+                    points, closed = grab.drawn_path(m), m.kind == "Polygon"
                 elif turn.angle(m):
                     points, closed = turn.corners(m), True
                 else:
@@ -1725,6 +1813,11 @@ class Backend(QObject):
                     self._want_lines(m.page_no)
                 if self._handle_kind == "points":
                     self._handles = [self.view.page_to_world(m.page_no, p) for p in m.points()]
+                    if measure_extend.can_extend(m):        # a third, in the middle of the line as drawn
+                        line = measure_extend.path(m)
+                        a, b = (line[1], line[2]) if len(line) == 4 else line
+                        self._handles.append(self.view.page_to_world(m.page_no, ((a[0] + b[0]) / 2,
+                                                                                 (a[1] + b[1]) / 2)))
                 elif self._handle_kind in ("box", "textbox"):
                     r = m.rect
                     self._handles = [self.view.page_to_world(m.page_no, (r.x0 + fx * r.width, r.y0 + fy * r.height))
@@ -1758,9 +1851,15 @@ class Backend(QObject):
                     self.view.stretch_floating(drag["page"], drag["rect"], (x0, y0, x1, y1))
                     label, label_x, label_y = f"{size:g} pt", self._pointer[0] + 14, self._pointer[1] + 16
                 outlines, handles = [], []
+            elif "to" in drag and drag["kind"] == "extend":
+                line = measure_extend.shifted(drag["points"], self._extension(drag))
+                preview = self._world_path(drag["page"], line, False)
+                outlines, handles = [], []
             elif "to" in drag:
                 shape = self._dragged_geometry(drag)
                 if drag["kind"] == "points":
+                    if drag.get("pulled"):
+                        shape = measure_extend.shifted(shape, drag["pulled"])
                     preview = self._world_path(drag["page"], shape, drag["closed"])
                 else:
                     x0, y0, x1, y1 = shape
@@ -1789,7 +1888,7 @@ class Backend(QObject):
                 preview = self._world_path(pno, path, closed)
             if self._text["active"]:                    # the editor shows the box, which may grow past the drag
                 preview = blank
-            label = editor.running_value(self.document, pno, tool, shown)
+            label = editor.running_value(self.document, pno, tool, shown, self._styles())
             if label and self._pointer:
                 label_x, label_y = self._pointer[0] + 14, self._pointer[1] + 16
         highlights, bar = [], []

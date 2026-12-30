@@ -5,7 +5,7 @@ import "."
 
 Item {
     id: dialogs
-    readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible || blank.visible || claude.visible
+    readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible || update.visible || blank.visible || claude.visible
 
     function claudeConnection() { claude.open() }
     function open() { openFile.open() }
@@ -91,65 +91,20 @@ Item {
             TextButton { text: "Open"; primary: true; onClicked: password.accept() }
         ]
     }
+    ScaleSheet { id: scale }
     Sheet {
-        id: scale
-        objectName: "scaleSheet"
-        property string measured: ""
-        property string problem: ""
-        title: measured ? "Calibrate scale" : "Set scale"
-        message: measured ? "The line is " + measured + ". How long is it really?" : "Choose the scale of this page."
-        onOpened: { problem = ""; if (measured) { real.text = ""; real.forceActiveFocus() } }
-        function accept() {
-            problem = backend.calibrate(real.text, unit.currentText)
-            if (!problem) close()
-        }
-        Row {
-            visible: scale.measured !== ""
-            width: parent.width
-            spacing: Theme.gap
-            Field {
-                id: real
-                width: parent.width - unit.width - Theme.gap
-                label: "Real length"
-                placeholderText: "For example 12' 6\""
-                onAccepted: scale.accept()
-            }
-            Picker {
-                id: unit
-                width: 80
-                height: Theme.buttonHeight
-                model: ["ft", "in", "yd", "m", "cm", "mm"]
-                Accessible.name: "Unit"
-                Tip { visible: unit.hovered; text: "Unit" }
-            }
-        }
-        Picker {
-            id: preset
-            visible: scale.measured === ""
-            width: parent.width
-            height: Theme.buttonHeight
-            model: backend.scalePresets
-            Accessible.name: "Scale"
-            Tip { visible: preset.hovered; text: "Scale" }
-        }
-        Text {
-            visible: text !== ""
-            width: parent.width
-            text: scale.problem
-            wrapMode: Text.Wrap
-            color: Theme.danger
-            font.pixelSize: Theme.noteText
-        }
+        id: update
+        objectName: "updateSheet"
+        property int count: 0
+        title: "Update measurements?"
+        message: count === 1 ? "1 measurement was taken where the scale changes. Work it out again with the new scale?"
+                 : count + " measurements were taken where the scale changes. Work them out again with the new scale?"
+        closePolicy: Popup.NoAutoClose
+        function answer(how) { close(); backend.scaling.answer(how) }
         buttons: [
-            TextButton { text: "Cancel"; onClicked: scale.close() },
-            TextButton {
-                text: "Set"
-                primary: true
-                onClicked: {
-                    if (scale.measured) scale.accept()
-                    else { backend.usePreset(preset.currentText); scale.close() }
-                }
-            }
+            TextButton { text: "Cancel"; onClicked: update.answer("cancel") },
+            TextButton { objectName: "keepValues"; text: "Keep values"; onClicked: update.answer("keep") },
+            TextButton { objectName: "updateValues"; text: "Update"; primary: true; focus: true; onClicked: update.answer("update") }
         ]
     }
 
@@ -240,7 +195,12 @@ Item {
         function onUnsavedQuestion(name) { unsaved.title = "Save changes to " + name + "?"; unsaved.open() }
         function onReplaceQuestion(text) { replace.message = text; replace.open() }
         function onPasswordNeeded(name, wrong) { password.title = "Password for " + name; password.wrong = wrong; password.open() }
-        function onScaleRequested(measured) { scale.measured = measured; scale.open() }
-        function onAboutToSwitch() { scale.close() }
+        function onScaleRequested(measured) { scale.start(measured) }
+        function onAboutToSwitch() { scale.close(); update.close() }
+    }
+    Connections {
+        target: backend.scaling
+        function onEditRequested() { scale.start("") }
+        function onUpdateQuestion(count) { update.count = count; update.open() }
     }
 }

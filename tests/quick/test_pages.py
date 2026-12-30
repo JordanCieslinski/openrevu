@@ -4,7 +4,7 @@ import pymupdf as fitz
 import pytest
 from PySide6.QtCore import QObject, Qt
 
-from openrevu.core import Document
+from openrevu.core import Document, Scale
 from openrevu.quick import textbox
 
 from conftest import RIGHT, Hand, make_pdf, pump
@@ -216,6 +216,7 @@ def test_markups_turn_with_the_page_and_new_ones_land_where_drawn(two, tmp_path)
     (box,) = [m for m in hand.markups() if m.kind == "FreeText"]
     assert tuple(box.rect)[:2] == pytest.approx((200, 300), abs=2) and box.rect.width > box.rect.height
 
+    two.document.set_scale(Scale("ft", 1.0))               # a label long enough to tell which way it is written
     two.setTool("length")
     hand.click((60, 500))
     hand.click((300, 500))
@@ -531,5 +532,9 @@ def test_a_length_made_before_the_turn_is_moved_after_it(two, degrees):
     (label,) = labels(two)
     assert label.annot.rotation % 360 == degrees and label.rect.width > label.rect.height
     mid = ((line.points()[0][0] + line.points()[1][0]) / 2, (line.points()[0][1] + line.points()[1][1]) / 2)
-    assert ((label.rect.x0 + label.rect.x1) / 2, (label.rect.y0 + label.rect.y1) / 2) == pytest.approx(mid, abs=3)
+    dx, dy = (line.points()[1][i] - line.points()[0][i] for i in (0, 1))
+    off = ((label.rect.x0 + label.rect.x1) / 2 - mid[0], (label.rect.y0 + label.rect.y1) / 2 - mid[1])
+    long = (dx * dx + dy * dy) ** 0.5
+    assert abs(off[0] * dx + off[1] * dy) / long < 3        # half way along, and just off the line
+    assert 4 < abs(off[0] * dy - off[1] * dx) / long < 25
     assert_screen_shows(two.view, two.document, 0)

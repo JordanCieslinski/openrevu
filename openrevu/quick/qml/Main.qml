@@ -446,6 +446,17 @@ ApplicationWindow {
 
     Dialogs { id: dialogs }
 
+    // --- the page slides when the pointer rests near its edge; not under anything that floats over it ---
+    readonly property var floating: [strip, sidebar, toolbar, rightGroup, historyPanel, marks, inspector, search]
+        .filter(i => i.visible).map(i => [i.x, i.y, i.width, i.height])
+    Binding { target: backend.edgeSlide; property: "panels"; value: window.floating }
+    Binding { target: backend.edgeSlide; property: "covered"; value: [pages.leftSpace, pages.topSpace, pages.rightSpace] }
+    Binding {
+        target: backend.edgeSlide
+        property: "blocked"
+        value: dialogs.busy || moreMenu.visible || shareMenu.visible || !window.active
+    }
+
     // --- keys ---
     Shortcut { sequences: ["Escape"]; enabled: !dialogs.busy && !window.typing; onActivated: {
             if (window.searchShown) window.searchShown = false

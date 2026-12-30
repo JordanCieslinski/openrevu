@@ -24,7 +24,8 @@ Panel {
             ["callout", "Callout", "O", "callout"], ["note", "Note", "N", "note"]] },
         { "id": "measure", "label": "Measure", "tools": [["length", "Length", "M", "length"],
             ["area", "Area", "Shift+A", "area"], ["perimeter", "Perimeter", "Shift+P", "perimeter"],
-            ["count", "Count", "K", "count"], ["calibrate", "Calibrate scale", "S", "calibrate"]] }
+            ["count", "Count", "K", "count"], ["calibrate", "Calibrate scale", "S", "calibrate"],
+            ["scale", "Set scale", "", "measure"]] }
     ]
 
     // --- fitting --- whole groups fold into one button, in this order, only as far as needed
@@ -66,13 +67,15 @@ Panel {
     function openStamps() { stampList.open() }
     function pointing(tool) { return groups[0].tools.some(t => t[0] === tool) }
     function choose(tool) {
+        if (tool === "scale")                // a sheet, not a tool to keep in hand
+            backend.run("scale")
         // choosing the kept tool again must not let go of it
-        if (!(backend.toolLocked === true && backend.tool === tool))
+        else if (!(backend.toolLocked === true && backend.tool === tool))
             backend.setTool(tool)
     }
     function keep(tool) {
         choose(tool)
-        if (!pointing(tool) && backend.lockTool)
+        if (!pointing(tool) && tool !== "scale" && backend.lockTool)
             backend.lockTool(tool)
     }
 
@@ -82,9 +85,9 @@ Panel {
         icon_: tool[3]
         label: tool[1]
         hint: tool[2]
-        on: backend.tool === tool[0]
+        on: backend.tool === tool[0] || (tool[0] === "scale" && backend.tool === "scaleWindow")
         locked: on && backend.toolLocked === true
-        note: !backend.lockTool || bar.pointing(tool[0]) ? ""
+        note: !backend.lockTool || bar.pointing(tool[0]) || tool[0] === "scale" ? ""
               : locked ? "Kept until you choose another" : "Double-click to keep"
         enabled: backend.hasDocument
         onClicked: bar.choose(tool[0])

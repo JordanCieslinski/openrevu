@@ -124,6 +124,7 @@ class PageView(QObject):
         self._zoomer = QTimer(self, interval=8)
         self._zoomer.timeout.connect(self._zoom_step)
         self._floating = {"source": "", "px": 0.0, "py": 0.0, "pw": 0.0, "ph": 0.0, "opacity": 1.0}
+        self._hidden: dict = {}                    # where markups are left out without a floating picture
         self._tick = QTimer(self)
         self._tick.setInterval(0)
         self._tick.timeout.connect(self._work)
@@ -822,6 +823,18 @@ class PageView(QObject):
         self.update_tiles()
         if self._compose and not self._tick.isActive():
             self._tick.start()
+
+    def hide(self, pno, xrefs, rect):
+        """Leave markups out of the page while something else stands in for them."""
+        self.layer.excluded = {pno: frozenset(xrefs)}
+        self._hidden = {pno: [rect]}
+        self.changed(self._hidden)
+
+    def unhide(self):
+        areas, self._hidden = self._hidden, {}
+        if areas and self.layer:
+            self.layer.excluded = {}
+            self.changed(areas)
 
     # --- dragging ---
     def set_floating(self, pno, xrefs, opacity=1.0):

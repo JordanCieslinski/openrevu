@@ -209,6 +209,7 @@ Item {
         property real lastX: 0
         property real lastY: 0
         cursorShape: zooming ? Qt.SizeVerCursor : panning || (backend.tool === "pan" && pressed) ? Qt.ClosedHandCursor
+                     : backend.movable && !root.spaceHeld ? Qt.SizeAllCursor
                      : root.spaceHeld || backend.tool === "pan" ? Qt.OpenHandCursor
                      : backend.tool === "textSelect" ? Qt.IBeamCursor
                      : backend.tool === "select" ? Qt.ArrowCursor : Qt.CrossCursor
@@ -216,6 +217,7 @@ Item {
             root.forceActiveFocus()
             if (e.button === Qt.MiddleButton || root.spaceHeld) {
                 panning = true
+                backend.edgeSlide.stop()
                 lastX = e.x
                 lastY = e.y
             } else {
@@ -267,6 +269,8 @@ Item {
         target: null
         onScaleChanged: (delta) => root.view.zoom_at(delta, centroid.position.x, centroid.position.y)
     }
+
+    ScaleWindows { view: root.view }
 
     // Opened by a double-click with Pan: drag in it, or click + and -, to zoom about its point.
     Item {

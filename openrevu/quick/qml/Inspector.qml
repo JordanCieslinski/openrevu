@@ -80,6 +80,7 @@ Panel {
         property color value
         property string label
         property string property_: "color"
+        property string none                // the words for no colour at all, where that can be chosen
         anchors.right: parent ? parent.right : undefined
         anchors.verticalCenter: parent ? parent.verticalCenter : undefined
         implicitWidth: 20
@@ -96,6 +97,14 @@ Panel {
             border.width: 1
             border.color: Theme.line
             FocusRing { control: swatch; radius: width / 2 }
+            Rectangle {                     // struck through: there is no colour
+                visible: swatch.value.a === 0
+                anchors.centerIn: parent
+                width: parent.width
+                height: 1.5
+                rotation: -45
+                color: Theme.danger
+            }
         }
         Tip { visible: swatch.hovered || swatch.visualFocus; text: "Change " + swatch.label.toLowerCase() }
         Popup {
@@ -105,7 +114,15 @@ Panel {
             padding: Theme.gap
             focus: true
             background: Panel { fill: Theme.panelSolid }
-            contentItem: Grid {
+            contentItem: Column {
+                spacing: Theme.gap
+                TextButton {
+                    objectName: "noColor"
+                    visible: swatch.none !== ""
+                    text: swatch.none
+                    onClicked: { colors.close(); backend.setSelectionProperty(swatch.property_, []) }
+                }
+            Grid {
                 columns: 4
                 spacing: Theme.gap
                 Repeater {
@@ -134,6 +151,7 @@ Panel {
                         Tip { visible: chip.hovered; text: chip.modelData }
                     }
                 }
+            }
             }
         }
     }
@@ -174,8 +192,9 @@ Panel {
                     model: choice.options.length
                     delegate: MenuRow {
                         required property int index
-                        width: 130
+                        width: 170
                         text: choice.labels[index]
+                        checked_: choice.value !== undefined && choice.value === choice.options[index]
                         onClicked: { menu.close(); backend.setSelectionProperty(choice.property_, choice.options[index]) }
                     }
                 }
@@ -217,6 +236,20 @@ Panel {
             }
             Item { width: 1; height: 16 }
             Line_ {
+                name: "Shown as"
+                visible: (insp.info.formats || []).length > 0
+                Choice {
+                    objectName: "format"
+                    label: "Shown as"
+                    property_: "format"
+                    options: (insp.info.formats || []).map(f => f.id)
+                    labels: (insp.info.formats || []).map(f => f.text + (f.note ? "  (" + f.note + ")" : ""))
+                    value: insp.info.format
+                    shownText: ((insp.info.formats || []).find(f => f.id === insp.info.format) || {}).text
+                               || insp.info.value || "Choose"
+                }
+            }
+            Line_ {
                 name: "Name"
                 visible: insp.info.one === true
                 Value {
@@ -228,6 +261,65 @@ Panel {
             Line_ {
                 name: "Color"
                 Swatch { label: "Color"; value: insp.rgb(insp.info.color || []) }
+            }
+            readonly property var label_: insp.info.label || ({})
+            Line_ {
+                name: "Label color"
+                visible: column.label_.font !== undefined
+                Swatch {
+                    objectName: "labelColor"
+                    label: "Label color"; property_: "labelColor"; none: "Same as line"
+                    value: insp.rgb(column.label_.color || [])
+                }
+            }
+            Line_ {
+                name: "Label font"
+                visible: column.label_.font !== undefined
+                Choice {
+                    objectName: "labelFont"
+                    label: "Label font"
+                    property_: "labelFont"
+                    options: ["helvetica", "times", "courier"]
+                    labels: ["Helvetica", "Times", "Courier"]
+                    value: column.label_.font
+                    shownText: labels[options.indexOf(column.label_.font)] || ""
+                }
+            }
+            Line_ {
+                name: "Label size"
+                visible: column.label_.font !== undefined
+                Value {
+                    objectName: "labelSize"
+                    label: "Label size"
+                    value: column.label_.size ? String(Math.round(column.label_.size * 100) / 100) + " pt" : ""
+                    onCommitted: (t) => {
+                        const v = parseFloat(t)
+                        if (v >= 4 && v <= 288) backend.setSelectionProperty("labelSize", v)
+                        else text = value
+                    }
+                }
+            }
+            Line_ {
+                name: "Label bold"
+                visible: column.label_.font !== undefined
+                Choice {
+                    objectName: "labelBold"
+                    label: "Label bold"
+                    property_: "labelBold"
+                    options: [false, true]
+                    labels: ["Off", "On"]
+                    value: column.label_.bold
+                    shownText: column.label_.bold ? "On" : "Off"
+                }
+            }
+            Line_ {
+                name: "Label box"
+                visible: column.label_.font !== undefined
+                Swatch {
+                    objectName: "labelFill"
+                    label: "Label box"; property_: "labelFill"; none: "None"
+                    value: insp.rgb(column.label_.fill || [])
+                }
             }
             Line_ {
                 name: "Font size"
@@ -353,7 +445,7 @@ Panel {
             Line_ {
                 name: "Fill"
                 visible: insp.more && insp.info.hasFill === true
-                Swatch { label: "Fill"; property_: "fill"; value: insp.rgb(insp.info.fill || []) }
+                Swatch { objectName: "fill"; label: "Fill"; property_: "fill"; none: "None"; value: insp.rgb(insp.info.fill || []) }
             }
             Item {
                 width: parent.width

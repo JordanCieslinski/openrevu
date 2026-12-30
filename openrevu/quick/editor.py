@@ -9,25 +9,25 @@ import math
 
 import pymupdf as fitz
 
-from openrevu import markup_meta, markup_shapes, turn
+from openrevu import markup_meta, markup_shapes, measure_extend, measure_label, measure_style, quantities, scale_ops, turn
 from openrevu._util import undo_step
 from openrevu.core import PARENT_KEY, STATUSES, TEXT_MARKUP_TYPES, Document, Markup, _now, _xget, cloud_points
-from openrevu.geometry import ellipse_points
+from openrevu.geometry import ellipse_points, intersection
 from openrevu.scale_setup import describe, is_calibrated
 from openrevu.selection import group_id
 
 from . import textbox
 
-DRAG_TOOLS = {"pen", "rectangle", "ellipse", "line", "arrow", "cloud", "highlight", "text"}
+DRAG_TOOLS = {"pen", "rectangle", "ellipse", "line", "arrow", "cloud", "highlight", "text", "scaleWindow"}
 CLICK_TOOLS = {"polygon", "area", "perimeter"}            # a point per click
 TWO_POINT = {"line", "arrow", "length", "calibrate"}
 POINTING = {"pan", "select", "textSelect"}                # tools that draw nothing
-# placed once, then back to Pan; measuring, counting and the pen are used over and over
-ONCE = {"text", "callout", "note", "highlight", "rectangle", "ellipse", "line", "arrow", "cloud", "polygon", "stamp"}
 TOOLS = {"note", "callout", "count", "stamp"} | POINTING | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT
+# placed once, then back to Pan. Count stays (many clicks are one job); calibrate has its own way back.
+ONCE = TOOLS - POINTING - {"count", "calibrate"}
 # tools whose points snap to the drawing (the callout's only for its tip)
 SNAPPING = {"rectangle", "ellipse", "line", "arrow", "cloud", "polygon", "callout", "length", "area", "perimeter",
-            "count", "calibrate"}
+            "count", "calibrate", "scaleWindow"}
 HANDLES = ((0, 0), (.5, 0), (1, 0), (1, .5), (1, 1), (.5, 1), (0, 1), (0, .5))
 NUDGE = 14.0                                              # how far a duplicate lands from its original
 
@@ -52,7 +52,7 @@ class Drawing(Document):
     def _label(self, pno, center, text, color, parent):
         super()._label(pno, center, text, color, parent)
         page = self._page(pno)
-        if page.rotation:
+        if page.rotation and measure_label.look_at(self.doc, parent.xref) is None:
             label = page.load_annot(page.annot_xrefs()[-1][0])           # the one just added
             label.set_rotation(page.rotation)
             label.update()
@@ -120,7 +120,22 @@ def merge(*many):
     return out
 
 
+def labelled_at(doc, pno, point):
+    """The measurement whose label is under the point, or None. A label stands clear of its line."""
+    page = doc._page(pno)
+    labels = [a for a in markup_meta.page_annots(page)
+              if a.type[1] == "FreeText" and _xget(doc.doc, a.xref, PARENT_KEY) and a.info.get("subject") == "Label"]
+    for a in reversed(labels):
+        if (a.rect * page.rotation_matrix).contains(fitz.Point(point)):
+            parent = int(_xget(doc.doc, a.xref, PARENT_KEY).split()[0])
+            return parent if find(doc, pno, parent) else None
+    return None
+
+
 def hit(doc, pno, point, tol):
+    labelled = labelled_at(doc, pno, point)
+    if labelled:
+        return labelled
     m = doc.markup_at(pno, point, tol)
     if m is None or m.kind == "Widget":
         return None
@@ -131,14 +146,22 @@ def inside(doc, pno, rect):
     """Markups the dragged rectangle touches."""
     from openrevu.selection import touches
     box = fitz.Rect(rect).normalize()
-    return [(pno, m.xref) for m in markups(doc, pno) if touches(box, m)]
+
+    def pulled(m):                                  # an extended length is met where its line is drawn
+        if not measure_extend.extension(m):
+            return False
+        _, a, b, _ = measure_extend.path(m)
+        corners = [tuple(box.tl), tuple(box.tr), tuple(box.br), tuple(box.bl), tuple(box.tl)]
+        return box.contains(fitz.Point(a)) or box.contains(fitz.Point(b)) or any(
+            intersection((a, b), edge) is not None for edge in zip(corners, corners[1:]))
+    return [(pno, m.xref) for m in markups(doc, pno) if pulled(m) or touches(box, m)]
 
 
 def outline(tool, pts):
     """The line to preview for a tool and its points (visual coordinates): (points, closed)."""
     if len(pts) < 2:
         return list(pts), False
-    if tool in ("rectangle", "highlight", "text", "callout", "cloud", "ellipse"):
+    if tool in ("rectangle", "highlight", "text", "callout", "cloud", "ellipse", "scaleWindow"):
         r = fitz.Rect(pts[0], pts[-1]).normalize()
         if tool == "cloud" and r.width > 1 and r.height > 1:
             return cloud_points(r), True
@@ -148,22 +171,30 @@ def outline(tool, pts):
     return list(pts), tool in ("polygon", "area", "perimeter") and len(pts) > 2
 
 
-def running_value(doc, pno, tool, pts):
+MEASURES = {"length": 1, "perimeter": 1, "area": 2}      # the measuring tools, by the dimensions of what they give
+
+
+def as_written(doc, kind, value, unit, styles=None):
+    """A quantity that is not on the page yet, as a new measurement would show it. `styles` are the ways chosen
+    for new ones, {1: for lengths, 2: for areas}."""
+    dim = quantities.DIMS.get(kind)
+    style = (styles or {}).get(dim) or (measure_style.DEFAULT_LENGTH if dim == 1 and unit in ("ft", "in") else "")
+    return measure_style.text(kind, value, unit, style) or doc.fmt(kind, value, unit)
+
+
+def running_value(doc, pno, tool, pts, styles=None):
     """The text shown beside the pointer while measuring."""
     if len(pts) < 2 or tool not in ("length", "area", "perimeter", "calibrate"):
         return ""
     sc = doc.scale_at(pno, pts)
     if tool == "calibrate":
         return f"{math.dist(pts[0], pts[-1]) / 72:.2f} in on paper"
-    if tool == "length":
-        text = doc.fmt("length", sc.length(pts), sc.unit)
-    elif tool == "area" and len(pts) > 2:
-        text = doc.fmt("area", sc.area(pts), sc.unit)
-    elif tool == "perimeter":
-        text = doc.fmt("perimeter", sc.length(pts + pts[:1] if len(pts) > 2 else pts), sc.unit)
+    if tool == "area" and len(pts) > 2:
+        text = as_written(doc, "area", sc.area(pts), sc.unit, styles)
     else:
-        text = doc.fmt("length", sc.length(pts), sc.unit)
-    return text if is_calibrated(doc, pno) else f"{text} (scale not set)"
+        closed = tool == "perimeter" and len(pts) > 2
+        text = as_written(doc, "length", sc.length(pts + pts[:1] if closed else pts), sc.unit, styles)
+    return text if scale_ops.calibrated_at(doc, pno, pts) else f"{text} (scale not set)"
 
 
 def enough(tool, pts) -> bool:
@@ -230,12 +261,26 @@ def create(doc, tool, pno, pts, text="", defaults=None):
         if tool in ("text", "callout"):
             textbox.adopt(find(doc, pno, xref))
         _apply_defaults(doc, pno, xref, leader and leader.xref, defaults or {})
+        if tool in MEASURES:
+            _dress(find(doc, pno, xref), defaults or {})
         if tool in ("text", "callout"):
             textbox.fit(find(doc, pno, xref))              # grown if what was typed does not fit
             if leader:
                 textbox.attach(find(doc, pno, xref), find(doc, pno, leader.xref))
     new = [m for m in doc.markups(page_no=pno, include_children=True) if m.xref not in before]
     return xref, {pno: [tuple(m.rect) for m in new]}
+
+
+def _dress(m, defaults):
+    """Give a new measurement its way of writing the value, and redraw its label."""
+    kind, value, unit = quantities.reported(m)
+    style = defaults.get("format")
+    if not style or measure_style.text(kind, value, unit, style) is None:
+        style = measure_style.DEFAULT_LENGTH if quantities.DIMS[kind] == 1 and unit in ("ft", "in") else ""
+    if style:
+        measure_style.put(m, style)
+    measure_label.put(m, defaults.get("label") or {})      # no white box unless one was chosen
+    m._relabel(kind)
 
 
 TEXT_COLOURS = {"highlight": (1, 1, 0), "underline": (0, 0.6, 0), "strikeout": (1, 0, 0)}
@@ -259,12 +304,14 @@ def mark_text(doc, kind, pno, quads, defaults=None):
 
 
 PROPERTIES = ("color", "fill", "width", "opacity", "fontsize")
+# of a measurement's label, as the interface names them
+LABEL = {"labelColor": "color", "labelFont": "font", "labelBold": "bold", "labelSize": "size", "labelFill": "fill"}
 
 
 def _apply_defaults(doc, pno, xref, leader, defaults):
     for name in PROPERTIES:
         value = defaults.get(name)
-        if value is None or (name == "fill" and not value and not textbox.is_box(find(doc, pno, xref))):
+        if value is None:                               # [] is a choice: no fill
             continue
         for target in (xref, leader):
             m = target and find(doc, pno, target)
@@ -290,6 +337,8 @@ def type_of(m) -> str:
 def defaults_of(m):
     """The properties of a markup that new ones of its type would take."""
     out = {name: _current(m, name) for name in PROPERTIES if _applies(m, name)}
+    if _labelled(m):
+        out["label"] = measure_label.look(m)
     if not 0 <= out.get("opacity", 1) <= 1:
         out["opacity"] = 1.0
     return out
@@ -304,6 +353,10 @@ def _applies(m, name) -> bool:
     if name == "width":
         return kind not in TEXT_MARKUP_TYPES and kind not in ("FreeText", "Text", "Stamp")
     return True
+
+
+def _labelled(m) -> bool:
+    return bool(m.measurement()) and any(c.subject == "Label" for c in m._children_markups())
 
 
 def can_resize(m) -> str:
@@ -410,6 +463,7 @@ def duplicate(doc, selection):
                 pts = [(p[0] + NUDGE, p[1] + NUDGE) for p in m.points()]
                 add = getattr(doc, "add_" + measured[0])
                 xref = add(pno, pts, color=colour, subject=m.subject)[0].xref
+                _copy_looks(m, find(doc, pno, xref))
             elif measured and measured[0] == "count":
                 centre = (m.rect.tl + m.rect.br) / 2
                 xref = doc.add_count(pno, (centre.x + NUDGE, centre.y + NUDGE), colour, m.subject).xref
@@ -427,6 +481,27 @@ def duplicate(doc, selection):
         out.setdefault(pno, []).extend(tuple(m.rect) for m in doc.markups(page_no=pno, include_children=True)
                                        if m.xref not in before)
     return made, out, skipped
+
+
+def extend(doc, pno, xref, distance):
+    """Pull a length's line away from its points, as one undo step. Returns areas to redraw."""
+    before = areas([find(doc, pno, xref)])
+    measure_extend.set_extension(find(doc, pno, xref), distance)
+    return merge(before, areas([find(doc, pno, xref)]))
+
+
+def _copy_looks(source, copy):
+    """What was chosen for a measurement, onto a copy of it."""
+    for key in (measure_style.KEY, measure_label.KEY):
+        value = _xget(source.d.doc, source.xref, key)
+        if value:
+            copy.d.doc.xref_set_key(copy.xref, key, f"({value})")
+    if measure_extend.extension(source):
+        measure_extend.put(copy, measure_extend.extension(source))
+    copy.set_width(source.annot.border.get("width", 1))
+    copy.set_opacity(source.annot.opacity if 0 <= source.annot.opacity <= 1 else 1.0)
+    copy.set_colors(fill=tuple(source.annot.colors.get("fill") or ()))
+    copy._relabel(copy.measurement()[0])
 
 
 def _colour_of(m):
@@ -450,6 +525,11 @@ def set_property(doc, selection, name, value):
         items = [callout[0]]                                # the leader has no words of its own
     if name == "fontsize":
         items = [m for m in items if textbox.is_box(m)]
+    if name == "format":                                    # only what measures the same kind of thing
+        dim = _dim(value)
+        items = [m for m in items if m.measurement() and dim(m)]
+    if name in LABEL:
+        items = [m for m in items if _labelled(m)]
     if not items or all(_same(_current(m, name), value) for m in items):
         return None
     wanted = [(m.page_no, m.xref) for m in items]
@@ -474,9 +554,21 @@ def set_property(doc, selection, name, value):
     return merge(before, areas(selected(doc, changed)))
 
 
+def _dim(style):
+    """Whether a way of writing fits a measurement."""
+    def fits(m):
+        kind, number, unit = quantities.reported(m)
+        return measure_style.text(kind, number, unit, style) is not None
+    return fits
+
+
 def _set(m, name, value):
     measured = m.measurement()
-    if name == "subject":
+    if name == "format":
+        measure_style.set_style(m, value)
+    elif name in LABEL:
+        measure_label.set_look(m, **{LABEL[name]: value})
+    elif name == "subject":
         m.set_subject(value)
     elif name == "comment":
         m.set_comment(value)
@@ -521,6 +613,11 @@ def _same(a, b) -> bool:
 def _current(m, name):
     if name in ("subject", "comment", "status", "author"):
         return getattr(m, name)
+    if name == "format":
+        return measure_style.current(m)
+    if name in LABEL:
+        value = measure_label.look(m)[LABEL[name]]
+        return value if value is not None else []          # [] is "as the line"
     if name == "color":
         return _colour_of(m)
     if name == "fill":
@@ -549,8 +646,7 @@ def title(m):
 
 
 def value_text(m):
-    measured = m.measurement()
-    return m.d.fmt(*measured) if measured else ""
+    return quantities.text(m)
 
 
 def info(doc, selection):
@@ -566,7 +662,9 @@ def info(doc, selection):
     if one and measured and measured[0] == "area":
         pts = m.outline()
         sc = doc.scale_at(m.page_no, pts)
-        detail = "Perimeter " + doc.fmt("perimeter", sc.length(pts + pts[:1]), sc.unit)
+        length = sc.length(pts + pts[:1])
+        write = as_written(doc, "perimeter", length, sc.unit) if measure_style.stored(m) else None
+        detail = "Perimeter " + (write or doc.fmt("perimeter", length, sc.unit))
     subject = m.subject
     opacity = m.annot.opacity
     width = m.annot.border.get("width", -1)
@@ -577,7 +675,10 @@ def info(doc, selection):
         "fontSize": next((textbox.style(x)[0] for x in [m, *reversed(items)] if textbox.is_box(x)), 0),
         "sizes": list(textbox.SIZES),
         "canDefault": one and bool(type_of(m)),
+        "label": _label_info(m) if measured and _labelled(m) else {},
         "value": value_text(m) if one else "",
+        "format": measure_style.current(m) if measured else "",
+        "formats": [{"id": i, "text": t, "note": _finest(i)} for i, t in measure_style.choices(m)] if measured else [],
         "detail": detail,
         "subject": subject if one else "",
         "color": _colour_of(m),
@@ -592,6 +693,17 @@ def info(doc, selection):
         "author": m.author if one else "",
         "isText": kind == "FreeText" or kind == "Text",
     }
+
+
+def _finest(style):
+    """What tells the feet-and-inches choices apart when a round value reads the same in all of them."""
+    unit, _, n = style.partition(":")
+    return "" if unit != "ftin" else 'to 1"' if n == "1" else f'to 1/{n}"'
+
+
+def _label_info(m):
+    look = measure_label.look(m)
+    return {**look, "color": look["color"] or _colour_of(m), "matches": look["color"] is None}
 
 
 def scale_text(doc, pno):
@@ -615,7 +727,16 @@ def rows(doc):
 
 
 def totals(doc):
-    return [{"name": kind.capitalize(), "value": doc.fmt(kind, value, unit)}
+    styles: dict = {}                       # a total is written as its parts are, when they all agree
+    for m in doc.markups():
+        r = quantities.reported(m)
+        if r:
+            styles.setdefault((r[0], r[2]), set()).add(measure_style.stored(m))
+
+    def write(kind, unit, value):
+        same = styles.get((kind, unit), set())
+        return (len(same) == 1 and measure_style.text(kind, value, unit, next(iter(same)))) or doc.fmt(kind, value, unit)
+    return [{"name": kind.capitalize(), "value": write(kind, unit, value)}
             for (kind, unit), value in sorted(doc.takeoff().items())]
 
 

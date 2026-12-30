@@ -558,6 +558,11 @@ class Markup:
         if self.kind == "Circle":
             vr = self.rect
             return ((vr.x0 + vr.x1) / 2, (vr.y0 + vr.y1) / 2)
+        if kind == "length":
+            from .measure_extend import path
+            pts = path(self)
+            if len(pts) == 4:                          # the middle of the line where it is drawn
+                return ((pts[1][0] + pts[2][0]) / 2, (pts[1][1] + pts[2][1]) / 2)
         pts = self.points()
         if kind == "angle":
             return pts[1]
@@ -1399,6 +1404,9 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
 
     # --- measurements (takeoff) ---
     def _label(self, pno, center, text, color, parent):
+        from .measure_label import draw
+        if draw(self, pno, center, text, color, parent):     # a label whose look was chosen
+            return
         lines = text.split("\n")
         w, h = 6.2 * max(map(len, lines)) + 8, 8 + 6 * (len(lines) - 1)
         r = fitz.Rect(center[0] - w / 2, center[1] - h, center[0] + w / 2, center[1] + h)

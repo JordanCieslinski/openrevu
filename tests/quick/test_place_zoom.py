@@ -7,13 +7,14 @@ from PySide6.QtTest import QTest
 from conftest import LEFT, NONE, Hand, pump
 from test_point import SHIFT, double, double_in_window, mouse
 
-ONCE = ["rectangle", "ellipse", "line", "arrow", "cloud", "highlight", "polygon", "note", "text", "callout"]
+ONCE = ["rectangle", "ellipse", "line", "arrow", "cloud", "highlight", "polygon", "note", "text", "callout", "pen",
+        "length", "area", "perimeter"]
 
 
 def place(b, tool):
     """One markup drawn the way the tool is used."""
     hand = Hand(b)
-    if tool == "polygon":
+    if tool in ("polygon", "area", "perimeter"):
         for p in [(100, 100), (220, 100), (220, 190), (100, 100)]:
             hand.click(p)
     elif tool == "note":
@@ -38,18 +39,16 @@ def test_after_placing_the_tool_is_pan_and_the_markup_selected(opened, tool):
     assert set(opened._selection) == made
 
 
-@pytest.mark.parametrize("tool", ["pen", "length", "area", "perimeter", "count"])
-def test_measuring_counting_and_the_pen_stay(opened, tool):
+def test_count_stays_until_enter_or_escape(opened):
     hand = Hand(opened)
-    opened.setTool(tool)
-    if tool in ("area", "perimeter"):
-        for p in [(100, 100), (220, 100), (220, 190), (100, 100)]:
-            hand.click(p)
-    elif tool == "count":
+    for end in (opened.finish, opened.escape):
+        opened.setTool("count")
         hand.click((100, 100))
-    else:
-        hand.drag((100, 100), (260, 180))
-    assert opened.document.markups() and opened.tool == tool and not opened.selection
+        hand.click((200, 100))
+        assert opened.tool == "count" and not opened.selection
+        end()
+        assert opened.tool == "pan"
+    assert len(hand.markups()) == 4
 
 
 def test_a_locked_tool_stays_until_another_is_chosen_or_escape(opened):
@@ -95,7 +94,7 @@ def test_handles_work_in_pan_and_the_body_still_pans(opened):
     assert opened.tool == "pan" and tuple(grown) == pytest.approx((r.x0, r.y0, r.x1 + 40, r.y1 + 20), abs=1.5)
     opened.view.set_zoom(3.0)
     before = opened.view.sx, opened.view.sy
-    hand.drag((140, 100), (120, 90))                    # its outline, away from the handles
+    hand.drag((120, 130), (100, 120))                   # inside the unfilled box: that is still the drawing
     assert (opened.view.sx, opened.view.sy) != before and tuple(hand.markups()[0].rect) == tuple(grown)
 
 
@@ -224,7 +223,7 @@ def test_the_zoom_box_in_the_window(window):
     world = view.to_world(700, 420)
     double_in_window(w, 700, 420)
     item = w.root.findChild(QObject, "zoomBox")
-    assert item.property("visible") and (item.width(), item.height()) == (130, 256)
+    assert item.property("visible") and (item.width(), item.height()) == (92, 180)
     assert w.centre(item) == QPoint(700, 420)
     plus = next(w.items(lambda i: i.objectName() == "zoomIn"))
     minus = next(w.items(lambda i: i.objectName() == "zoomOut"))

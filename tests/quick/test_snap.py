@@ -370,6 +370,8 @@ def test_real_clicks_in_the_window_land_on_the_corners_and_alt_gets_through(wind
         w.click(w.point(p) + QPoint(5, 5))
     (m,) = b.document.markups()
     assert [c for p in m.points() for c in p] == pytest.approx([100, 100, 300, 100], abs=1e-3)
+    w.key(Qt.Key_M)                                     # the line was placed, and the tool went back to Pan
+    w.settle()
     at = QPointF(w.point((100, 220)) + QPoint(5, 5))
     for held, kind in ((Qt.NoModifier, "end"), (Qt.AltModifier, ""), (Qt.NoModifier, "end")):
         QCoreApplication.sendEvent(w.root, QMouseEvent(QEvent.MouseMove, at, w.root.mapToGlobal(at), Qt.NoButton,
