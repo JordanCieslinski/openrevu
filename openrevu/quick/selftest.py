@@ -253,6 +253,12 @@ def _run(tmp, picture, steps, held):
         pump(shows(green), seconds=20, what="the colour to come back")
         steps.append("grayscale")
 
+        backend.settings.set("stampFolder", os.path.join(tmp, "stamps"))      # nothing is kept: see above
+        backend.stamps.refresh()                        # previews are drawn by a process of their own
+        pump(lambda: not backend.stamps.busy, seconds=30, what="the stamp previews")
+        assert all(r["source"] for r in backend.stamps.rows.rows if r["name"]), "a built-in stamp has no picture"
+        steps.append("stamp previews")
+
         _claude(tmp, backend, root, pump)
         steps.append("Claude connection")
 

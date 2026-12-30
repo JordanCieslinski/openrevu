@@ -76,6 +76,7 @@ def create(backend=None):
     engine = QQmlApplicationEngine()
     engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
     engine.addImageProvider("page", Pictures(backend.view.images))
+    engine.addImageProvider("stamp", Pictures(backend.stamps.images))
     engine.rootContext().setContextProperty("backend", backend)
     engine.addImportPath(str(QML))
     engine.load(QUrl.fromLocalFile(str(QML / "Main.qml")))

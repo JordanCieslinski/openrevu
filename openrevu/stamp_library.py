@@ -308,6 +308,42 @@ def _wrapper(pdf: fitz.Document, page: fitz.Page, art: fitz.Document, inner: int
     return outer
 
 
+def fit_stamp(bounds, aw: float, ah: float, where) -> fitz.Rect:
+    """Where artwork of size aw x ah goes on a page of `bounds` (visual coordinates): at a point, centred on it at
+    its natural size; in a rectangle, fitted inside it with its proportions kept. Always on the page."""
+    where = tuple(float(v) for v in where)
+    if len(where) not in (2, 4) or not all(map(math.isfinite, where)):
+        raise ValueError("Give a point or a rectangle.")
+    if len(where) == 4:
+        box = fitz.Rect(where).normalize()
+        if box.width < 1 or box.height < 1:
+            raise ValueError("The stamp rectangle is too small.")
+        scale = min(box.width / aw, box.height / ah)
+        cx, cy = (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
+    else:
+        side = max(aw, ah)
+        scale = max(NATURAL_SIDE[0], min(side, NATURAL_SIDE[1])) / side
+        cx, cy = where
+    scale = min(scale, bounds.width / aw, bounds.height / ah)
+    w, h = aw * scale, ah * scale
+    x = max(0, min(cx - w / 2, bounds.width - w))
+    y = max(0, min(cy - h / 2, bounds.height - h))
+    return fitz.Rect(x, y, x + w, y + h)
+
+
+def place_art(doc, art: fitz.Document, pno: int, rect_or_point, *, opacity: float = 1.0, content: str = "Stamp"):
+    """Put page 1 of `art` on page `pno` as a stamp, as one undo step, and return the annotation."""
+    if not 0 <= pno < doc.page_count:
+        raise ValueError("That page does not exist.")
+    where = fit_stamp(doc._page(pno).rect, art[0].rect.width, art[0].rect.height, rect_or_point)
+    with undo_step(doc):
+        page = doc._page(pno)
+        annot = _add_annot(doc.doc, page, doc._ru(pno, where), art, opacity)
+        annot.set_info(title=doc.author, subject="Stamp", content=content)
+        annot.update()
+    return annot
+
+
 class StampLibrary:
     """A folder with stamps.json and assets/. Nothing is created until something is saved."""
 
@@ -597,32 +633,8 @@ class StampLibrary:
         Coordinates are visual page coordinates and the result is kept on the page.
         """
         stamp = self.get(stamp) if isinstance(stamp, str) else _clean(stamp)
-        where = tuple(float(v) for v in rect_or_point)
-        if len(where) not in (2, 4) or not all(map(math.isfinite, where)):
-            raise ValueError("Give a point or a rectangle.")
         if not 0 <= pno < doc.page_count:
             raise ValueError("That page does not exist.")
         art, content = self._art(stamp, doc, pno)
         with art:
-            bounds = doc._page(pno).rect
-            aw, ah = art[0].rect.width, art[0].rect.height
-            if len(where) == 4:
-                box = fitz.Rect(where).normalize()
-                if box.width < 1 or box.height < 1:
-                    raise ValueError("The stamp rectangle is too small.")
-                scale = min(box.width / aw, box.height / ah)
-                cx, cy = (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
-            else:
-                side = max(aw, ah)
-                scale = max(NATURAL_SIDE[0], min(side, NATURAL_SIDE[1])) / side
-                cx, cy = where
-            scale = min(scale, bounds.width / aw, bounds.height / ah)
-            w, h = aw * scale, ah * scale
-            x = max(0, min(cx - w / 2, bounds.width - w))
-            y = max(0, min(cy - h / 2, bounds.height - h))
-            with undo_step(doc):
-                page = doc._page(pno)
-                annot = _add_annot(doc.doc, page, doc._ru(pno, fitz.Rect(x, y, x + w, y + h)), art, stamp.opacity)
-                annot.set_info(title=doc.author, subject="Stamp", content=content)
-                annot.update()
-        return annot
+            return place_art(doc, art, pno, rect_or_point, opacity=stamp.opacity, content=content)

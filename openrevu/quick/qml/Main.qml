@@ -136,6 +136,7 @@ ApplicationWindow {
             else if (name === "markups") window.listShown = !window.listShown
             else if (name === "search") window.openSearch()
             else if (name === "claudeOn") dialogs.claudeConnection()
+            else if (name === "stamps") toolbar.openStamps()
             else if (name === "close") { window.closing = true; Qt.callLater(window.close) }
         }
     }

@@ -23,8 +23,8 @@ CLICK_TOOLS = {"polygon", "area", "perimeter"}            # a point per click
 TWO_POINT = {"line", "arrow", "length", "calibrate"}
 POINTING = {"pan", "select", "textSelect"}                # tools that draw nothing
 # placed once, then back to Pan; measuring, counting and the pen are used over and over
-ONCE = {"text", "callout", "note", "highlight", "rectangle", "ellipse", "line", "arrow", "cloud", "polygon"}
-TOOLS = {"note", "callout", "count"} | POINTING | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT
+ONCE = {"text", "callout", "note", "highlight", "rectangle", "ellipse", "line", "arrow", "cloud", "polygon", "stamp"}
+TOOLS = {"note", "callout", "count", "stamp"} | POINTING | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT
 # tools whose points snap to the drawing (the callout's only for its tip)
 SNAPPING = {"rectangle", "ellipse", "line", "arrow", "cloud", "polygon", "callout", "length", "area", "perimeter",
             "count", "calibrate"}
@@ -308,7 +308,7 @@ def _applies(m, name) -> bool:
 
 def can_resize(m) -> str:
     """'box', 'points' or '' (move only)."""
-    if m.kind in TEXT_MARKUP_TYPES or m.kind in ("Text", "Stamp") or turn.angle(m):
+    if m.kind in TEXT_MARKUP_TYPES or m.kind == "Text" or turn.angle(m):
         return ""
     measured = m.measurement()
     if measured and measured[0] in ("count", "radius"):
@@ -317,7 +317,7 @@ def can_resize(m) -> str:
         if len(m.points()) <= 24 and (markup_shapes.read(m.d.doc, m.xref) or {}).get("t") is None:
             return "points"
         return "box"
-    return "box" if m.kind in ("Square", "Circle", "FreeText", "Ink", "PolyLine") else ""
+    return "box" if m.kind in ("Square", "Circle", "FreeText", "Ink", "PolyLine", "Stamp") else ""
 
 
 def resized(rect, handle, dx, dy, keep=2.0):
@@ -333,6 +333,18 @@ def resized(rect, handle, dx, dy, keep=2.0):
     elif hy == 1:
         y1 = max(y1 + dy, y0 + keep)
     return x0, y0, x1, y1
+
+
+def proportional(was, now, handle):
+    """`now`, the rectangle `was` pulled at a handle, with the proportions of `was`; the opposite side stays."""
+    width, height = was[2] - was[0], was[3] - was[1]
+    hx, hy = HANDLES[handle]
+    fx, fy = (now[2] - now[0]) / width, (now[3] - now[1]) / height
+    scale = fy if hx == .5 else fx if hy == .5 else max(fx, fy)
+    w, h = width * scale, height * scale
+    x = now[2] - w if hx == 0 else now[0] if hx == 1 else (was[0] + was[2] - w) / 2
+    y = now[3] - h if hy == 0 else now[1] if hy == 1 else (was[1] + was[3] - h) / 2
+    return x, y, x + w, y + h
 
 
 def move(doc, selection, dx, dy):
