@@ -94,7 +94,7 @@ def test_handles_work_in_pan_and_the_body_still_pans(opened):
     assert opened.tool == "pan" and tuple(grown) == pytest.approx((r.x0, r.y0, r.x1 + 40, r.y1 + 20), abs=1.5)
     opened.view.set_zoom(3.0)
     before = opened.view.sx, opened.view.sy
-    hand.drag((140, 100), (120, 90))                    # its outline, away from the handles
+    hand.drag((120, 130), (100, 120))                   # inside the unfilled box: that is still the drawing
     assert (opened.view.sx, opened.view.sy) != before and tuple(hand.markups()[0].rect) == tuple(grown)
 
 

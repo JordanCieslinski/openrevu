@@ -195,6 +195,7 @@ Item {
         property real lastX: 0
         property real lastY: 0
         cursorShape: zooming ? Qt.SizeVerCursor : panning || (backend.tool === "pan" && pressed) ? Qt.ClosedHandCursor
+                     : backend.movable && !root.spaceHeld ? Qt.SizeAllCursor
                      : root.spaceHeld || backend.tool === "pan" ? Qt.OpenHandCursor
                      : backend.tool === "textSelect" ? Qt.IBeamCursor
                      : backend.tool === "select" ? Qt.ArrowCursor : Qt.CrossCursor

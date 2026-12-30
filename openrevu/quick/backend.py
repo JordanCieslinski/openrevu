@@ -16,7 +16,7 @@ from openrevu.core import Scale, parse_length
 from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
 
-from . import editor, images, snapping, textbox
+from . import editor, grab, images, snapping, textbox
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .models import Rows
 from .render import RenderService
@@ -86,6 +86,7 @@ class Backend(QObject):
     overlayChanged = Signal()
     textChanged = Signal()
     zoomBoxChanged = Signal()
+    movableChanged = Signal()
     cueChanged = Signal()
     snappingChanged = Signal()
     appearanceChanged = Signal()
@@ -111,6 +112,7 @@ class Backend(QObject):
         self._tsel = None               # {"page", "from", "to", "mode"}: the selected page text
         self._clicks: list = []         # the last two presses of the Pan tool
         self._zoom_box = None           # the point of the drawing the zoom box zooms about
+        self._movable = False           # Pan is over a selected markup, which a drag would move
         self._locked = False            # the tool stays after placing
         self._placed: list = []         # the markups just placed, while they stay selected
         self._double = None             # (time, x, y) of a double-click on text
@@ -913,7 +915,12 @@ class Backend(QObject):
             held = not shift and self._press_handle(x, y)
             self._clicks = [*self._clicks[-1:], (x, y, self.view.to_world(x, y), before, held)]
             if not held:
-                self._drag = {"kind": "pan", "screen": (x, y), "last": (x, y), "moved": False, "shift": shift}
+                where = None if shift else self._on_selected(x, y)
+                if where:                               # let go without dragging, it is a click all the same
+                    self._drag = {"kind": "move", "page": where[0], "from": where[1], "screen": (x, y),
+                                  "moved": False, "delta": (0.0, 0.0), "click": True}
+                else:
+                    self._drag = {"kind": "pan", "screen": (x, y), "last": (x, y), "moved": False, "shift": shift}
         elif self._tool == "textSelect":
             self._press_text(x, y, shift)
         elif self._tool == "select":
@@ -976,6 +983,22 @@ class Backend(QObject):
             self._update_selection()
         self._drag = {"kind": "move", "page": pno, "from": point, "screen": (x, y), "moved": False,
                       "delta": (0.0, 0.0)}
+
+    def _on_selected(self, x, y):
+        """(page, point) when the pointer is on one of the selected markups, else None."""
+        where = self._selection and self._point(x, y)
+        if not where:
+            return None
+        here = [s for s in self._selection if s[0] == where[0]]
+        hit = any(grab.on(m, where[1], self._tol()) for m in editor.selected(self.document, here))
+        return where if hit else None
+
+    movable = Property(bool, lambda self: self._movable, notify=movableChanged)
+
+    def _set_movable(self, value):
+        if value != self._movable:
+            self._movable = value
+            self.movableChanged.emit()
 
     def _click(self, x, y, shift):
         """A click of the Pan tool that did not drag: it picks the markup under it."""
@@ -1205,6 +1228,7 @@ class Backend(QObject):
             return
         self._hover = (x, y, modifiers)
         drag = self._drag
+        self._set_movable(bool(self._tool == "pan" and not drag and self._on_selected(x, y)))
         if drag and not drag["moved"]:
             sx, sy = drag["screen"]
             if math.hypot(x - sx, y - sy) < SLOP:
@@ -1310,6 +1334,8 @@ class Backend(QObject):
                 self._update_selection()
         elif drag["moved"]:
             self._commit_drag(drag)
+        elif drag.get("click"):
+            self._click(x, y, False)
         if drag["kind"] in ("box", "points"):
             self._hover = None
             self._show_cue(None)
