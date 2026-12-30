@@ -446,3 +446,88 @@ def test_keys_and_the_sidebar_rotate(window):
     row = next(w.items(lambda i: i.property("text") == "Rotate this page right", menu.property("contentItem")))
     w.click(w.centre(row))
     assert [b.document.doc[i].rotation for i in range(2)] == [0, 90] and b.view.currentPage == 0
+
+
+# --- markups edited after a turn -----------------------------------------------------------------------------------
+def labels(backend):
+    return [m for m in backend.document.markups(page_no=0, include_children=True) if m.subject == "Label"]
+
+
+def box_and_leader(backend):
+    boxes = [m for m in Hand(backend).markups() if m.kind == "FreeText" and m.subject != "Label"]
+    lines = [m for m in Hand(backend).markups() if m.subject not in ("Length",) and m.kind == "Line"]
+    assert len(boxes) == 1 and len(lines) == 1
+    return boxes[0], lines[0]
+
+
+def attached(box, leader):
+    r = box.rect
+    return leader.points()[0] == pytest.approx(((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2), abs=2)
+
+
+def make_callout(backend, tip, start, end, text):
+    hand = Hand(backend)
+    backend.setTool("callout")
+    hand.click(tip)
+    hand.drag(start, end)
+    backend.commitText(text)
+
+
+@pytest.mark.parametrize("degrees", [90, 180, 270])
+def test_a_callout_made_on_a_turned_page(two, degrees):
+    two.rotatePages(0, degrees)
+    make_callout(two, (60, 60), (150, 150), (300, 200), "callout words")
+    box, leader = box_and_leader(two)
+    assert tuple(box.rect)[:2] == pytest.approx((150, 150), abs=2) and box.rect.width > box.rect.height
+    assert attached(box, leader) and leader.points()[1] == pytest.approx((60, 60), abs=2)
+    assert box.annot.rotation % 360 == degrees                     # written the way the page is shown
+    assert_screen_shows(two.view, two.document, 0)
+
+
+@pytest.mark.parametrize("degrees", [90, 180, 270])
+def test_a_callout_made_before_the_turn_is_edited_after_it(two, degrees):
+    make_callout(two, (60, 60), (150, 150), (300, 200), "callout words here")
+    two.rotatePages(0, degrees)
+    box, leader = box_and_leader(two)
+    assert attached(box, leader)
+    two.setTool("select")
+    hand = Hand(two)
+    centre = lambda r: ((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)      # noqa: E731
+    hand.click(centre(box.rect))
+    assert two._handle_kind == "textbox"
+    was = fitz.Rect(box.rect)
+    hand.drag((was.x1, was.y1), (was.x1 + 40, was.y1 + 30))        # a corner scales box and text
+    box, leader = box_and_leader(two)
+    assert box.rect.width > was.width and box.rect.height > was.height and attached(box, leader)
+    assert tuple(box.rect)[:2] == pytest.approx(tuple(was)[:2], abs=3)
+    was = fitz.Rect(box.rect)
+    hand.drag((was.x1, (was.y0 + was.y1) / 2), (was.x1 + 50, (was.y0 + was.y1) / 2))      # a side rewraps
+    box, leader = box_and_leader(two)
+    assert box.rect.width == pytest.approx(was.width + 50, abs=3) and attached(box, leader)
+    two.setSelectionProperty("comment", "other words, and rather more of them than there were before")
+    box, leader = box_and_leader(two)
+    assert attached(box, leader) and box.comment.startswith("other words")
+    assert_screen_shows(two.view, two.document, 0)
+
+
+@pytest.mark.parametrize("degrees", [90, 180, 270])
+def test_a_length_made_before_the_turn_is_moved_after_it(two, degrees):
+    hand = Hand(two)
+    two.setTool("length")
+    hand.click((100, 150))
+    hand.click((300, 150))
+    two.rotatePages(0, degrees)
+    (line,) = [m for m in hand.markups() if m.measurement()]
+    a, b = line.points()
+    two.setTool("select")
+    hand.click(((a[0] * 3 + b[0]) / 4, (a[1] * 3 + b[1]) / 4))
+    assert two._handle_kind == "points"
+    end = (b[0] + (30 if b[0] < 200 else -30), b[1] + (30 if b[1] < 200 else -30))
+    hand.drag(b, end)
+    (line,) = [m for m in hand.markups() if m.measurement()]
+    assert line.points()[1] == pytest.approx(end, abs=2)
+    (label,) = labels(two)
+    assert label.annot.rotation % 360 == degrees and label.rect.width > label.rect.height
+    mid = ((line.points()[0][0] + line.points()[1][0]) / 2, (line.points()[0][1] + line.points()[1][1]) / 2)
+    assert ((label.rect.x0 + label.rect.x1) / 2, (label.rect.y0 + label.rect.y1) / 2) == pytest.approx(mid, abs=3)
+    assert_screen_shows(two.view, two.document, 0)
