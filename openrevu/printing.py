@@ -157,11 +157,11 @@ def render(doc, pno: int, zoom: float, clip: fitz.Rect, content: str = "markups"
     return pix
 
 
-def _bands(region: fitz.Rect, zoom: float) -> list[fitz.Rect]:
+def _bands(region: fitz.Rect, zoom: float, limit: int | None = None) -> list[fitz.Rect]:
     """Split `region` into horizontal strips (in page points) whose pixmaps at `zoom` stay under BAND_BYTES."""
     width = math.ceil(region.width * zoom) + 1
     top, bottom = math.floor(region.y0 * zoom), math.ceil(region.y1 * zoom)
-    rows = max(1, BAND_BYTES // (3 * width))
+    rows = max(1, (limit or BAND_BYTES) // (3 * width))
     return [fitz.Rect(region.x0, y / zoom, region.x1, min(y + rows, bottom) / zoom) for y in range(top, bottom, rows)]
 
 
@@ -177,6 +177,91 @@ def chosen_pages(printer, page_count: int, current: int) -> list[int]:
     return list(range(page_count))
 
 
+class Printout:
+    """One print job on `printer`, painted band by band: whoever renders the bands hands them to `draw` in order.
+    The arguments are those of `print_document`; `band_bytes` makes the bands smaller."""
+
+    def __init__(self, printer, doc, pages=None, *, scale="fit", content="markups", auto_rotate=True, tile=False,
+                 overlap=18.0, band_bytes=None):
+        P = QtPrintSupport.QPrinter
+        geometry = paper_geometry(printer)
+        self.printer, self.content = printer, content
+        self.orientation, self.full_page = printer.pageLayout().orientation(), printer.fullPage()
+        self.sheets = plan(doc, range(doc.page_count) if pages is None else pages, geometry, scale=scale,
+                           auto_rotate=auto_rotate, landscape=self.orientation == QtGui.QPageLayout.Landscape,
+                           tile=tile, overlap=overlap)
+        if not self.sheets:
+            raise ValueError("there are no pages to print")
+        if not printer.supportsMultipleCopies() and printer.copyCount() > 1:     # PDF output, some drivers
+            copies = printer.copyCount()
+            self.sheets = (self.sheets * copies if printer.collateCopies()
+                           else [s for s in self.sheets for _ in range(copies)])
+        self.res = printer.resolution()
+        self.dpi = min(self.res, MAX_DPI)
+        self.unit = self.dpi / 72                                                # render pixels per paper point
+        self.bands = []                          # (sheet index, page, zoom, part of the page)
+        for k, s in enumerate(self.sheets):
+            zoom = s.zoom * self.unit
+            region = s.region(doc.doc[s.page].rect)
+            limit = () if band_bytes is None else (band_bytes,)
+            self.bands += [(k, s.page, zoom, band) for band in _bands(region, zoom, *limit)]
+        self.gray = printer.colorMode() == P.GrayScale
+        self.painter, self._sheet = None, -1
+
+    def _turn(self, sheet):
+        self.printer.setPageOrientation(QtGui.QPageLayout.Landscape if sheet.landscape
+                                        else QtGui.QPageLayout.Portrait)
+
+    def _restore(self):
+        self.printer.setFullPage(self.full_page)
+        self.printer.setPageOrientation(self.orientation)
+
+    def start(self):
+        self.printer.setFullPage(True)                                          # the origin is the paper's corner
+        self._turn(self.sheets[0])
+        self.painter = QtGui.QPainter(self.printer)
+        if not self.painter.isActive():
+            self._restore()
+            raise RuntimeError('Could not start the printer.')
+
+    def _go_to(self, k):
+        """Start the sheets up to `k`."""
+        while self._sheet < k:
+            self._sheet += 1
+            sheet = self.sheets[self._sheet]
+            if self._sheet:
+                self._turn(sheet)
+                if not self.printer.newPage():
+                    raise RuntimeError('Could not print the next page.')
+            self.painter.resetTransform()
+            self.painter.scale(self.res / self.dpi, self.res / self.dpi)
+            a, unit = sheet.area, self.unit
+            self.painter.setClipRect(QtCore.QRectF(a.x0 * unit, a.y0 * unit, a.width * unit, a.height * unit))
+
+    def draw(self, index, samples, width, height, stride, x, y):
+        """Paint band `index`: RGB pixels whose top left corner is at (x, y) of the page."""
+        k = self.bands[index][0]
+        self._go_to(k)
+        sheet = self.sheets[k]
+        img = QtGui.QImage(samples, width, height, stride, QtGui.QImage.Format_RGB888)
+        if self.gray:
+            img = img.convertToFormat(QtGui.QImage.Format_Grayscale8)
+        self.painter.drawImage(round(sheet.x * self.unit) + x, round(sheet.y * self.unit) + y, img)
+
+    def finish(self):
+        """Everything has been drawn: send the job."""
+        try:
+            self._go_to(len(self.sheets) - 1)
+        finally:
+            self.painter.end()
+            self._restore()
+
+    def abort(self):
+        self.printer.abort()
+        self.painter.end()
+        self._restore()
+
+
 def print_document(printer, doc, progress: Callable[[int, int], bool] | None = None, pages=None, *,
                    scale="fit", content="markups", auto_rotate=True, tile=False, overlap=18.0) -> bool:
     """Draw the `pages` of `doc` (0-based page numbers; default: every page) onto `printer`, at the printer's
@@ -185,72 +270,24 @@ def print_document(printer, doc, progress: Callable[[int, int], bool] | None = N
 
     `progress(done, total)` is called before the first band and after each one; it returns False to cancel.
     Returns False if cancelled (the print job is aborted), True otherwise."""
-    P = QtPrintSupport.QPrinter
-    geometry = paper_geometry(printer)
-    orientation, full_page = printer.pageLayout().orientation(), printer.fullPage()
-    sheets = plan(doc, range(doc.page_count) if pages is None else pages, geometry, scale=scale,
-                  auto_rotate=auto_rotate, landscape=orientation == QtGui.QPageLayout.Landscape,
-                  tile=tile, overlap=overlap)
-    if not sheets:
-        raise ValueError("there are no pages to print")
-    if not printer.supportsMultipleCopies() and printer.copyCount() > 1:       # PDF output, some drivers
-        copies = printer.copyCount()
-        sheets = sheets * copies if printer.collateCopies() else [s for s in sheets for _ in range(copies)]
-    res = printer.resolution()
-    dpi = min(res, MAX_DPI)
-    unit = dpi / 72                                                            # render pixels per paper point
-    jobs = []
-    for s in sheets:
-        zoom = s.zoom * unit
-        jobs.append((s, zoom, _bands(s.region(doc.doc[s.page].rect), zoom)))
-    total = sum(len(b) for _, _, b in jobs)
-    gray = printer.colorMode() == P.GrayScale
-
-    def turn(sheet):
-        printer.setPageOrientation(QtGui.QPageLayout.Landscape if sheet.landscape else QtGui.QPageLayout.Portrait)
-
-    printer.setFullPage(True)                                                  # the origin is the paper's corner
-    turn(sheets[0])
-    painter = QtGui.QPainter(printer)
-    if not painter.isActive():
-        printer.setFullPage(full_page)
-        printer.setPageOrientation(orientation)
-        raise RuntimeError('Could not start the printer.')
-
-    def bands_drawn():
-        """Draw the bands one by one. Yield how many are drawn so far: 0 at first, then after each band."""
-        done = 0
-        yield done
-        for k, (sheet, zoom, bands) in enumerate(jobs):
-            if k:
-                turn(sheet)
-                if not printer.newPage():
-                    raise RuntimeError('Could not print the next page.')
-            painter.resetTransform()
-            painter.scale(res / dpi, res / dpi)
-            a = sheet.area
-            painter.setClipRect(QtCore.QRectF(a.x0 * unit, a.y0 * unit, a.width * unit, a.height * unit))
-            left, top = round(sheet.x * unit), round(sheet.y * unit)
-            for band in bands:
-                pix = render(doc, sheet.page, zoom, band, content)
-                # samples_mv shares the pixmap's memory, so the band is not copied
-                img = QtGui.QImage(pix.samples_mv, pix.width, pix.height, pix.stride, QtGui.QImage.Format_RGB888)
-                if gray:
-                    img = img.convertToFormat(QtGui.QImage.Format_Grayscale8)
-                painter.drawImage(left + pix.x, top + pix.y, img)
-                done += 1
-                yield done
-
+    job = Printout(printer, doc, pages, scale=scale, content=content, auto_rotate=auto_rotate, tile=tile,
+                   overlap=overlap)
+    job.start()
+    total = len(job.bands)
     try:
-        for done in bands_drawn():
-            if progress and not progress(done, total):
-                printer.abort()
+        if progress and not progress(0, total):
+            job.abort()
+            return False
+        for i, (_sheet, page, zoom, band) in enumerate(job.bands):
+            pix = render(doc, page, zoom, band, content)
+            # samples_mv shares the pixmap's memory, so the band is not copied
+            job.draw(i, pix.samples_mv, pix.width, pix.height, pix.stride, pix.x, pix.y)
+            if progress and not progress(i + 1, total):
+                job.abort()
                 return False
+        job.finish()
         return True
     except Exception:
-        printer.abort()
+        if job.painter.isActive():
+            job.abort()
         raise
-    finally:
-        painter.end()
-        printer.setFullPage(full_page)
-        printer.setPageOrientation(orientation)

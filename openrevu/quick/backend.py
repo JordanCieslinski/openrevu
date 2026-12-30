@@ -21,6 +21,8 @@ from .claude import Claude
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .edgeslide import EdgeSlide
 from .models import Rows
+from .page_ops import PAGE_SIZES
+from .page_tools import PageTools
 from .render import RenderService
 from .scaleflow import ScaleFlow
 from .settings import Settings
@@ -37,10 +39,6 @@ SNAP_LINE = 6     # and a line
 SNAP_PAGES = 8    # pages whose lines are kept
 TEXT_PAGES = 30   # pages whose text is kept for selecting
 NO_TEXT = "No selectable text on this page"
-PAGE_SIZES = (("Letter  8.5 × 11 in", 612, 792), ("Tabloid  11 × 17 in", 792, 1224),   # portrait, in points
-              ("Arch C  18 × 24 in", 1296, 1728), ("Arch D  24 × 36 in", 1728, 2592),
-              ("Arch E1  30 × 42 in", 2160, 3024), ("A4  210 × 297 mm", 595, 842),
-              ("A3  297 × 420 mm", 842, 1191), ("A1  594 × 841 mm", 1684, 2384))
 MAX_NEW_PAGES = 500
 
 
@@ -60,6 +58,8 @@ class Tab:
         self.untitled, self.folder = untitled, folder    # of a new blank document: its name, and where to save it
         self.selection: list = []
         self.text = None                # what is selected of the page text
+        self.pages: set = set()         # picked in the sidebar
+        self.anchor = 0                 # where a Shift-click starts from
 
     @property
     def name(self) -> str:
@@ -164,6 +164,7 @@ class Backend(QObject):
         self._hits: dict = {}
         self._markups_open = False
         self.scales = ScaleFlow(self)
+        self.page_tools = PageTools(self)
         self._build_overlay()
 
     # --- properties ---
@@ -180,6 +181,7 @@ class Backend(QObject):
     searchResults = Property(QObject, lambda self: self.results, constant=True)
     markupRows = Property(QObject, lambda self: self.marks, constant=True)
     markupTotals = Property(QObject, lambda self: self.totals, constant=True)
+    pageTools = Property(QObject, lambda self: self.page_tools, constant=True)
     tileModel = Property(QObject, lambda self: self.view.tiles, constant=True)
     sheetModel = Property(QObject, lambda self: self.view.sheets, constant=True)
     scaling = Property(QObject, lambda self: self.scales, constant=True)
@@ -227,7 +229,7 @@ class Backend(QObject):
             return ""
         pno = min(self.view.currentPage, len(self.view.sheets.rows) - 1)
         number = self.view.sheets.rows[pno]["number"]
-        label = number if not number.isdigit() else f"Page {number} of {len(self.view.pages)}"
+        label = number if number != str(pno + 1) else f"Page {number} of {len(self.view.pages)}"
         return f"{label} · {editor.scale_text(self.document, pno)}"
 
     def _set_appearance(self, value):
@@ -329,6 +331,7 @@ class Backend(QObject):
         if not tab:
             self._tool, self._locked = "pan", False
             self.toolChanged.emit()
+        self.page_tools.selectionChanged.emit()
         self.stateChanged.emit()
         self.switched.emit()
 
@@ -385,7 +388,7 @@ class Backend(QObject):
     # --- files ---
     def _blocked(self):
         """True while a question is open: the tab it is about must stay."""
-        return bool(self._pending or self._replace or self._password_path or self._opening)
+        return bool(self._pending or self._replace or self._password_path or self._opening or self.page_tools.waiting)
 
     def _guard(self, tab, then, discard=None):
         """Run `then` now, or after the person has answered about the unsaved changes of `tab`."""
@@ -418,6 +421,9 @@ class Backend(QObject):
     def requestClose(self):
         """True if the window may close now."""
         if self._pending or self._replace:
+            return False
+        if self.page_tools.printing:
+            self.message.emit("Printing is still going. Wait for it, or cancel it, before closing.")
             return False
         self._finish_typing()
         return self._close_all(set())
@@ -663,10 +669,12 @@ class Backend(QObject):
             if not self._blocked():
                 self.uiRequest.emit("new")
         elif command.startswith("rotate"):
-            page = -1 if command.startswith("rotateAll") else view.currentPage
-            self.rotatePages(page, -90 if command.endswith("Left") else 90 if command.endswith("Right") else 180)
+            pages = range(self.document.page_count) if command.startswith("rotateAll") else self.page_tools.pages()
+            self._rotate(pages, -90 if command.endswith("Left") else 90 if command.endswith("Right") else 180)
         elif command == "claude":
             self._claude.toggle()
+        elif self.page_tools.takes(command):
+            self.page_tools.run(command)
         elif command == "delete":
             self.deleteSelection()
         elif command == "duplicate":
@@ -699,6 +707,8 @@ class Backend(QObject):
             view.set_zoom(view.zoom / 1.25)
         elif command == "actualSize":
             view.set_zoom(1.0)
+        elif command in ("nextPage", "previousPage"):
+            view.page_step(1 if command == "nextPage" else -1)
         elif command == "snap":
             self._toggle_snapping()
         elif command == "scale":
@@ -752,6 +762,8 @@ class Backend(QObject):
             self.closeZoomBox()
         elif self._drag:
             self._cancel_drag()
+        elif self.page_tools.selected:
+            self.page_tools.clear()
         elif self._draft:
             self._draft = None
             self._build_overlay()
@@ -948,6 +960,7 @@ class Backend(QObject):
     def press(self, x, y, modifiers=0):
         if not self.document:
             return
+        self.page_tools.clear()                     # back on the drawing
         if self._text.get("active") or self._zoom_box:         # this click only finishes that
             self.commitText(self._text.get("text", ""))
             self.closeZoomBox()
@@ -1095,8 +1108,11 @@ class Backend(QObject):
 
     def _renew_pages(self):
         """After a step that may have turned pages: lay them out and draw them again."""
+        before = self.page_tools.snapshot()
         if not self.view.renew():
+            self.view.refresh_rows()                # their names may have changed
             return
+        self.page_tools.follow(before)
         self._pages_changed()
         if self._tool == "textSelect":
             self._want_text(self.view.currentPage)
@@ -1104,22 +1120,60 @@ class Backend(QObject):
             self.search(self._search_query)
 
     # --- pages ---
-    @Slot(int, int)
-    def rotatePages(self, page, degrees):
-        """Turn one page, or with -1 all of them, as one undo step."""
-        if not self.document or self._blocked() or not -1 <= page < self.document.page_count:
-            return
+    @Slot(str, result=bool)
+    def goToPage(self, text):
+        """Show the page with this label, or else with this number. False if there is none."""
+        text = text.strip().casefold()
+        rows = self.view.sheets.rows
+        found = next((i for i, row in enumerate(rows) if row["number"].casefold() == text), None)
+        if found is None and text.isdigit() and 1 <= int(text) <= len(rows):
+            found = int(text) - 1
+        if found is None:
+            return False
+        self.view.go_to(found)
+        return True
+
+    @Slot(int, result=str)
+    def pageLabel(self, pno):
+        """What the page is called: its label, or its number."""
+        rows = self.view.sheets.rows
+        return rows[pno]["number"] if 0 <= pno < len(rows) else ""
+
+    def edit_pages(self, action, areas=None, raise_errors=False):
+        """Run `action(document)`, a change to the pages themselves, as the window needs it done: what is half done
+        is put away first, and afterwards the screen is drawn again. `areas` is where markups changed too (None:
+        anywhere). Returns what `action` did. A failure is shown to the person and gives None; with `raise_errors`
+        it is raised to the caller instead."""
+        if not self.document or self._blocked():
+            if raise_errors:
+                raise RuntimeError("there is no document, or a question is waiting for an answer")
+            return None
         self._finish_typing()
         self._cancel_drag()                         # and whatever was half drawn
         self._calibration = self._pointer = self._double = None
         self._clicks, self._selection = [], []
         self._update_selection()
         try:
-            self.document.rotate_pages(range(self.document.page_count) if page < 0 else [page], degrees)
+            return action(self.document)
         except Exception as error:
-            self.message.emit(str(error))
-        self._renew_pages()                         # also after a failure: the document was opened again
-        self._after_edit({})
+            if raise_errors:
+                raise
+            text = str(error)
+            self.message.emit(text[:1].upper() + text[1:])
+            return None
+        finally:
+            self._renew_pages()                     # also after a failure: the document was opened again
+            self._after_edit(areas)
+
+    def _rotate(self, pages, degrees):
+        pages = list(pages)
+        self.edit_pages(lambda document: document.rotate_pages(pages, degrees), areas={})
+
+    @Slot(int, int)
+    def rotatePages(self, page, degrees):
+        """Turn one page, or with -1 all of them, as one undo step."""
+        if self.document and -1 <= page < self.document.page_count:
+            self._rotate(range(self.document.page_count) if page < 0 else [page], degrees)
 
     # --- page text ---
     def _page_text(self, pno):
@@ -1991,6 +2045,7 @@ class Backend(QObject):
     def shutdown(self):
         self._claude.shutdown()                     # before the documents go
         self._stamps.shutdown()
+        self.page_tools.shutdown()
         if self._snapper:
             self._snapper.shutdown(wait=0.2)        # it may be busy reading a page, and holds nothing to lose
         self.view.shutdown()
