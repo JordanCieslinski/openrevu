@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 from openrevu import mcp_server, recovery
 
-from . import editor
+from . import editor, stamp_art
 
 
 def _on_screen() -> str:
@@ -88,6 +88,12 @@ class QuickHost:
                 return "the user is drawing a markup"
             return shown
         return ""
+
+    def dress(self, markup, tool):
+        editor._dress(markup, self.backend._defaults(tool))       # as when the person draws one
+
+    def stamps(self):
+        return stamp_art, self.backend.stamps.folder
 
     def active(self):
         b = self.backend

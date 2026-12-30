@@ -490,7 +490,7 @@ def test_end_to_end_over_stdio(win, tmp_path):
     assert "never" in instructions and "set_scale" in instructions
     assert tools["render_page"].annotations.read_only_hint and tools["delete_markups"].annotations.destructive_hint
     assert not tools["measure_area"].annotations.destructive_hint
-    assert not any("save" == n or n == "save_document" for n in tools) and len(tools) == 31
+    assert not any("save" == n or n == "save_document" for n in tools) and len(tools) == 33
     assert "cutouts" in json.dumps(tools["measure_area"].input_schema)
 
     assert bridge.start()

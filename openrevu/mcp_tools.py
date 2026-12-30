@@ -15,13 +15,15 @@ import tempfile
 
 import pymupdf as fitz
 
-from . import __version__, counting, markup_shapes, quantities, scale_setup, takeoff_model, turn, visual_match
+from . import (__version__, counting, markup_shapes, measure_extend, measure_label, measure_style, quantities,
+               scale_ops, scale_setup, stamp_library, takeoff_model, turn, visual_match)
 from ._qt import QtCore, QtWidgets as W
 from ._util import undo_step
-from .core import STATUSES, UNITS, Document, Markup, Scale, _xget
+from .core import STATUSES, TEXT_MARKUP_TYPES, UNITS, Document, Markup, Scale, _xget
 from .markup_meta import status_names
 from .filesafety import PasswordRequired, same_file
 from .geometry import SnapIndex, check_cutouts, self_crossing, visual_area
+from .selection import GROUP_KEY
 
 ID_KEY = "OR_McpId"            # marks markups made here, and gives them an id that survives undo and save
 AUTHOR = "Claude"
@@ -31,8 +33,10 @@ MAX_MATCHES = 500
 # Methods that change something: also refused while the user is half way through drawing.
 WRITES = {"open_document", "activate_document", "set_scale", "measure_length", "measure_perimeter", "measure_area",
           "fill_area", "place_counts", "place_symbol_counts", "add_markup", "update_markup", "delete_markups",
-          "set_assembly", "set_measurement", "set_units", "undo", "goto", "save_copy"}
+          "set_assembly", "set_measurement", "set_units", "undo", "goto", "save_copy", "place_stamp"}
 QUANTITY_KEYS = {"height", "slope", "rise", "drop", "wall_sides", "openings", "total_as"}
+STYLE_KEYS = {"format", "label", "line_width", "fill"}
+FILLABLE = ("Square", "Circle", "Polygon", "FreeText")
 
 
 class Refused(Exception):
@@ -85,6 +89,9 @@ def point(v, bounds, what="point") -> tuple:
     return x, y
 
 
+_point = point        # where a method has an argument of the same name
+
+
 def points(v, bounds, lo, hi=500, what="points") -> list:
     return [point(p, bounds, what) for p in listing(v, what, lo, hi)]
 
@@ -108,6 +115,46 @@ def outline(v, bounds, what="points") -> list:
     if visual_area(pts) < 1:
         raise Refused(f"{what} has no area")
     return pts
+
+
+def hex_colour(rgb):
+    """'#rrggbb' for a PDF colour (gray or RGB), else None."""
+    rgb = list(rgb or ())
+    if len(rgb) == 1:
+        rgb *= 3
+    return "#" + "".join(f"{round(v * 255):02x}" for v in rgb) if len(rgb) == 3 else None
+
+
+def style_options(format=None, label=None, line_width=None, fill=None) -> dict:  # noqa: A002
+    """Checked arguments of Tools._restyle. A measurement's label takes font, bold, size, color ('line': the
+    line's) and box ('none': no box); fill 'none' takes the fill away."""
+    out = {}
+    if format is not None:
+        out["format"] = string(format, "format", 20, required=False)
+    if label is not None:
+        if not isinstance(label, dict) or not label or set(label) - {"font", "bold", "size", "color", "box"}:
+            raise Refused("label takes font, bold, size, color and box")
+        look = {}
+        if "font" in label:
+            if label["font"] not in measure_label.FONTS:
+                raise Refused(f"font must be one of {', '.join(measure_label.FONTS)}")
+            look["font"] = label["font"]
+        if "bold" in label:
+            if not isinstance(label["bold"], bool):
+                raise Refused("bold must be true or false")
+            look["bold"] = label["bold"]
+        if "size" in label:
+            look["size"] = number(label["size"], "label size", 4, 288)
+        if "color" in label:
+            look["color"] = None if label["color"] == "line" else list(colour(label["color"], None) or ()) or None
+        if "box" in label:
+            look["fill"] = [] if label["box"] in ("none", None) else list(colour(label["box"], None))
+        out["label"] = look
+    if line_width is not None:
+        out["width"] = number(line_width, "line_width", 0, 50)
+    if fill is not None:
+        out["fill"] = [] if fill == "none" else list(colour(fill, None))
+    return out
 
 
 def rounded(values) -> list:
@@ -254,6 +301,14 @@ class ClassicHost:
             if any(isinstance(f, W.QLineEdit) and f.hasFocus() and f.isModified() for f in fields):
                 return "the user is typing in the properties panel"
         return ""
+
+    def dress(self, markup, tool):
+        """The ways of writing a new measurement that the app uses for the person's own."""
+
+    def stamps(self):
+        """(the stamp_art module, the folder of the person's stamps)."""
+        raise Refused("stamps are placed through this connection in OpenRevu Quick only; in this app, ask the user "
+                      "to place the stamp")
 
     def active(self):
         return self.window.cv
@@ -450,11 +505,16 @@ class Tools:
                 "sheet_number": sheet.get("number") or None, "sheet_title": sheet.get("title") or None,
                 **self._scale_info(doc, pno)}
 
+    @staticmethod
+    def _windows(doc):
+        return [{"window": i, "page": p + 1, "rect": rounded(r), "scale": scale_setup.describe(s), "unit": s.unit,
+                 "units_per_point": s.unit_per_pt} for i, p, r, s in scale_ops.windows(doc)]
+
     def op_get_scale(self, page=None, document=None):
         cv = self._canvas(document)
         pno = cv.current_page() if page is None else self._page(cv, page)
         return {"document": doc_id(cv.doc), "page": pno + 1, **self._scale_info(cv.doc, pno),
-                "presets": list(scale_setup.PRESETS)}
+                "windows": self._windows(cv.doc), "presets": list(scale_setup.PRESETS)}
 
     def op_render_page(self, page, clip=None, max_px=1400, markups=True, document=None):
         cv = self._canvas(document)
@@ -538,17 +598,35 @@ class Tools:
 
     # ---------- scale ----------
     def op_set_scale(self, preset=None, paper_inches=None, real_length=None, unit=None, points=None,
-                     known_length=None, page=None, all_pages=False, recalculate=False, document=None):
+                     known_length=None, page=None, all_pages=False, recalculate=False, document=None,
+                     window=None, change_window=None, delete_window=None, preview=False):
         cv = self._canvas(document)
         doc = cv.doc
-        if (page is None) == (not all_pages):
-            raise Refused("give either page or all_pages=true")
+        index = change_window if change_window is not None else delete_window
         pno = None if page is None else self._page(cv, page)
+        if index is not None:
+            if (change_window is not None and delete_window is not None) or page is not None or all_pages \
+                    or window is not None:
+                raise Refused("change_window and delete_window take no page, all_pages or window")
+            if not doc.viewports:
+                raise Refused("this document has no detail windows")
+            index = integer(index, "window", 0, len(doc.viewports) - 1)
+            pno = doc.viewports[index][0]
+        elif window is not None:
+            if page is None or all_pages:
+                raise Refused("a new detail window needs the page it is on")
+        elif (page is None) == (not all_pages):
+            raise Refused("give either page or all_pages=true")
         ratio = paper_inches is not None or real_length is not None
-        if (preset is not None) + ratio + (points is not None or known_length is not None) != 1:
+        ways = (preset is not None) + ratio + (points is not None or known_length is not None)
+        if delete_window is not None:
+            if ways or unit is not None:
+                raise Refused("delete_window takes no scale")
+            scale = None
+        elif ways != 1:
             raise Refused("give exactly one of: preset; paper_inches, real_length and unit; "
                           "points, known_length and unit")
-        if preset is not None:
+        elif preset is not None:
             scale = self._preset(string(preset, "preset", 100))
         else:
             if unit not in UNITS:
@@ -562,11 +640,26 @@ class Tools:
                 if math.dist(a, b) < 1:
                     raise Refused("the two calibration points are too close")
                 scale = Scale.from_calibration(a, b, number(known_length, "known_length", 1e-6, 1e9), unit)
-        args = {"reset_pages": True} if all_pages else {"page": pno}
-        self._write(cv, lambda: doc.set_scale(scale, recalculate=bool(recalculate), **args), reload=bool(recalculate))
+        if window is not None:
+            what, extra = "window", {"pno": pno, "rect": rectangle(window, doc._page(pno).rect, "window")}
+            applied = f"a detail window on page {pno + 1}"
+        elif index is not None:
+            what, extra = "change" if scale else "delete", {"index": index}
+            applied = f"detail window {index} on page {pno + 1}"
+        elif all_pages:
+            what, extra, applied = "all", {}, "all pages"
+        else:
+            what, extra, applied = "page", {"pno": pno}, f"page {pno + 1}"
+        affected = scale_ops.affected(doc, what, scale=scale, **extra)
+        if preview:
+            return {"document": doc_id(doc), "preview": True, "changed": False, "applied_to": applied,
+                    "measurements_affected": affected}
+        self._write(cv, lambda: scale_ops.apply(doc, what, scale=scale, recalculate=bool(recalculate), **extra),
+                    reload=bool(recalculate))
         shown = cv.current_page() if pno is None else pno
-        return {"document": doc_id(doc), "applied_to": "all pages" if all_pages else f"page {pno + 1}",
-                **self._scale_info(doc, shown)}
+        return {"document": doc_id(doc), "applied_to": applied, "measurements_affected": affected,
+                "recalculated": bool(recalculate) and affected > 0, **self._scale_info(doc, shown),
+                "windows": self._windows(doc)}
 
     @staticmethod
     def _preset(name):
@@ -607,7 +700,8 @@ class Tools:
         cv = self._canvas(document)
         doc, pno = cv.doc, self._page(cv, page)
         bounds = fitz.Rect(doc._page(pno).rect)
-        allowed = {"subject", "color", "comment"} | QUANTITY_KEYS | {"length": {"points"}, "perimeter": {"points"},
+        allowed = {"subject", "color", "comment"} | QUANTITY_KEYS | STYLE_KEYS | {
+            "length": {"points", "extension"}, "perimeter": {"points"},
                                                                      "area": {"points", "cutouts", "depth"},
                                                                      "fill": {"point"}}[kind]
         jobs = []
@@ -648,7 +742,12 @@ class Tools:
                 self._need_scale(doc, pno, shape)
                 changes = quantity_changes({k: item[k] for k in QUANTITY_KEYS if k in item},
                                            doc.scale_at(pno, shape).unit)
-                job.update(args=args, kw=kw, warnings=self._warnings(doc, pno, shape), changes=changes)
+                look = style_options(**{k: item[k] for k in STYLE_KEYS if k in item})
+                if item.get("extension") is not None:
+                    if len(shape) != 2:
+                        raise Refused("only a length between two points can be extended")
+                    look["extension"] = number(item["extension"], "extension", -1e4, 1e4)
+                job.update(args=args, kw=kw, warnings=self._warnings(doc, pno, shape), changes=changes, look=look)
                 jobs.append(job)
             except Refused as e:
                 raise Refused(f"item {i}: {e}") from None
@@ -664,6 +763,10 @@ class Tools:
                         xref = annot.xref
                         quantities.set_properties(Markup(annot, pno, doc._page(pno), doc), **job["changes"])
                         annot = next(a for a in doc._page(pno).annots() if a.xref == xref)
+                    xref = annot.xref
+                    self.host.dress(Markup(annot, pno, doc._page(pno), doc), "area" if kind == "fill" else kind)
+                    self._restyle(doc, pno, xref, job["look"])
+                    annot = self._find(doc, pno, xref).annot
                 except (ValueError, RuntimeError) as e:
                     raise Refused(f"item {i}: {e}. Nothing was added.") from None
                 if job["comment"]:
@@ -854,9 +957,25 @@ class Tools:
                "made_by_claude": _xget(doc.doc, m.xref, ID_KEY) is not None}
         if turn.angle(m):                       # rect is then the bounds of the turned markup
             row["rotation"] = turn.angle(m)
+        if m.kind in FILLABLE:
+            # PyMuPDF reports a text box's ground as its stroke colour
+            fill = hex_colour(markup_shapes._colour(doc.doc, m.xref, "C") if m.kind == "FreeText"
+                              else m.annot.colors.get("fill"))
+            if fill:
+                row["fill"] = fill
         if m.measurement():
             found = self._quantity(m)
-            row.update(measure=found.pop("kind"), **found)
+            row.update(measure=found.pop("kind"), **found, text=quantities.text(m))
+            style = measure_style.current(m)
+            if style:
+                row["format"] = style
+            if any(c.subject == "Label" for c in m._children_markups()):
+                look = measure_label.look(m)
+                row["label"] = {"font": look["font"], "bold": look["bold"], "size": look["size"],
+                                "color": hex_colour(look["color"]) or "line",
+                                "box": hex_colour(look["fill"]) or "none"}
+            if measure_extend.can_extend(m) and measure_extend.extension(m):
+                row["extension"] = round(measure_extend.extension(m), 2)
         return row
 
     @staticmethod
@@ -960,41 +1079,149 @@ class Tools:
             found.append(hits[0])
         return cv, found
 
-    def op_update_markup(self, markup_id, subject=None, comment=None, status=None, color=None):
-        cv, (m,) = self._resolve([markup_id])
+    @staticmethod
+    def _find(doc, pno, xref):
+        """The markup afresh: redrawing a label leaves earlier wrappers behind."""
+        return next(m for m in doc.markups(page_no=pno) if m.xref == xref)
+
+    def _described(self, doc, wanted):
+        """The rows of list_markups for [(page, xref)]."""
+        keys = {(m.page_no, m.xref): (k, m) for k, m in marked_keys(doc.markups())}
+        return [self._describe_markup(doc, *keys[w]) for w in wanted]
+
+    def _restyle(self, doc, pno, xref, look):
+        """Apply what style_options and update_markup accept to one markup. Each step is part of the caller's."""
+        if "color" in look:
+            m, col = self._find(doc, pno, xref), look["color"]
+            m.check_unlocked()
+            if m.kind == "FreeText":
+                m.set_colors(stroke=col)
+            else:
+                filled = m.annot.colors.get("fill")
+                m.set_colors(stroke=col, fill=col if filled else None)
+                r = m.measurement()
+                if r and r[0] != "count":
+                    m._relabel(r[0])
+        if "fill" in look:
+            m = self._find(doc, pno, xref)
+            if m.kind not in FILLABLE:
+                raise ValueError("only areas, rectangles, ellipses, polygons and text boxes have a fill")
+            m.set_colors(fill=look["fill"])
+        if "width" in look:
+            m = self._find(doc, pno, xref)
+            if m.kind in TEXT_MARKUP_TYPES or m.kind in ("FreeText", "Text", "Stamp"):
+                raise ValueError(f"{m.kind} markups have no line width")
+            m.set_width(look["width"])
+        if "format" in look:
+            measure_style.set_style(self._find(doc, pno, xref), look["format"])
+        if "label" in look:
+            measure_label.set_look(self._find(doc, pno, xref), **look["label"])
+        if "extension" in look:
+            measure_extend.set_extension(self._find(doc, pno, xref), look["extension"])
+
+    def _whole(self, doc, m):
+        """`m` with what only moves along with it: its group, and the parts of a Cloud+."""
+        found = {(m.page_no, m.xref)}
+        parts = [markup_shapes.cloud_part(m, t) for t in ("cloudplus", "cloudbox", "leader")]
+        found |= {(p.page_no, p.xref) for p in parts if p is not None}
+        group = _xget(doc.doc, m.xref, GROUP_KEY)
+        if group:
+            found |= {(m.page_no, o.xref) for o in doc.markups(page_no=m.page_no)
+                      if _xget(doc.doc, o.xref, GROUP_KEY) == group}
+        return found
+
+    def op_update_markup(self, markup_id=None, subject=None, comment=None, status=None, color=None,
+                         markup_ids=None, fill=None, line_width=None, format=None, label=None,  # noqa: A002
+                         extension=None, move=None):
+        if (markup_id is None) == (markup_ids is None):
+            raise Refused("give markup_id or markup_ids")
+        ids = [markup_id] if markup_ids is None else listing(markup_ids, "markup_ids", 1, 500)
+        cv, found = self._resolve(list(dict.fromkeys(string(i, "markup id", 100) for i in ids)))
         doc = cv.doc
-        if subject is None and comment is None and status is None and color is None:
-            raise Refused("give a subject, comment, status or color to change")
+        look = style_options(format, label, line_width, fill)
+        if color is not None:
+            look["color"] = colour(color, None)
+        if extension is not None:
+            look["extension"] = number(extension, "extension", -1e4, 1e4)
+        if move is not None:
+            if not isinstance(move, list) or len(move) != 2:
+                raise Refused("move must be [dx, dy] in page points")
+            move = [number(v, "move", -1e5, 1e5) for v in move]
+        if subject is None and comment is None and status is None and move is None and not look:
+            raise Refused("give something to change: subject, comment, status, color, fill, line_width, format, "
+                          "label, extension or move")
         if subject is not None:
             string(subject, "subject", 200, required=False)
         if comment is not None:
             string(comment, "comment", required=False)
         if status is not None and status not in STATUSES + status_names(doc):
             raise Refused(f"status must be one of {status_names(doc)}")
-        col = colour(color, None)
+        wanted = [(m.page_no, m.xref) for m in found]
+        moved = set()
+        if move is not None:
+            for m in found:
+                if markup_shapes.is_locked(m):
+                    raise Refused("a markup is locked; nothing was changed")
+                if not (m.rect + (move[0], move[1], move[0], move[1])).intersects(doc._page(m.page_no).rect):
+                    raise Refused("that would move a markup off its page; nothing was changed")
+                moved |= self._whole(doc, m)
 
         def change():
-            if subject is not None:
-                m.set_subject(subject)
-            if comment is not None:
-                m.set_comment(comment)
-            if status is not None:
-                m.set_status(status)
-            if col is not None:
-                m.check_unlocked()
-                if m.kind == "FreeText":
-                    m.set_colors(stroke=col)
-                else:
-                    filled = m.annot.colors.get("fill")
-                    m.set_colors(stroke=col, fill=col if filled else None)
-                    r = m.measurement()
-                    if r and r[0] != "count":
-                        m._relabel(r[0])
+            for pno, xref in wanted:
+                m = self._find(doc, pno, xref)
+                if subject is not None:
+                    m.set_subject(subject)
+                if comment is not None:
+                    m.set_comment(comment)
+                if status is not None:
+                    m.set_status(status)
+                self._restyle(doc, pno, xref, look)
+            for pno, xref in sorted(moved):
+                self._find(doc, pno, xref).move(*move)
 
-        self._write(cv, change)
-        key = next(k for k, other in marked_keys(doc.markups()) if other.xref == m.xref)
-        fresh = next(other for other in doc.markups(page_no=m.page_no) if other.xref == m.xref)
-        return self._describe_markup(doc, key, fresh)
+        try:
+            self._write(cv, change)
+        except ValueError as e:
+            raise Refused(f"{e}. Nothing was changed.") from None
+        rows = self._described(doc, wanted)
+        return rows[0] if markup_ids is None else {"document": doc_id(doc), "markups": rows}
+
+    # ---------- stamps ----------
+    def _stamp_keys(self):
+        """[(key, name, group)] of what may be placed: the folder's files, then the built-in stamps."""
+        art, folder = self.host.stamps()
+        out = [("file:" + path, os.path.splitext(os.path.basename(path))[0], heading)
+               for heading, paths in art.listing(folder) for path in paths]
+        return art, folder, out + [("builtin:" + name, name, "Built in") for name in art.BUILT_IN]
+
+    def op_list_stamps(self):
+        _, folder, found = self._stamp_keys()
+        return {"folder": folder, "stamps": [{"stamp": k, "name": n, "group": g} for k, n, g in found]}
+
+    def op_place_stamp(self, page, stamp, point=None, rect=None, document=None):  # noqa: A002
+        cv = self._canvas(document)
+        doc, pno = cv.doc, self._page(cv, page)
+        art, _, found = self._stamp_keys()
+        # only what the folder lists now: never another path
+        if string(stamp, "stamp", 1000) not in {k for k, _, _ in found}:
+            raise Refused("no such stamp; use list_stamps and give its `stamp` value")
+        if (point is None) == (rect is None):
+            raise Refused("give point (natural size) or rect (fitted inside it)")
+        bounds = fitz.Rect(doc._page(pno).rect)
+        where = _point(point, bounds) if rect is None else tuple(rectangle(rect, bounds))
+
+        def change():
+            made, text = art.art(stamp, doc, pno)
+            with made:
+                annot = stamp_library.place_art(doc, made, pno, where, content=text)
+            return annot.xref, self._tag(doc, annot.xref)
+
+        try:
+            xref, ident = self._write(cv, change)
+        except (ValueError, RuntimeError) as e:
+            raise Refused(f"cannot place this stamp: {e}") from None
+        return {"document": doc_id(doc), "page": pno + 1, "id": ident,
+                "rect": rounded(self._find(doc, pno, xref).rect)}
 
     def op_delete_markups(self, ids):
         ids = list(dict.fromkeys(string(i, "markup id", 100) for i in listing(ids, "ids", 1, 1000)))
