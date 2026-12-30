@@ -1,11 +1,12 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import "."
 
 // The questions about pages.
 Item {
     id: sheets
-    readonly property bool busy: remove.visible || blank.visible
+    readonly property bool busy: remove.visible || blank.visible || insertFiles.visible || secret.visible
 
     function count(n, word) { return n + " " + word + (n === 1 ? "" : "s") }
 
@@ -57,9 +58,16 @@ Item {
         }
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            text: "of " + after.pages + (after.value === 0 ? " (at the start)" : "")
+            text: "of " + after.pages
             color: Theme.soft
             font.pixelSize: Theme.noteText
+        }
+        TextButton {
+            objectName: after.fieldName + "Start"
+            anchors.verticalCenter: parent.verticalCenter
+            flat: true
+            text: after.value === 0 ? "At the start \u2713" : "At the start"
+            onClicked: number.text = "0"
         }
     }
     component Problem: Text {
@@ -135,11 +143,73 @@ Item {
         ]
     }
 
+    FileDialog {
+        id: choose
+        property int after: 0
+        title: "Insert Pages from a PDF"
+        fileMode: FileDialog.OpenFiles
+        nameFilters: ["PDF files and pictures (*.pdf *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp *.heic *.heif)"]
+        onAccepted: backend.pageTools.prepare(selectedFiles, after)
+    }
+
+    Sheet {
+        id: insertFiles
+        objectName: "insertSheet"
+        property var about: ({})
+        property string problem: ""
+        title: "Add " + sheets.count(about.count || 0, "page") + " from " + about.name
+        onOpened: {
+            problem = ""
+            place.text = String(about.after + 1)
+            add.forceActiveFocus()
+        }
+        onClosed: backend.pageTools.cancel("insert")
+        function accept() {
+            problem = backend.pageTools.addSources(place.value)
+            if (!problem) close()
+        }
+        After { id: place; fieldName: "insertAfter"; pages: insertFiles.about.pages || 1; onAccepted: insertFiles.accept() }
+        Problem { text: insertFiles.problem }
+        buttons: [
+            TextButton { text: "Cancel"; onClicked: insertFiles.close() },
+            TextButton { id: add; objectName: "addPages"; text: "Add"; primary: true; onClicked: insertFiles.accept() }
+        ]
+    }
+
+    Sheet {
+        id: secret
+        objectName: "sourcePasswordSheet"
+        property var about: ({})
+        title: "Password for " + about.name
+        message: about.wrong ? "That password did not work." : "This file is protected."
+        closePolicy: Popup.NoAutoClose
+        onOpened: { word.text = ""; word.forceActiveFocus() }
+        function accept() { const value = word.text; close(); backend.pageTools.password(value) }
+        function skip() { close(); backend.pageTools.skipFile() }
+        Field {
+            id: word
+            objectName: "sourcePassword"
+            width: parent.width
+            label: "Password"
+            placeholderText: "Password"
+            echoMode: TextInput.Password
+            onAccepted: secret.accept()
+            Keys.onEscapePressed: secret.skip()
+        }
+        buttons: [
+            TextButton { text: "Cancel"; onClicked: secret.skip(); Keys.onEscapePressed: secret.skip() },
+            TextButton { text: "Add"; primary: true; onClicked: secret.accept() }
+        ]
+    }
+
     Connections {
         target: backend.pageTools
+        function onFilesWanted(after) { choose.after = after; choose.open() }
         function onAsked(sheet, about) {
             if (sheet === "delete") { remove.about = about; remove.open() }
             else if (sheet === "blank") { blank.about = about; blank.open() }
+            else if (sheet === "insert") { insertFiles.about = about; insertFiles.open() }
+            else if (sheet === "sourcePassword") { secret.about = about; secret.open() }
         }
     }
 }

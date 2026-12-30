@@ -1,9 +1,12 @@
 """What is done to whole pages from the window: which pages are picked in the sidebar, and what happens to them."""
 from __future__ import annotations
 
-from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
+import os
+
+from PySide6.QtCore import Property, QObject, Qt, QUrl, Signal, Slot
 
 from openrevu import page_clip
+from openrevu.filesafety import PasswordRequired
 
 from . import page_ops
 
@@ -20,6 +23,7 @@ def _pages(count) -> str:
 class PageTools(QObject):
     selectionChanged = Signal()
     asked = Signal(str, "QVariantMap")      # a question for the person: which sheet, and what it shows
+    filesWanted = Signal(int)               # the window asks which files to insert after this page
 
     def __init__(self, backend):
         super().__init__(backend)
@@ -107,6 +111,8 @@ class PageTools(QObject):
             self.delete()
         elif command == "insertBlank":
             self.insertBlank(-1)
+        elif command == "insertPdf":
+            self.insertPdf(-1)
 
     @property
     def waiting(self) -> bool:
@@ -233,6 +239,83 @@ class PageTools(QObject):
             return f"Type a page from 0 to {len(self.b.view.pages)}."
         self._answer("blank")
         new = self.b.edit_pages(lambda document: page_ops.insert_blank(document, after - 1, wide, high))
+        if new:
+            self._land(new[0], new)
+        self.b._drain()
+        return ""
+
+    # --- pages from other files ---
+    @Slot(int)
+    def insertPdf(self, after):
+        """Choose files to insert after page `after` (-1: after the one being looked at)."""
+        if self.b.document and not self.b._blocked():
+            self.filesWanted.emit(self.b.view.currentPage if after < 0 else after)
+
+    @Slot("QVariantList", int)
+    def prepare(self, values, after):
+        """Read the files (dropped or chosen), then ask where their pages go."""
+        if hasattr(values, "toVariant"):
+            values = values.toVariant()
+        paths = []
+        for value in values:
+            if isinstance(value, QUrl):
+                value = value.toLocalFile() if value.isLocalFile() else value.toString()
+            elif str(value).startswith("file:"):
+                value = QUrl(str(value)).toLocalFile()
+            paths.append(os.path.abspath(str(value)))
+        if not paths or not self.b.document or self.b._blocked():
+            return
+        self.b._finish_typing()
+        self._read({"paths": paths, "sources": [], "names": [],
+                    "after": self.b.view.currentPage if after < 0 else after})
+
+    def _read(self, job, password=None):
+        while job["paths"]:
+            path = job["paths"][0]
+            name = os.path.basename(path)
+            try:
+                source = page_ops.load_source(path, password)
+            except PasswordRequired:
+                self._ask = "sourcePassword", job
+                self.asked.emit("sourcePassword", {"name": name, "wrong": password is not None})
+                return
+            except Exception as error:
+                self.b.message.emit(f"Could not add {name}: {error}")
+            else:
+                job["sources"].append(source)
+                job["names"].append(name)
+            job["paths"].pop(0)
+            password = None
+        if not job["sources"]:
+            self.b._drain()
+            return
+        names = job["names"]
+        self.ask("insert", job, after=job["after"], count=sum(s.count for s in job["sources"]),
+                 name=names[0] if len(names) == 1 else f"{len(names)} files")
+
+    @Slot(str)
+    def password(self, text):
+        job = self._answer("sourcePassword")
+        if job:
+            self._read(job, text)
+
+    @Slot()
+    def skipFile(self):
+        """No password for this one: go on with the others."""
+        job = self._answer("sourcePassword")
+        if job:
+            job["paths"].pop(0)
+            self._read(job)
+
+    @Slot(int, result=str)
+    def addSources(self, after):
+        """Insert what was read after page number `after` (0: at the start). Returns why it cannot be done, or ""."""
+        if not self._ask or self._ask[0] != "insert":
+            return ""
+        if not 0 <= after <= len(self.b.view.pages):
+            return f"Type a page from 0 to {len(self.b.view.pages)}."
+        job = self._answer("insert")
+        new = self.b.edit_pages(lambda document: page_ops.insert_sources(document, after - 1, job["sources"]))
         if new:
             self._land(new[0], new)
         self.b._drain()

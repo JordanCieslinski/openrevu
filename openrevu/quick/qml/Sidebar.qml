@@ -180,6 +180,44 @@ Panel {
         }
     }
 
+    // Files let go of here are added to this document; anywhere else in the window opens them.
+    DropArea {
+        id: dropArea
+        objectName: "pageDrop"
+        anchors.fill: parent
+        onEntered: (drag) => drag.accepted = drag.hasUrls
+        onDropped: (drop) => {
+            if (drop.hasUrls) {
+                backend.pageTools.prepare(drop.urls, -1)
+                drop.accept()
+            }
+        }
+    }
+    Rectangle {
+        objectName: "dropHighlight"
+        anchors.fill: parent
+        visible: dropArea.containsDrag
+        radius: Theme.panelRadius
+        color: Theme.marquee
+        border.color: Theme.accent
+        border.width: 2
+        Rectangle {
+            anchors.centerIn: parent
+            width: hint.width + 2 * Theme.edge
+            height: hint.height + Theme.edge
+            radius: Theme.rowRadius
+            color: Theme.panelSolid
+            Text {
+                id: hint
+                anchors.centerIn: parent
+                text: "Add to this document"
+                color: Theme.ink
+                font.pixelSize: Theme.bodyText
+                font.weight: Font.DemiBold
+            }
+        }
+    }
+
     PageMenu {
         id: pageMenu
         objectName: "pageMenu"
