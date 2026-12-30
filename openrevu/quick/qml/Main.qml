@@ -381,6 +381,7 @@ ApplicationWindow {
     }
 
     ClaudeBadge {
+        id: claudeBadge
         x: backend.hasDocument ? history.x : window.safeLeft + Theme.edge
         y: window.height - height - Theme.edge - (backend.hasDocument ? history.height + Theme.gap : 0)   // the bar has the rest of the row
         onClicked: dialogs.claudeConnection()
@@ -462,7 +463,7 @@ ApplicationWindow {
     Dialogs { id: dialogs }
 
     // --- the page slides when the pointer rests near its edge; not under anything that floats over it ---
-    readonly property var floating: [strip, sidebar, toolbar, rightGroup, historyPanel, marks, inspector, search]
+    readonly property var floating: [strip, sidebar, toolbar, rightGroup, history, bottomBar, claudeBadge, marks, inspector, search]
         .filter(i => i.visible).map(i => [i.x, i.y, i.width, i.height])
     Binding { target: backend.edgeSlide; property: "panels"; value: window.floating }
     Binding { target: backend.edgeSlide; property: "covered"; value: [pages.leftSpace, pages.topSpace, pages.rightSpace] }

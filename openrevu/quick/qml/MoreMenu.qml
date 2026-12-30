@@ -35,6 +35,7 @@ Popup {
                                                               - menu.parent.mapToItem(null, 0, 0).y - Theme.gap : 600)
         clip: true
         model: menu.shown
+        cacheBuffer: 2000                      // every row: with rows of mixed height the end is otherwise a guess
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { }
         delegate: Item {
