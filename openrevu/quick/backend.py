@@ -8,11 +8,11 @@ from collections import OrderedDict
 from pathlib import Path
 
 import pymupdf as fitz
-from PySide6.QtCore import Property, QObject, QUrl, Qt, Signal, Slot
+from PySide6.QtCore import Property, QObject, QStandardPaths, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QTextBlockFormat, QTextCursor
 
 from openrevu import markup_shapes, turn
-from openrevu.core import Document, Scale, parse_length
+from openrevu.core import Scale, parse_length
 from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
 
@@ -28,6 +28,11 @@ GRAB = 8          # screen pixels around a handle or point
 ZOOM_DRAG = 100   # screen pixels up or down that double or halve the zoom
 TEXT_PAGES = 30   # pages whose text is kept for selecting
 NO_TEXT = "No selectable text on this page"
+PAGE_SIZES = (("Letter  8.5 × 11 in", 612, 792), ("Tabloid  11 × 17 in", 792, 1224),   # portrait, in points
+              ("Arch C  18 × 24 in", 1296, 1728), ("Arch D  24 × 36 in", 1728, 2592),
+              ("Arch E1  30 × 42 in", 2160, 3024), ("A4  210 × 297 mm", 595, 842),
+              ("A3  297 × 420 mm", 842, 1191), ("A1  594 × 841 mm", 1684, 2384))
+MAX_NEW_PAGES = 500
 
 
 def local_path(value) -> str:
@@ -40,23 +45,26 @@ def local_path(value) -> str:
 class Tab:
     """One open document and where it was left."""
 
-    def __init__(self, ident, document, password=None, source=""):
+    def __init__(self, ident, document, password=None, source="", untitled="", folder=""):
         self.id, self.document, self.password = ident, document, password
         self.source = source            # the picture it was made from, until it has been saved as a PDF
+        self.untitled, self.folder = untitled, folder    # of a new blank document: its name, and where to save it
         self.selection: list = []
         self.text = None                # what is selected of the page text
 
     @property
     def name(self) -> str:
         path = self.document.path or self.source
-        return Path(path).stem if path else "Untitled"
+        return Path(path).stem if path else self.untitled or "Untitled"
 
     @property
     def save_path(self) -> str:
         """Where Save As starts."""
         if self.document.path:
             return self.document.path
-        return str(Path(self.source).with_suffix(".pdf")) if self.source else ""
+        if self.source:
+            return str(Path(self.source).with_suffix(".pdf"))
+        return str(Path(self.folder) / f"{self.untitled}.pdf") if self.untitled else ""
 
     def holds(self, path) -> bool:
         return same_file(path, self.document.path) or same_file(path, self.source)
@@ -201,6 +209,58 @@ class Backend(QObject):
     @Property("QVariantList", constant=True)
     def scalePresets(self):
         return list(PRESETS)
+
+    @Property("QVariantList", constant=True)
+    def pageSizes(self):
+        return [name for name, _, _ in PAGE_SIZES]
+
+    @Slot(result="QVariantMap")
+    def newChoice(self):
+        """The size and way round last chosen for a new PDF."""
+        saved = self.settings.get("newSize")
+        name, landscape = saved if isinstance(saved, list) and len(saved) == 2 else ("", False)
+        names = self.pageSizes
+        return {"size": names.index(name) if name in names else 0, "landscape": bool(landscape)}
+
+    @Slot(int, bool, int)
+    def newDocument(self, size, landscape, pages):
+        """A new tab with blank pages. There is nothing to undo, and nothing to save until something is drawn."""
+        if self._blocked() or not 0 <= size < len(PAGE_SIZES):
+            return
+        name, width, height = PAGE_SIZES[size]
+        if landscape:
+            width, height = height, width
+        blank = fitz.open()
+        for _ in range(min(max(pages, 1), MAX_NEW_PAGES)):
+            blank.new_page(width=width, height=height)
+        data = blank.tobytes()
+        blank.close()
+        self.settings.set("newSize", [name, landscape])
+        taken = {t.name for t in self._tabs}
+        number = 1
+        while (untitled := f"Untitled {number}" if number > 1 else "Untitled") in taken:
+            number += 1
+        self._next_tab += 1
+        tab = Tab(self._next_tab, self._from_bytes(data), untitled=untitled, folder=self._start_folder())
+        self._tabs.append(tab)
+        self._activate(tab)
+        self.stateChanged.emit()
+
+    @staticmethod
+    def _from_bytes(data):
+        """A document that is in no file yet."""
+        document = editor.Drawing()
+        document.doc.close()
+        document.doc = fitz.open("pdf", data)
+        document._invalidate_pages()
+        return document
+
+    def _start_folder(self):
+        """Where a new document is offered to be saved: where the last file was, else Documents."""
+        folder = self.settings.get("folder")
+        if isinstance(folder, str) and os.path.isdir(folder):
+            return folder
+        return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation) or str(Path.home())
 
     # --- tabs ---
     def _refresh_tabs(self):
@@ -390,15 +450,11 @@ class Backend(QObject):
         source = ""
         try:
             if images.is_image(path):
-                data = images.to_pdf(path)
-                document = Document()
-                document.doc.close()
-                document.doc = fitz.open("pdf", data)
-                document._invalidate_pages()
+                document = self._from_bytes(images.to_pdf(path))
                 document.modified = True                    # it is not a PDF file yet
                 source = path
             else:
-                document = Document(path, password)
+                document = editor.Drawing(path, password)
             if document.page_count == 0:
                 raise ValueError("the file has no pages")
         except PasswordRequired:
@@ -406,6 +462,7 @@ class Backend(QObject):
         except Exception as error:
             self.message.emit(f"Could not open {os.path.basename(path)}: {error}")
             return None
+        self.settings.set("folder", os.path.dirname(path))
         self._next_tab += 1
         tab = Tab(self._next_tab, document, password, source)
         self._tabs.append(tab)
@@ -481,6 +538,7 @@ class Backend(QObject):
             self.message.emit(f"Could not save: {error}")
             return
         self._current.source = ""
+        self.settings.set("folder", os.path.dirname(os.path.abspath(path)))
         self._restore_selection(order)                  # saving renumbers the objects in the file
         self._update_selection()
         self._refresh_marks()
@@ -549,6 +607,12 @@ class Backend(QObject):
             self.setTool(command[5:])
         elif command in ("undo", "redo"):
             self._history(command)
+        elif command == "new":
+            if not self._blocked():
+                self.uiRequest.emit("new")
+        elif command.startswith("rotate"):
+            page = -1 if command.startswith("rotateAll") else view.currentPage
+            self.rotatePages(page, -90 if command.endswith("Left") else 90 if command.endswith("Right") else 180)
         elif command == "delete":
             self.deleteSelection()
         elif command == "duplicate":
@@ -745,6 +809,35 @@ class Backend(QObject):
         for key in [k for k in self._page_texts if self._current and k[0] == self._current.id]:
             del self._page_texts[key]
         self._tsel = None
+        self._hits = {}                             # found places are in the old coordinates
+
+    def _renew_pages(self):
+        """After a step that may have turned pages: lay them out and draw them again."""
+        if not self.view.renew():
+            return
+        self._pages_changed()
+        if self._tool == "textSelect":
+            self._want_text(self.view.currentPage)
+        if self._search_query:
+            self.search(self._search_query)
+
+    # --- pages ---
+    @Slot(int, int)
+    def rotatePages(self, page, degrees):
+        """Turn one page, or with -1 all of them, as one undo step."""
+        if not self.document or self._blocked() or not -1 <= page < self.document.page_count:
+            return
+        self._finish_typing()
+        self._cancel_drag()                         # and whatever was half drawn
+        self._calibration = self._pointer = self._double = None
+        self._clicks, self._selection = [], []
+        self._update_selection()
+        try:
+            self.document.rotate_pages(range(self.document.page_count) if page < 0 else [page], degrees)
+        except Exception as error:
+            self.message.emit(str(error))
+        self._renew_pages()                         # also after a failure: the document was opened again
+        self._after_edit({})
 
     # --- page text ---
     def _page_text(self, pno):
@@ -1209,6 +1302,7 @@ class Backend(QObject):
             return
         if done:
             self.view.clear_floating()
+            self._renew_pages()
             self._after_edit(None)
 
     @Slot()

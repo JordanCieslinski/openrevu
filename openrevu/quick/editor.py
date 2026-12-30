@@ -11,7 +11,7 @@ import pymupdf as fitz
 
 from openrevu import markup_meta, markup_shapes, turn
 from openrevu._util import undo_step
-from openrevu.core import PARENT_KEY, STATUSES, TEXT_MARKUP_TYPES, Markup, _now, _xget, cloud_points
+from openrevu.core import PARENT_KEY, STATUSES, TEXT_MARKUP_TYPES, Document, Markup, _now, _xget, cloud_points
 from openrevu.geometry import ellipse_points
 from openrevu.scale_setup import describe, is_calibrated
 from openrevu.selection import group_id
@@ -25,6 +25,32 @@ POINTING = {"pan", "select", "textSelect"}                # tools that draw noth
 TOOLS = {"note", "callout", "count"} | POINTING | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT
 HANDLES = ((0, 0), (.5, 0), (1, 0), (1, .5), (1, 1), (.5, 1), (0, 1), (0, .5))
 NUDGE = 14.0                                              # how far a duplicate lands from its original
+
+
+class Drawing(Document):
+    """The open document. The engine lays two things along the unturned page: a measurement's label, and a highlight
+    of bare paper, which then has its round ends on the long sides. Here both are upright on a turned page. Done
+    here so the classic application's files stay as they were."""
+
+    def _markup_text(self, pno, rect, kind, color):
+        page = self._page(pno)
+        area = self._ru(pno, rect)
+        if not page.rotation or any(fitz.Rect(w[:4]).intersects(area) for w in page.get_text("words")):
+            return super()._markup_text(pno, rect, kind, color)
+        quad = fitz.Rect(rect).normalize().quad * page.derotation_matrix      # corners as seen
+        a = getattr(page, f"add_{kind}_annot")(quads=[quad])
+        a.set_colors(stroke=color)
+        a.set_info(title=self.author, **_now(), subject=kind.title())
+        a.update()
+        return a
+
+    def _label(self, pno, center, text, color, parent):
+        super()._label(pno, center, text, color, parent)
+        page = self._page(pno)
+        if page.rotation:
+            label = page.load_annot(page.annot_xrefs()[-1][0])           # the one just added
+            label.set_rotation(page.rotation)
+            label.update()
 
 
 def markups(doc, pno):

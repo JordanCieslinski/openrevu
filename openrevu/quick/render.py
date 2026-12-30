@@ -37,7 +37,7 @@ class RenderService(QObject):
         self._process, self._out = None, None
         self._epoch = 0
         self._gen = 0
-        self._source = None              # (key, how to get its bytes, password) of the current document
+        self._source = None              # (key, how to get its bytes, password, page rotations) of the current one
         self._held: OrderedDict = OrderedDict()      # keys open in the render process, oldest first
         self._jobs: dict = {}            # key -> (pno, scale, clip), in the order to be sent
         self._texts: set = set()         # pages whose text has been asked for
@@ -97,23 +97,24 @@ class RenderService(QObject):
         return bool(self._process and self._process.is_alive())
 
     # --- requests ---
-    def open(self, key, data, password=None):
+    def open(self, key, data, password=None, rotations=()):
         """Draw document `key` from now on. `data()` returns its bytes and is only called when the render process
-        does not hold it already. Everything asked for before is dropped."""
+        does not hold it already, so they may be older than `rotations`, which says how its pages are turned now.
+        Everything asked for before is dropped."""
         self._gen += 1
-        self._source = (key, data, password)
+        self._source = (key, data, password, list(rotations))
         self._jobs.clear()
         self._texts.clear()
         self._send_open()
 
     def _send_open(self):
-        key, data, password = self._source
+        key, data, password, rotations = self._source
         held = key in self._held
         self._held[key] = True
         self._held.move_to_end(key)
         while len(self._held) > KEEP:
             self._out.put(("drop", self._held.popitem(last=False)[0]))
-        self._out.put(("open", self._gen, None if held else data(), password, key))
+        self._out.put(("open", self._gen, None if held else data(), password, key, rotations))
 
     def forget(self, key):
         """The document is closed: free the render process's copy."""

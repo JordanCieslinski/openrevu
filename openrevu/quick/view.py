@@ -33,6 +33,30 @@ SHOWN_BUDGET = 72 * 1024 * 1024       # composed pictures on screen (each is als
 TICK_BUDGET = 0.006                   # seconds of composing per event loop turn
 
 
+def page_state(document):
+    """(rotation, width, height) of every page as it is shown."""
+    out = []
+    for pno in range(document.page_count):
+        page = document.doc[pno]
+        rect = page.rect
+        out.append((page.rotation, rect.width, rect.height))
+    return out
+
+
+def _layout(state):
+    y, pages = 0.0, []
+    for _, width, height in state:
+        pages.append((-width / 2, y, width, height))
+        y += height + GAP
+    return pages
+
+
+def _turned(point, size, degrees):
+    """Where a point of a page of `size` is after the page is turned clockwise."""
+    (x, y), (w, h) = point, size
+    return {90: (h - y, x), 180: (w - x, h - y), 270: (y, w - x)}.get(degrees % 360, point)
+
+
 class Pictures(QQuickImageProvider):
     """Hands finished pictures to QML: image://page/<number>."""
 
@@ -66,6 +90,9 @@ class PageView(QObject):
         self.document = None
         self.layer = None
         self.pages: list = []                      # (x, y, width, height) in world units
+        self.state: list = []                      # page_state of what is laid out
+        self._password = None
+        self._reshaped: set = set()                # keys whose pages changed in number or size since opening
         self.images: dict = {}                     # picture id -> QImage
         self.provider_store = self.images
         self.tiles = Rows(["key", "px", "py", "pw", "ph", "level", "source"], self)
@@ -114,19 +141,16 @@ class PageView(QObject):
             self.moved.emit()
             return
         self.layer = Layer(document)
-        self.service.open(key, lambda: bytes(document.doc.stream), password)
+        self._password = password
         place = self._places.pop(key, None)
         if place:
-            self.pages, rows = place["pages"], place["rows"]
+            self.state, self.pages, rows = place["state"], place["pages"], place["rows"]
             self._raw, self._raw_bytes = self._stash.pop(key, (OrderedDict(), 0))
         else:
-            y, pages = 0.0, []
-            for pno in range(document.page_count):
-                rect = document.doc[pno].rect
-                pages.append((-rect.width / 2, y, rect.width, rect.height))
-                y += rect.height + GAP
-            self.pages = pages
-            rows = [self._sheet_row(i) for i in range(len(pages))]
+            self.state = page_state(document)
+            self.pages = _layout(self.state)
+            rows = [self._sheet_row(i) for i in range(len(self.pages))]
+        self._open_service()
         self.sheets.reset(rows)
         self.layoutChanged.emit()
         if place:
@@ -135,6 +159,72 @@ class PageView(QObject):
             self._page = 0
             self.fit_width()
         self.pageChanged.emit()
+
+    def _open_service(self):
+        document, key = self.document, self._key
+        # the bytes it was opened from, unless pages have been added or removed since
+        data = document._dump if key in self._reshaped else lambda: bytes(document.doc.stream)
+        self.service.open(key, data, self._password, [rotation for rotation, _, _ in self.state])
+
+    def renew(self) -> bool:
+        """Lay out and draw again what has changed about the pages themselves, keeping the reader on the same
+        page. False if nothing has."""
+        if self.document is None:
+            return False
+        state = page_state(self.document)
+        if state == self.state:
+            return False
+        pno = min(self._page, len(self.pages) - 1)
+        centre = self.area.center()
+        wx, wy = self.to_world(centre.x(), centre.y())
+        x, y, w, h = self.pages[pno]
+        at = wx - x, wy - y
+
+        def paper(rotation, width, height):
+            return (height, width) if rotation % 180 else (width, height)
+        if len(state) != len(self.state) or any(paper(*a) != paper(*b) for a, b in zip(state, self.state)):
+            turned = set(range(max(len(state), len(self.state))))
+            self._reshaped.add(self._key)
+            self.service.forget(self._key)                 # its copy has the wrong pages: send the file again
+            pno = min(pno, len(state) - 1)
+        else:
+            turned = {i for i, (a, b) in enumerate(zip(state, self.state)) if a != b}
+            if pno in turned:
+                at = _turned(at, (w, h), state[pno][0] - self.state[pno][0])
+        self._zoomer.stop()
+        self._glider.stop()
+        self._glide = [0.0, 0.0]
+        self.clear_floating()
+        # pictures of the old way round go by the same names as the new ones: all of them must go
+        for key in [k for k in self._raw if k[1] in turned]:
+            self._raw_bytes -= len(self._raw.pop(key)[0])
+        for key in [k for k in self._shown if k[1] in turned]:
+            self.images.pop(self._shown.pop(key), None)
+        for key in [k for k in self._compose if k[1] in turned]:
+            del self._compose[key]
+        self._broken = {k for k in self._broken if k[1] not in turned}
+        self._thumbs_wanted = {p for p in self._thumbs_wanted if p < len(state)}
+        thumbs = {row["key"]: row["thumb"] for row in self.sheets.rows}
+        for p in turned:
+            self.images.pop(thumbs.pop(p, "").rsplit("/", 1)[-1], None)
+        self.state, self.pages = state, _layout(state)
+        self._open_service()                               # a new generation: late pictures are thrown away
+        self._publish()
+        self.sheets.sync([self._sheet_row(i, thumbs.get(i, "")) for i in range(len(self.pages))])
+        self.layoutChanged.emit()
+        x, y = self.pages[pno][:2]
+        self._page = pno
+        if self._fit:
+            self._fit_to(self._fit, False)
+        if self._fit != "page":
+            centre = self.area.center()
+            if not self._fit:
+                self._sx = (x + at[0]) * self._zoom - centre.x()
+            self._sy = (y + at[1]) * self._zoom - centre.y()
+            self._apply()
+        self._page = pno                                   # the screen centre may say another page
+        self.pageChanged.emit()
+        return True
 
     def _come_back(self, place):
         for name in PLACE:
@@ -154,7 +244,7 @@ class PageView(QObject):
         """Put the shown document aside, remembering where it was."""
         if self._key is not None:
             self._places[self._key] = {
-                **{name: getattr(self, name) for name in PLACE}, "pages": self.pages,
+                **{name: getattr(self, name) for name in PLACE}, "state": self.state, "pages": self.pages,
                 "rows": [{**row, "thumb": ""} for row in self.sheets.rows],
                 "viewport": (self._w, self._h, self._dpr, self._insets)}
             self._stash[self._key] = self._raw, self._raw_bytes
@@ -171,6 +261,7 @@ class PageView(QObject):
             self.clear()
         self._places.pop(key, None)
         self._stash.pop(key, None)
+        self._reshaped.discard(key)
         self.service.forget(key)
 
     def _sheet_row(self, pno, thumb=""):
@@ -186,7 +277,7 @@ class PageView(QObject):
             timer.stop()
         self._glide = [0.0, 0.0]
         self.document = self.layer = None
-        self.pages = []
+        self.pages, self.state = [], []
         self.tiles.reset([])
         self.sheets.reset([])
         self.images.clear()

@@ -115,6 +115,7 @@ ApplicationWindow {
         function onSwitched() { window.searchShown = false }       // its results were the other document's
         function onUiRequest(name) {
             if (name === "open") dialogs.open()
+            else if (name === "new") dialogs.newBlank()
             else if (name === "saveAs") dialogs.saveAs()
             else if (name === "sidebar" && !backend.hasDocument) return
             else if (name === "saveCopy") dialogs.saveCopy(false)
@@ -174,6 +175,7 @@ ApplicationWindow {
         // level with the traffic lights, which sit in the middle of the title bar
         centre: window.macLayout && window.safeTop > 0 ? window.safeTop / 2 : height / 2
         onOpenRequested: dialogs.open()
+        onNewRequested: backend.run("new")
     }
     // Traffic lights drawn for looking at the macOS layout on another system.
     Row {
@@ -194,14 +196,21 @@ ApplicationWindow {
         anchors.centerIn: parent
         visible: !backend.hasDocument
         spacing: 12
-        TextButton {
+        Row {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Open"
-            hint: "Open a PDF or a picture"
-            primary: true
-            width: 120
-            focus: !backend.hasDocument
-            onClicked: dialogs.open()
+            spacing: Theme.gap
+            TextButton {
+                text: "Open"
+                hint: "Open a PDF or a picture"
+                primary: true
+                width: 120
+                focus: !backend.hasDocument
+                onClicked: dialogs.open()
+            }
+            TextButton {
+                text: "New blank PDF"
+                onClicked: backend.run("new")
+            }
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter

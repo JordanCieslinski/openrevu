@@ -23,8 +23,9 @@ class Renderer:
         self.doc, self.key, self.gen = None, None, 0
         self.docs, self.lists = {}, OrderedDict()       # key -> open document; (key, page) -> display list
 
-    def open(self, gen, data, password, key=0):
-        """Show document `key`. `data` is None when the parent knows it is still open here."""
+    def open(self, gen, data, password, key=0, rotations=()):
+        """Show document `key`. `data` is None when the parent knows it is still open here. Pages are turned to
+        `rotations`."""
         if data is not None:
             self.drop(key)
             doc = fitz.open("pdf", data)
@@ -32,6 +33,11 @@ class Renderer:
                 doc.authenticate(password)
             self.docs[key] = doc
         self.doc, self.key, self.gen = self.docs[key], key, gen
+        for pno, rotation in enumerate(rotations[:len(self.doc)]):
+            page = self.doc[pno]
+            if page.rotation != rotation:
+                page.set_rotation(rotation)
+                self.lists.pop((key, pno), None)
 
     def drop(self, key):
         for held in [k for k in self.lists if k[0] == key]:

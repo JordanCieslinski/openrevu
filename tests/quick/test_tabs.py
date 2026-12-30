@@ -293,7 +293,7 @@ def test_nothing_in_the_top_overlaps_at_the_narrowest_width(window, mac):
     toolbar, right = (box(p) for p in panels)
     assert toolbar[0] >= 250 and toolbar[2] <= right[0] and right[2] <= 800
     assert min(toolbar[1], right[1]) >= box(strip)[3]
-    plus = box(find(lambda i: i.objectName() == "newTab"))
+    plus = box(find(lambda i: i.objectName() == "newBlank"))        # the last thing in the strip
     assert plus[2] <= 800 - (8 if mac else 0)
     first = box(find(lambda i: i.property("name") == "plan" and i.property("path")))
     if mac:
