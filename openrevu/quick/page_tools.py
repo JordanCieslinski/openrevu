@@ -3,15 +3,30 @@ from __future__ import annotations
 
 from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
 
+from openrevu import page_clip
+
+from . import page_ops
+
+COMMANDS = {"cutPages", "copyPages", "pastePages", "deletePages", "insertBlank", "insertPdf", "pageLabels",
+            "flatten", "grayscale", "print"}
+# what Copy, Delete and Select All mean while the page list has the keys
+FOCUSED = {"copy": "copyPages", "delete": "deletePages", "selectAll": "selectAll"}
+
+
+def _pages(count) -> str:
+    return "1 page" if count == 1 else f"{count} pages"
+
 
 class PageTools(QObject):
     selectionChanged = Signal()
+    asked = Signal(str, "QVariantMap")      # a question for the person: which sheet, and what it shows
 
     def __init__(self, backend):
         super().__init__(backend)
         self.b = backend
         self._focused = False           # the sidebar's page list has the keys
         self._anchor = 0                # where a Shift-click starts from
+        self._ask = None                # (which sheet, what it is about) while one is open
         backend.view.pageChanged.connect(self._scrolled)
 
     # --- which pages ---
@@ -73,6 +88,115 @@ class PageTools(QObject):
         picked = self._picked()
         if len(picked) == 1 and self.b.view.currentPage not in picked:
             self.pick(())
+
+    # --- commands ---
+    def takes(self, command) -> bool:
+        return command in COMMANDS or (self._focused and command in FOCUSED)
+
+    def run(self, command):
+        command = FOCUSED.get(command, command)
+        if command == "selectAll":
+            self.selectAll()
+        elif command == "copyPages":
+            self.copy()
+        elif command == "cutPages":
+            self.cut()
+        elif command == "pastePages":
+            self.paste(-1)
+        elif command == "deletePages":
+            self.delete()
+
+    @property
+    def waiting(self) -> bool:
+        """A question is open: nothing else may change the document or show another one."""
+        return self._ask is not None
+
+    def ask(self, sheet, about=None, **shown):
+        if not self.b.document or self.b._blocked():
+            return
+        self.b._finish_typing()
+        self._ask = sheet, about
+        self.asked.emit(sheet, {"pages": len(self.b.view.pages), "picked": len(self.pages()),
+                                "page": self.b.view.currentPage, **shown})
+
+    def _answer(self, sheet):
+        """What the open question was about, or None if it is not this one. The question is then over."""
+        if not self._ask or self._ask[0] != sheet:
+            return None
+        about, self._ask = self._ask[1], None
+        return True if about is None else about
+
+    @Slot(str)
+    def cancel(self, sheet):
+        if self._answer(sheet) is not None:
+            self.b._drain()                             # files that arrived meanwhile
+
+    @Slot()
+    def copy(self):
+        if not self.b.document or self.b._blocked():
+            return
+        self.b._finish_typing()
+        try:
+            count = page_ops.copy_pages(self.b.document, self.pages())
+        except Exception as error:
+            self.b.message.emit(f"Could not copy: {error}")
+            return
+        self.b.message.emit(f"Copied {_pages(count)}.")
+
+    @Slot()
+    def cut(self):
+        if not self.b.document:
+            return
+        pages = self.pages()
+        count = self.b.edit_pages(lambda document: page_ops.cut_pages(document, pages))
+        if count:
+            self._land(pages[0], ())
+            self.b.message.emit(f"Cut {_pages(count)}.")
+
+    @Slot(int)
+    def paste(self, after):
+        """Put the copied pages after page `after`; -1: after the last picked page."""
+        if not self.b.document:
+            return
+        if page_clip.clipboard is None:
+            self.b.message.emit("Copy or cut pages first.")
+            return
+        after = self.pages()[-1] if after < 0 else after
+        new = self.b.edit_pages(lambda document: page_ops.paste_pages(document, after))
+        if new:
+            self._land(new[0], new)
+
+    @Slot()
+    def delete(self):
+        if not self.b.document or self.b._blocked():
+            return
+        pages = self.pages()
+        if len(pages) >= self.b.document.page_count:
+            self.b.message.emit(page_ops.KEEP_ONE)
+            return
+        markups = page_ops.markup_count(self.b.document, pages)
+        if markups:
+            self.ask("delete", pages, markups=markups)
+        else:
+            self._delete(pages)
+
+    @Slot()
+    def confirmDelete(self):
+        pages = self._answer("delete")
+        if pages:
+            self._delete(pages)
+            self.b._drain()
+
+    def _delete(self, pages):
+        count = self.b.document.page_count
+        self.b.edit_pages(lambda document: page_ops.delete_pages(document, pages))
+        if self.b.document.page_count < count:
+            self._land(pages[0], ())
+
+    def _land(self, page, picked):
+        """Show `page`, and pick `picked`, after pages were added or taken away."""
+        self.b.view.go_to(min(page, len(self.b.view.pages) - 1))
+        self.pick(picked)
 
     # --- staying on the same pages while pages come and go ---
     def snapshot(self):

@@ -123,7 +123,7 @@ ApplicationWindow {
         function onToolChanged() { window.searchShown = false }
         function onStateChanged() { if (!backend.hasDocument) window.listShown = false }
         function onMessage(text) { toast.text = text; toastTimer.restart() }
-        function onAboutToSwitch() { pages.forceActiveFocus() }
+        function onAboutToSwitch() { if (!sidebar.hasKeys) pages.forceActiveFocus() }   // the page list keeps them
         function onSwitched() { window.searchShown = false }       // its results were the other document's
         function onUiRequest(name) {
             if (name === "open") dialogs.open()

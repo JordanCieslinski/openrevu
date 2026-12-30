@@ -5,7 +5,7 @@ import "."
 
 Item {
     id: dialogs
-    readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible || blank.visible
+    readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible || blank.visible || pageSheets.busy
 
     function open() { openFile.open() }
     function newBlank() { blank.open() }
@@ -231,6 +231,8 @@ Item {
             TextButton { id: create; objectName: "create"; text: "Create"; primary: true; onClicked: blank.accept() }
         ]
     }
+
+    PageSheets { id: pageSheets }
 
     Connections {
         target: backend

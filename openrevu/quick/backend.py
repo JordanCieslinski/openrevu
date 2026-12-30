@@ -371,7 +371,7 @@ class Backend(QObject):
     # --- files ---
     def _blocked(self):
         """True while a question is open: the tab it is about must stay."""
-        return bool(self._pending or self._replace or self._password_path or self._opening)
+        return bool(self._pending or self._replace or self._password_path or self._opening or self.page_tools.waiting)
 
     def _guard(self, tab, then, discard=None):
         """Run `then` now, or after the person has answered about the unsaved changes of `tab`."""
@@ -646,8 +646,8 @@ class Backend(QObject):
         elif command.startswith("rotate"):
             pages = range(self.document.page_count) if command.startswith("rotateAll") else self.page_tools.pages()
             self._rotate(pages, -90 if command.endswith("Left") else 90 if command.endswith("Right") else 180)
-        elif command == "selectAll" and self.page_tools.focused:
-            self.page_tools.selectAll()
+        elif self.page_tools.takes(command):
+            self.page_tools.run(command)
         elif command == "delete":
             self.deleteSelection()
         elif command == "duplicate":
@@ -730,6 +730,8 @@ class Backend(QObject):
             self.closeZoomBox()
         elif self._drag:
             self._cancel_drag()
+        elif self.page_tools.selected:
+            self.page_tools.clear()
         elif self._draft:
             self._draft = None
             self._build_overlay()

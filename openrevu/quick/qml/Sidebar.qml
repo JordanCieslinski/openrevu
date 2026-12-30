@@ -70,6 +70,12 @@ Panel {
                 view.page_step(e.key === Qt.Key_Down ? 1 : -1)
             else if (e.key === Qt.Key_PageDown || e.key === Qt.Key_PageUp)
                 view.page_step(e.key === Qt.Key_PageDown ? 1 : -1)
+            else if (e.key === Qt.Key_Delete || e.key === Qt.Key_Backspace)
+                backend.run("deletePages")
+            else if (e.key === Qt.Key_X && (e.modifiers & Qt.ControlModifier))
+                backend.run("cutPages")
+            else if (e.key === Qt.Key_V && (e.modifiers & Qt.ControlModifier))
+                backend.run("pastePages")
             else return
             e.accepted = true
         }
@@ -174,30 +180,9 @@ Panel {
         }
     }
 
-    // What can be done to the page that was right-clicked.
-    Popup {
+    PageMenu {
         id: pageMenu
         objectName: "pageMenu"
-        property int page: 0
-        width: 230
-        padding: Theme.half
-        margins: Theme.gap              // kept inside the window
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        background: Panel { fill: Theme.panelSolid }
-        function turn(page, degrees) { close(); backend.rotatePages(page, degrees) }
-        contentItem: Column {
-            MenuRow { width: parent.width; text: "Rotate this page left"; onClicked: pageMenu.turn(pageMenu.page, -90) }
-            MenuRow { width: parent.width; text: "Rotate this page right"; onClicked: pageMenu.turn(pageMenu.page, 90) }
-            MenuRow { width: parent.width; text: "Turn this page upside down"; onClicked: pageMenu.turn(pageMenu.page, 180) }
-            Item {
-                width: parent.width
-                height: Theme.gap + 1
-                Rectangle { y: Theme.half; x: Theme.gap; width: parent.width - 2 * Theme.gap; height: 1; color: Theme.line }
-            }
-            MenuRow { width: parent.width; text: "Rotate all pages left"; onClicked: pageMenu.turn(-1, -90) }
-            MenuRow { width: parent.width; text: "Rotate all pages right"; onClicked: pageMenu.turn(-1, 90) }
-        }
     }
     Connections {
         target: backend
