@@ -22,9 +22,9 @@ DRAG_TOOLS = {"pen", "rectangle", "ellipse", "line", "arrow", "cloud", "highligh
 CLICK_TOOLS = {"polygon", "area", "perimeter"}            # a point per click
 TWO_POINT = {"line", "arrow", "length", "calibrate"}
 POINTING = {"pan", "select", "textSelect"}                # tools that draw nothing
-# placed once, then back to Pan; measuring, counting and the pen are used over and over
-ONCE = {"text", "callout", "note", "highlight", "rectangle", "ellipse", "line", "arrow", "cloud", "polygon"}
 TOOLS = {"note", "callout", "count"} | POINTING | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT
+# placed once, then back to Pan. Count stays (many clicks are one job); calibrate has its own way back.
+ONCE = TOOLS - POINTING - {"count", "calibrate"}
 # tools whose points snap to the drawing (the callout's only for its tip)
 SNAPPING = {"rectangle", "ellipse", "line", "arrow", "cloud", "polygon", "callout", "length", "area", "perimeter",
             "count", "calibrate"}

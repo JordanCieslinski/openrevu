@@ -1450,7 +1450,11 @@ class Backend(QObject):
 
     @Slot()
     def finish(self):
-        self._finish()
+        """Enter: close the shape being drawn, or be done counting."""
+        if self._tool == "count":
+            self.setTool("pan")
+        else:
+            self._finish()
 
     def _finish(self, text=""):
         if not self._draft:

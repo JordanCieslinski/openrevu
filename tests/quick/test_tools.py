@@ -89,7 +89,8 @@ def test_enter_finishes_and_escape_abandons(opened):
     for p in [(100, 100), (200, 100), (200, 180)]:
         hand.click(p)
     opened.finish()
-    assert only(hand).measurement()[0] == "area"
+    assert only(hand).measurement()[0] == "area" and opened.tool == "pan"
+    opened.setTool("area")
     hand.click((300, 300))
     opened.escape()
     assert opened.tool == "area" and not opened.overlay["preview"]
