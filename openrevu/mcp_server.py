@@ -54,6 +54,26 @@ def read_connection():
     return None
 
 
+def mcp_command() -> list[str]:
+    """The program Claude has to start: the one beside the packaged app, or the one of this Python."""
+    suffix = ".exe" if sys.platform == "win32" else ""
+    here = os.path.dirname(sys.executable)
+    if getattr(sys, "frozen", False):
+        return [os.path.join(here, "OpenRevuMCP" + suffix)]
+    for folder in (here, os.path.join(here, "Scripts")):
+        script = os.path.join(folder, "openrevu-mcp" + suffix)
+        if os.path.isfile(script):
+            return [script]
+    python = os.path.join(here, "python" + suffix) if suffix else sys.executable    # not pythonw: no stdio there
+    return [python if os.path.isfile(python) else sys.executable, "-m", "openrevu.mcp_server"]
+
+
+def add_command() -> str:
+    """The line that tells Claude Code about this install."""
+    parts = (f'"{c}"' if i == 0 or " " in c else c for i, c in enumerate(mcp_command()))
+    return "claude mcp add openrevu -- " + " ".join(parts)
+
+
 class AppError(Exception):
     """A failure to report to Claude as it is."""
 

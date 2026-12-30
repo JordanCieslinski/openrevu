@@ -17,6 +17,7 @@ from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
 
 from . import editor, images, snapping, textbox
+from .claude import Claude
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .models import Rows
 from .render import RenderService
@@ -138,6 +139,7 @@ class Backend(QObject):
         self._overlay: dict = {}
         self._text: dict = {"active": False}
         self.settings = Settings()
+        self._claude = Claude(self)
         self._snapping = self.settings.get("snap", True) is not False
         self._snapper = None                            # the helper that reads lines, started when first wanted
         self._lines: OrderedDict = OrderedDict()        # (tab, page, rotation) -> snapping.PageSnap
@@ -158,6 +160,7 @@ class Backend(QObject):
 
     # --- properties ---
     pageView = Property(QObject, lambda self: self.view, constant=True)
+    claude = Property(QObject, lambda self: self._claude, constant=True)
     tabRows = Property(QObject, lambda self: self.tabs, constant=True)
     tabIndex = Property(int, lambda self: self._tabs.index(self._current) if self._current else -1,
                         notify=stateChanged)
@@ -302,6 +305,9 @@ class Backend(QObject):
         self._search_query, self._hits = "", {}
         self.results.reset([])
         self.view.set_document(self.document, tab.password if tab else None, tab.id if tab else 0)
+        if tab and self.view.renew():               # its pages were changed while another tab was shown
+            self._pages_changed()
+            tab.text = None
         self._tsel = tab.text if tab and self._tool == "textSelect" else None
         if self._tsel:
             self._want_text(self._tsel["page"])
@@ -488,6 +494,9 @@ class Backend(QObject):
         except Exception as error:
             self.message.emit(f"Could not open {os.path.basename(path)}: {error}")
             return None
+        return self._add_tab(path, document, password, source)
+
+    def _add_tab(self, path, document, password=None, source=""):
         self.settings.set("folder", os.path.dirname(path))
         self._next_tab += 1
         tab = Tab(self._next_tab, document, password, source)
@@ -641,6 +650,8 @@ class Backend(QObject):
         elif command.startswith("rotate"):
             page = -1 if command.startswith("rotateAll") else view.currentPage
             self.rotatePages(page, -90 if command.endswith("Left") else 90 if command.endswith("Right") else 180)
+        elif command == "claude":
+            self._claude.toggle()
         elif command == "delete":
             self.deleteSelection()
         elif command == "duplicate":
@@ -1831,6 +1842,7 @@ class Backend(QObject):
             self.overlayChanged.emit()
 
     def shutdown(self):
+        self._claude.shutdown()                     # before the documents go
         if self._snapper:
             self._snapper.shutdown(wait=0.2)        # it may be busy reading a page, and holds nothing to lose
         self.view.shutdown()

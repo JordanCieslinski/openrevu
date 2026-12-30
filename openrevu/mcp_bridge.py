@@ -88,15 +88,15 @@ class _Connection(QtCore.QObject):
 
 
 class McpBridge(QtCore.QObject):
-    """McpBridge(window): start(), stop(), running. state_changed(bool) follows start/stop (also emitted with False
+    """McpBridge(window, host=None): start(), stop(), running. state_changed(bool) follows start/stop (also emitted with False
     when start fails); activity(str) is a short line for the status bar."""
     state_changed = Signal(bool)
     activity = Signal(str)
 
-    def __init__(self, window):
+    def __init__(self, window, host=None):
         super().__init__(window)
         self.window = window
-        self.tools = Tools(window)
+        self.tools = Tools(window, host)
         self.error = ""
         self._server = None
         self._token = None

@@ -98,6 +98,7 @@ def main(argv=None):
     app.installEventFilter(opener)
     engine, backend, _ = create()
     opener.ready(backend)
+    backend.claude.restore()                             # on again if it was left on
     files = [a for a in app.arguments()[1:] if not a.startswith("-") and os.path.isfile(a)]
     backend.openFiles([os.path.abspath(f) for f in files])
     try:
