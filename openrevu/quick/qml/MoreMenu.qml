@@ -28,7 +28,9 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.fast } }
     background: Panel { fill: Theme.panelSolid }
     contentItem: ListView {
-        implicitHeight: Math.min(contentHeight, menu.parent ? menu.parent.Window.height - 90 : 600)
+        // down to just above the window's edge, however far down the button is
+        implicitHeight: Math.min(contentHeight, menu.parent ? menu.parent.Window.height - menu.y - 2 * menu.padding
+                                                              - menu.parent.mapToItem(null, 0, 0).y - Theme.gap : 600)
         clip: true
         model: menu.shown
         boundsBehavior: Flickable.StopAtBounds

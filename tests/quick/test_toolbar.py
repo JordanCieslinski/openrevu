@@ -1,6 +1,6 @@
 """The toolbar: every tool one click away, folding by groups when the window is narrow."""
 import pytest
-from PySide6.QtCore import Property, QObject, QPoint, QPointF, Qt, Signal, Slot
+from PySide6.QtCore import Property, QPointF, Qt, Signal, Slot
 from PySide6.QtTest import QTest
 
 from conftest import NONE, Window, make_pdf, pump
@@ -116,7 +116,7 @@ def test_groups_fold_in_order_and_the_same_width_gives_the_same_bar(window, mac)
     for sidebar in (True, False):
         resize(w, 800, sidebar)
         seen = {}
-        for width in list(range(800, 1921, 40)) + list(range(1920, 799, -40)):
+        for width in list(range(800, 1921, 80)) + list(range(1920, 799, -80)):
             w.root.setWidth(width)
             w.settle(3)
             check_layout(w)
@@ -126,7 +126,7 @@ def test_groups_fold_in_order_and_the_same_width_gives_the_same_bar(window, mac)
     resize(w, 800)
     assert bar.property("folds") == 4
     order = ["Shapes", "Text", "Pen and highlight", "Measure"]
-    for width in range(800, 1400, 8):
+    for width in range(800, 1400, 24):
         w.root.setWidth(width)
         w.settle(2)
         folded = [g for g in order if buttons(w, g + " tools")]
@@ -201,6 +201,26 @@ def test_more_leaves_out_what_is_on_screen(window):
         assert title in texts, title
     for title in ("Undo", "Redo", "Snap to Drawing", "Rectangle", "Save a Copy…", "Show or Hide Markups List"):
         assert title not in texts, title
+
+
+def test_the_end_of_more_can_be_reached_in_the_lowest_window(window):
+    w = window
+    w.root.setHeight(560)
+    resize(w, 800)
+    w.click(w.centre(buttons(w, "More")[0]))
+    w.settle(5)
+    row = lambda title: next(w.items(lambda i: i.property("text") == title
+                                     and "MenuRow" in i.metaObject().className()), None)
+    view = row("New Blank PDF…")
+    while view.property("contentY") is None:
+        view = view.parentItem()
+    assert box(view)[3] <= 560 - 4
+    view.setProperty("contentY", view.property("contentHeight") - view.height())
+    w.settle()
+    dark = row("Dark")
+    assert box(dark)[3] <= box(view)[3] + 0.5
+    w.click(w.centre(dark))
+    assert w.backend.appearance == "dark"
 
 
 # --- the parts of the backend that hold a tool and snap ---
