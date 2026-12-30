@@ -288,9 +288,7 @@ def test_nothing_in_the_top_overlaps_at_the_narrowest_width(window, mac):
         return next(w.items(matches))
 
     strip = find(lambda i: i.objectName() == "tabStrip")
-    panels = [find(lambda i: i.property("label") == label and "Button" in i.metaObject().className()).parentItem()
-              for label in ("Select", "Search")]
-    toolbar, right = (box(p) for p in panels)
+    toolbar, right = (box(find(lambda i: i.objectName() == name)) for name in ("toolbar", "rightGroup"))
     assert toolbar[0] >= 250 and toolbar[2] <= right[0] and right[2] <= 800
     assert min(toolbar[1], right[1]) >= box(strip)[3]
     plus = box(find(lambda i: i.objectName() == "newBlank"))        # the last thing in the strip

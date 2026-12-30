@@ -93,7 +93,9 @@ def test_closing_with_unsaved_changes_asks(window):
 def test_a_second_click_on_a_tool_button_closes_its_menu(window):
     w = window
     open_rows = lambda: len(list(w.items(lambda i: i.property("text") == "Ellipse", w.root.contentItem())))
-    button = w.button("Shapes")
+    w.root.setWidth(800)                        # narrow enough for the shapes to fold into a list
+    w.settle(10)
+    button = w.button("Shapes tools")
     w.click(w.centre(button))
     w.settle(40)
     assert open_rows()

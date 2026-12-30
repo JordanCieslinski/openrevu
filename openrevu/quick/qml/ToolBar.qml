@@ -5,84 +5,209 @@ import "."
 Panel {
     id: bar
     signal moreRequested(Item from)
-    width: row.width + 2 * 5
+    // The width the window can give the bar. It is set from outside and must not depend on the bar's own size.
+    property real room: 10000
+    width: row.width + 2 * pad
     height: Theme.barHeight
 
+    // [tool, name, key, icon]
     readonly property var groups: [
-        { "label": "Pan", "icon": "pan", "tools": [["pan", "Pan", "Shift+V"]] },
-        { "label": "Select", "icon": "select", "tools": [["select", "Select", "V"]] },
-        { "label": "Select Text", "icon": "textSelect", "tools": [["textSelect", "Select Text", "Shift+T"]] },
-        { "label": "Pen", "icon": "pen", "tools": [["pen", "Pen", "P"]] },
-        { "label": "Shapes", "icon": "rect", "tools": [["rectangle", "Rectangle", "R", "rect"], ["ellipse", "Ellipse", "E"],
-            ["line", "Line", "L"], ["arrow", "Arrow", "A"], ["cloud", "Cloud", "C"], ["polygon", "Polygon", "G"]] },
-        { "label": "Text", "icon": "text", "tools": [["text", "Text box", "T"], ["callout", "Callout", "O"],
-            ["note", "Note", "N"], ["highlight", "Highlight", "H"]] },
-        { "label": "Measure", "icon": "measure", "tools": [["length", "Length", "M"], ["area", "Area", "Shift+A"],
-            ["perimeter", "Perimeter", "Shift+P"], ["count", "Count", "K"], ["calibrate", "Calibrate scale", "S"]] }
+        { "id": "point", "label": "", "tools": [["pan", "Pan", "Shift+V", "pan"], ["select", "Select", "V", "select"],
+            ["textSelect", "Select Text", "Shift+T", "textSelect"]] },
+        { "id": "draw", "label": "Pen and highlight", "tools": [["pen", "Pen", "P", "pen"],
+            ["highlight", "Highlight", "H", "highlight"]] },
+        { "id": "shapes", "label": "Shapes", "tools": [["rectangle", "Rectangle", "R", "rect"],
+            ["ellipse", "Ellipse", "E", "ellipse"], ["line", "Line", "L", "line"], ["arrow", "Arrow", "A", "arrow"],
+            ["cloud", "Cloud", "C", "cloud"], ["polygon", "Polygon", "G", "polygon"]] },
+        { "id": "text", "label": "Text", "tools": [["text", "Text box", "T", "text"],
+            ["callout", "Callout", "O", "callout"], ["note", "Note", "N", "note"]] },
+        { "id": "measure", "label": "Measure", "tools": [["length", "Length", "M", "length"],
+            ["area", "Area", "Shift+A", "area"], ["perimeter", "Perimeter", "Shift+P", "perimeter"],
+            ["count", "Count", "K", "count"], ["calibrate", "Calibrate scale", "S", "calibrate"]] }
     ]
+
+    // --- fitting --- whole groups fold into one button, in this order, only as far as needed
+    readonly property var foldOrder: ["shapes", "text", "draw", "measure"]
+    readonly property int pad: 5
+    readonly property int keyWidth: 32
+    readonly property int keyGap: 1
+    readonly property int arrowWidth: 11
+    function ruleWidth(folds) { return folds < foldOrder.length ? 9 : 7 }
+    // Worked out from the constants alone, so that folding can never change what it is decided from.
+    function widthWith(folds) {
+        const folded = foldOrder.slice(0, folds)
+        let total = 2 * pad + 2 * keyWidth + (groups.length + 1) * ruleWidth(folds)      // snap and More
+        for (const g of groups)
+            total += folded.indexOf(g.id) >= 0 ? keyWidth + arrowWidth
+                                                : g.tools.length * (keyWidth + keyGap) - keyGap
+        return total
+    }
+    readonly property int folds: {
+        let n = 0
+        while (n < foldOrder.length && widthWith(n) > room)
+            ++n
+        return n
+    }
+
+    // --- the tool each folded button stands for: the one last used from its group ---
+    property var lastUsed: ({ "draw": "pen", "shapes": "rectangle", "text": "text", "measure": "length" })
+    function remember() {
+        const g = groups.find(g => g.id !== "point" && g.tools.some(t => t[0] === backend.tool))
+        if (g && lastUsed[g.id] !== backend.tool)
+            lastUsed = Object.assign({}, lastUsed, { [g.id]: backend.tool })
+    }
+    Component.onCompleted: remember()
+    Connections {
+        target: backend
+        function onToolChanged() { bar.remember() }
+    }
+
+    function pointing(tool) { return groups[0].tools.some(t => t[0] === tool) }
+    function choose(tool) {
+        // choosing the kept tool again must not let go of it
+        if (!(backend.toolLocked === true && backend.tool === tool))
+            backend.setTool(tool)
+    }
+    function keep(tool) {
+        choose(tool)
+        if (!pointing(tool) && backend.lockTool)
+            backend.lockTool(tool)
+    }
+
+    component KeyButton: IconButton {
+        property var tool: ["", "", "", ""]
+        implicitWidth: bar.keyWidth
+        icon_: tool[3]
+        label: tool[1]
+        hint: tool[2]
+        on: backend.tool === tool[0]
+        locked: on && backend.toolLocked === true
+        note: !backend.lockTool || bar.pointing(tool[0]) ? ""
+              : locked ? "Kept until you choose another" : "Double-click to keep"
+        enabled: backend.hasDocument
+        onClicked: bar.choose(tool[0])
+        onDoubleClicked: bar.keep(tool[0])
+    }
+    component Rule: Item {
+        width: bar.ruleWidth(bar.folds)
+        height: Theme.buttonHeight
+        Rectangle { anchors.centerIn: parent; width: 1; height: 20; color: Theme.line }
+    }
+    component ArrowButton: AbstractButton {
+        id: arrow
+        property string label
+        property bool opened: false     // its list says more than the tip would
+        implicitWidth: bar.arrowWidth
+        implicitHeight: Theme.buttonHeight
+        focusPolicy: Qt.TabFocus
+        hoverEnabled: true
+        Accessible.role: Accessible.ButtonMenu
+        Accessible.name: label
+        Accessible.onPressAction: arrow.clicked()
+        Keys.onReturnPressed: arrow.clicked()
+        Keys.onEnterPressed: arrow.clicked()
+        background: Rectangle {
+            radius: Theme.half
+            color: arrow.down ? Theme.press : arrow.hovered ? Theme.hover : "transparent"
+            FocusRing { control: arrow }
+        }
+        contentItem: Item {
+            Icon {
+                anchors.centerIn: parent
+                name: "chevron"
+                color: Theme.soft
+            }
+        }
+        Tip {
+            visible: (arrow.hovered || arrow.visualFocus) && !arrow.opened
+            text: arrow.label
+            y: arrow.height + Theme.gap
+        }
+    }
 
     Row {
         id: row
-        x: 5
+        x: bar.pad
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 2
         Repeater {
             model: bar.groups
-            delegate: IconButton {
+            delegate: Row {
                 id: group
                 required property var modelData
-                readonly property var current: modelData.tools.find(t => t[0] === backend.tool)
-                readonly property bool single: modelData.tools.length === 1
-                icon_: current ? (current[3] || (single ? modelData.icon : current[0])) : modelData.icon
-                label: current ? current[1] : modelData.label
-                hint: single ? modelData.tools[0][2] : ""
-                on: current !== undefined
-                enabled: backend.hasDocument
-                // a hairline between the tools that point and those that draw
-                Rectangle {
-                    visible: group.modelData.label === "Pen"
-                    x: -(row.spacing + width) / 2       // in the middle of the gap
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: visible ? 1 : 0
-                    height: 20
-                    color: Theme.line
-                }
+                required property int index
+                readonly property bool folded: bar.foldOrder.slice(0, bar.folds).indexOf(modelData.id) >= 0
+                readonly property var last: modelData.tools.find(t => t[0] === bar.lastUsed[modelData.id])
+                                            || modelData.tools[0]
+                onFoldedChanged: if (!folded) popover.close()
 
-                onClicked: {
-                    if (single)
-                        backend.setTool(modelData.tools[0][0])
-                    else
-                        popover.visible ? popover.close() : popover.open()
+                Rule { visible: group.index > 0 }
+                Row {
+                    spacing: bar.keyGap
+                    visible: !group.folded
+                    Repeater {
+                        model: group.modelData.tools
+                        delegate: KeyButton {
+                            required property var modelData
+                            tool: modelData
+                        }
+                    }
                 }
-                Popup {
-                    id: popover
-                    x: (group.width - width) / 2
-                    y: group.height + Theme.edge
-                    padding: Theme.half
-                    focus: true
-                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fast; easing.type: Easing.OutCubic } }
-                    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.fast } }
-                    background: Panel { fill: Theme.panelSolid }
-                    contentItem: Column {
-                        Repeater {
-                            model: group.modelData.tools
-                            delegate: MenuRow {
-                                required property var modelData
-                                width: 184
-                                text: modelData[1]
-                                detail: modelData[2]
-                                iconName: modelData[3] || modelData[0]
-                                checked_: backend.tool === modelData[0]
-                                onClicked: { popover.close(); backend.setTool(modelData[0]) }
+                KeyButton {
+                    visible: group.folded
+                    tool: group.last
+                    onPressAndHold: popover.open()
+                }
+                ArrowButton {
+                    id: opener
+                    visible: group.folded
+                    label: group.modelData.label + " tools"
+                    enabled: backend.hasDocument
+                    opened: popover.visible
+                    onClicked: popover.visible ? popover.close() : popover.open()
+                    Popup {
+                        id: popover
+                        x: (opener.width - width) / 2
+                        y: opener.height + Theme.edge
+                        margins: Theme.gap              // stays inside the window
+                        padding: Theme.half
+                        focus: true
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fast; easing.type: Easing.OutCubic } }
+                        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.fast } }
+                        background: Panel { fill: Theme.panelSolid }
+                        contentItem: Column {
+                            Repeater {
+                                model: group.modelData.tools
+                                delegate: MenuRow {
+                                    required property var modelData
+                                    width: 184
+                                    text: modelData[1]
+                                    detail: modelData[2]
+                                    iconName: modelData[3]
+                                    checked_: backend.tool === modelData[0]
+                                    onClicked: { popover.close(); bar.choose(modelData[0]) }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+        Rule { }
+        IconButton {
+            implicitWidth: bar.keyWidth
+            icon_: "snap"
+            label: "Snap to drawing"
+            hint: "F8"
+            toggle: true
+            on: backend.snapping === true
+            enabled: backend.hasDocument
+            onClicked: backend.run("snap")
+        }
+        Rule { }
         IconButton {
             id: more
+            implicitWidth: bar.keyWidth
             icon_: "more"
             label: "More"
             onClicked: bar.moreRequested(more)

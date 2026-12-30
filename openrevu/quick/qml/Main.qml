@@ -57,7 +57,9 @@ ApplicationWindow {
     function insets() {
         const left = sidebarVisible ? Theme.sidebarEdge + Theme.sidebarWidth + 3 * Theme.gap : 3 * Theme.gap
         const right = listShown ? Theme.listWidth + Theme.edge + 3 * Theme.gap : 3 * Theme.gap
-        backend.pageView.set_insets(left, barTop + Theme.barHeight + 2 * Theme.gap, right, 3 * Theme.gap)
+        // room below, so the last page can be scrolled clear of undo and redo
+        backend.pageView.set_insets(left, barTop + Theme.barHeight + 2 * Theme.gap, right,
+                                    Theme.barHeight + Theme.edge + Theme.gap)
     }
     onSidebarVisibleChanged: { insets(); replaceInspector() }
     onListShownChanged: { insets(); backend.setMarkupsOpen(listShown); replaceInspector() }
@@ -271,7 +273,9 @@ ApplicationWindow {
 
     ToolBar {
         id: toolbar
+        objectName: "toolbar"
         visible: backend.hasDocument
+        room: rightGroup.x - Theme.gap - heading.x - heading.buttonSpace
         x: Math.round(Math.max(heading.x + (window.sidebarShown && !heading.fits ? 0 : heading.width + Theme.gap),
                                Math.min((window.width - width) / 2 + (window.sidebarVisible ? 32 : 0),
                                         rightGroup.x - width - Theme.gap)))
@@ -287,6 +291,7 @@ ApplicationWindow {
 
     Panel {
         id: rightGroup
+        objectName: "rightGroup"
         visible: backend.hasDocument
         width: rightRow.width + 10
         height: Theme.barHeight
@@ -327,6 +332,37 @@ ApplicationWindow {
                         MenuRow { width: 220; text: "Save a flattened copy…"; onClicked: { shareMenu.close(); backend.run("flattenCopy") } }
                     }
                 }
+            }
+        }
+    }
+
+    // Undo and redo keep to their own corner, out of the way of the tools.
+    Panel {
+        objectName: "history"
+        visible: backend.hasDocument
+        width: historyRow.width + 10
+        height: Theme.barHeight
+        x: window.sidebarVisible ? Theme.sidebarEdge + Theme.sidebarWidth + 2 * Theme.gap
+                                 : window.safeLeft + Theme.edge
+        y: window.height - height - Theme.edge
+        Row {
+            id: historyRow
+            x: 5
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+            IconButton {
+                icon_: "undo"
+                label: "Undo"
+                hint: window.macLayout ? "Cmd+Z" : "Ctrl+Z"
+                enabled: backend.canUndo
+                onClicked: backend.run("undo")
+            }
+            IconButton {
+                icon_: "redo"
+                label: "Redo"
+                hint: window.macLayout ? "Cmd+Shift+Z" : "Ctrl+Shift+Z"
+                enabled: backend.canRedo
+                onClicked: backend.run("redo")
             }
         }
     }
