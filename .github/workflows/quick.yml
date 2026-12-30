@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy "cryptography>=42" pyinstaller pytest
+      - run: pip install pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy scipy "cryptography>=42" "mcp>=2.4,<3" pyinstaller pytest
       # A failure does not stop the build: the last step turns the run red.
       - name: Tests
         id: tests

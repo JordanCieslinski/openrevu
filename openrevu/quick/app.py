@@ -76,6 +76,7 @@ def create(backend=None):
     engine = QQmlApplicationEngine()
     engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
     engine.addImageProvider("page", Pictures(backend.view.images))
+    engine.addImageProvider("stamp", Pictures(backend.stamps.images))
     engine.rootContext().setContextProperty("backend", backend)
     engine.addImportPath(str(QML))
     engine.load(QUrl.fromLocalFile(str(QML / "Main.qml")))
@@ -98,6 +99,7 @@ def main(argv=None):
     app.installEventFilter(opener)
     engine, backend, _ = create()
     opener.ready(backend)
+    backend.claude.restore()                             # on again if it was left on
     files = [a for a in app.arguments()[1:] if not a.startswith("-") and os.path.isfile(a)]
     backend.openFiles([os.path.abspath(f) for f in files])
     try:

@@ -24,7 +24,12 @@ MenuBar {
                     shortcut: modelData.shortcut
                     enabled: !bar.busy && (backend.hasDocument || !modelData.needsDocument)
                              && !(bar.typing && bar.keptForText(modelData))
-                    onTriggered: backend.run(modelData.id)
+                    checkable: modelData.id === "claude"
+                    onTriggered: {
+                        backend.run(modelData.id)
+                        checked = Qt.binding(() => checkable && backend.claude.on)   // the switch may have failed
+                    }
+                    Component.onCompleted: checked = Qt.binding(() => checkable && backend.claude.on)
                 }
                 onObjectAdded: (index, object) => menu.insertAction(index, object)
                 onObjectRemoved: (index, object) => menu.removeAction(object)

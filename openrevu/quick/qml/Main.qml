@@ -135,6 +135,8 @@ ApplicationWindow {
             else if (name === "sidebar") window.sidebarShown = !window.sidebarShown
             else if (name === "markups") window.listShown = !window.listShown
             else if (name === "search") window.openSearch()
+            else if (name === "claudeOn") dialogs.claudeConnection()
+            else if (name === "stamps") toolbar.openStamps()
             else if (name === "close") { window.closing = true; Qt.callLater(window.close) }
         }
     }
@@ -348,6 +350,7 @@ ApplicationWindow {
 
     // Undo and redo keep to their own corner, out of the way of the tools.
     Panel {
+        id: historyPanel
         objectName: "history"
         visible: backend.hasDocument
         width: historyRow.width + 10
@@ -375,6 +378,12 @@ ApplicationWindow {
                 onClicked: backend.run("redo")
             }
         }
+    }
+
+    ClaudeBadge {
+        x: (backend.hasDocument ? historyPanel.x + historyPanel.width + Theme.gap : window.safeLeft + Theme.edge)
+        y: window.height - height - Theme.edge
+        onClicked: dialogs.claudeConnection()
     }
 
     MarkupsPanel {

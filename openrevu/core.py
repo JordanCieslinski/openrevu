@@ -662,11 +662,16 @@ class Markup:
         f = lambda p: (new_u.x0 + (p[0] - old.x0) * sx, new_u.y0 + (p[1] - old.y0) * sy)  # noqa: E731
         raw = lambda pts: " ".join(f"{x + page.cropbox.x0:g} {page.mediabox.height - (y + page.cropbox.y0):g}"  # noqa: E731
                                    for x, y in pts)
-        if self.kind in VERTEX_TYPES:
-            self._write_vertices(f)
+        if self.kind == "Stamp":
+            # Only the rectangle: the artwork is scaled into it. set_rect and update would have MuPDF draw a standard
+            # stamp over one made by another program.
+            doc.xref_set_key(self.xref, "Rect", f"[{raw([(new_u.x0, new_u.y1), (new_u.x1, new_u.y0)])}]")
         else:
-            a.set_rect(new_u)
-        a.update()
+            if self.kind in VERTEX_TYPES:
+                self._write_vertices(f)
+            else:
+                a.set_rect(new_u)
+            a.update()
         if children:
             dxu, dyu = new_u.x0 - old.x0, new_u.y0 - old.y0  # translation is identical for padded and inner boxes
             for c in self._children():

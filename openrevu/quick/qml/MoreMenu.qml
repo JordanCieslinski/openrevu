@@ -10,7 +10,7 @@ Popup {
     width: 260
     // What is not already on screen. The search field lists every command.
     readonly property var sections: [
-        ["File", ["new", "open", "save", "saveAs", "closeTab"]],
+        ["File", ["new", "open", "save", "saveAs", "closeTab", "claude"]],
         ["Page", ["rotateLeft", "rotateRight", "rotateHalf", "rotateAllLeft", "rotateAllRight", "scale"]],
         ["View", ["fitWidth", "fitPage", "actualSize", "zoomIn", "zoomOut"]],
         ["Appearance", ["appearanceSystem", "appearanceLight", "appearanceDark"]]
@@ -61,7 +61,8 @@ Popup {
                 sourceComponent: MenuRow {
                     readonly property var command: entry.modelData
                     text: command.title.replace("Appearance: ", "")
-                    detail: command.id.startsWith("appearance")
+                    detail: command.id === "claude" ? (backend.claude.on ? "✓" : "")
+                            : command.id.startsWith("appearance")
                             ? (command.id.toLowerCase() === "appearance" + backend.appearance ? "✓" : "")
                             : Qt.platform.os === "osx" ? command.shortcut.replace("Ctrl", "Cmd").replace("Meta", "Ctrl")
                                                        : command.shortcut

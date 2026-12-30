@@ -17,10 +17,12 @@ from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
 
 from . import editor, images, snapping, textbox
+from .claude import Claude
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .models import Rows
 from .render import RenderService
 from .settings import Settings
+from .stamps import Stamps
 from .textselect import PageText
 from .view import PageView
 
@@ -138,6 +140,8 @@ class Backend(QObject):
         self._overlay: dict = {}
         self._text: dict = {"active": False}
         self.settings = Settings()
+        self._claude = Claude(self)
+        self._stamps = Stamps(self)
         self._snapping = self.settings.get("snap", True) is not False
         self._snapper = None                            # the helper that reads lines, started when first wanted
         self._lines: OrderedDict = OrderedDict()        # (tab, page, rotation) -> snapping.PageSnap
@@ -158,6 +162,8 @@ class Backend(QObject):
 
     # --- properties ---
     pageView = Property(QObject, lambda self: self.view, constant=True)
+    claude = Property(QObject, lambda self: self._claude, constant=True)
+    stamps = Property(QObject, lambda self: self._stamps, constant=True)
     tabRows = Property(QObject, lambda self: self.tabs, constant=True)
     tabIndex = Property(int, lambda self: self._tabs.index(self._current) if self._current else -1,
                         notify=stateChanged)
@@ -302,6 +308,9 @@ class Backend(QObject):
         self._search_query, self._hits = "", {}
         self.results.reset([])
         self.view.set_document(self.document, tab.password if tab else None, tab.id if tab else 0)
+        if tab and self.view.renew():               # its pages were changed while another tab was shown
+            self._pages_changed()
+            tab.text = None
         self._tsel = tab.text if tab and self._tool == "textSelect" else None
         if self._tsel:
             self._want_text(self._tsel["page"])
@@ -327,6 +336,7 @@ class Backend(QObject):
         self._cancel_drag()
         self.closeZoomBox()
         self._show_cue(None)
+        self._stamps.hide_ghost()
         self._calibration = self._pointer = self._hover = None
         self._current.selection, self._selection = self._selection, []
         self._current.text, self._tsel = self._tsel, None
@@ -488,6 +498,9 @@ class Backend(QObject):
         except Exception as error:
             self.message.emit(f"Could not open {os.path.basename(path)}: {error}")
             return None
+        return self._add_tab(path, document, password, source)
+
+    def _add_tab(self, path, document, password=None, source=""):
         self.settings.set("folder", os.path.dirname(path))
         self._next_tab += 1
         tab = Tab(self._next_tab, document, password, source)
@@ -631,7 +644,9 @@ class Backend(QObject):
         if command in NEEDS_DOCUMENT and not self.document:
             return
         view = self.view
-        if command.startswith("tool:"):
+        if command == "tool:stamp":
+            self.uiRequest.emit("stamps")               # a stamp is picked from the list, then placed
+        elif command.startswith("tool:"):
             self.setTool(command[5:])
         elif command in ("undo", "redo"):
             self._history(command)
@@ -641,6 +656,8 @@ class Backend(QObject):
         elif command.startswith("rotate"):
             page = -1 if command.startswith("rotateAll") else view.currentPage
             self.rotatePages(page, -90 if command.endswith("Left") else 90 if command.endswith("Right") else 180)
+        elif command == "claude":
+            self._claude.toggle()
         elif command == "delete":
             self.deleteSelection()
         elif command == "duplicate":
@@ -687,6 +704,9 @@ class Backend(QObject):
     def setTool(self, tool):
         if tool not in editor.TOOLS or (not self.document and tool != "pan"):
             return
+        if tool == "stamp" and not self._stamps.chosen:
+            return
+        self._stamps.hide_ghost()
         self.commitText(self._text.get("text", ""))
         self._cancel_drag()
         self.closeZoomBox()
@@ -881,6 +901,7 @@ class Backend(QObject):
     @Slot()
     def pointerLeft(self):
         self._hover = None
+        self._stamps.hide_ghost()
         self._show_cue(None)
 
     # --- the pointer, in viewport coordinates ---
@@ -938,7 +959,8 @@ class Backend(QObject):
                               "screen": (x, y), "closed": m.kind == "Polygon"}
                 if self._handle_kind == "box":
                     # pen strokes and text boxes are not snapped
-                    self._drag["snaps"] = m.kind not in ("Ink", "FreeText")
+                    self._drag["keep"] = m.kind == "Stamp"
+                    self._drag["snaps"] = m.kind not in ("Ink", "FreeText", "Stamp")
                     if self._drag["snaps"]:
                         self._drag["inner"] = snapping.base_rect(m)
                         self._drag["frame"] = snapping.vertex_bounds(m)
@@ -1204,6 +1226,8 @@ class Backend(QObject):
         if not self.document:
             return
         self._hover = (x, y, modifiers)
+        if self._tool == "stamp":
+            self._move_ghost(x, y)
         drag = self._drag
         if drag and not drag["moved"]:
             sx, sy = drag["screen"]
@@ -1260,6 +1284,20 @@ class Backend(QObject):
             return
         self._build_overlay()
 
+    def _move_ghost(self, x, y):
+        """The chosen stamp under the pointer: at its natural size, or as large as has been dragged."""
+        drag, draft = self._drag, self._draft
+        where = self._point(x, y, draft[0] if draft else None)
+        if where is None:
+            self._stamps.hide_ghost()
+            return
+        pno, point = where
+        sx, sy = drag["screen"] if drag else (x, y)
+        if draft and drag and (drag["moved"] or math.hypot(x - sx, y - sy) >= SLOP):
+            self._stamps.show_ghost(pno, draft[1][0], point)
+        else:
+            self._stamps.show_ghost(pno, point)
+
     def _lift(self, pno):
         xrefs, blended = set(), False
         for m in editor.selected(self.document, [s for s in self._selection if s[0] == pno]):
@@ -1287,7 +1325,10 @@ class Backend(QObject):
                 return
             pno, points = self._draft
             tool = self._tool
-            if tool == "callout":
+            if tool == "stamp":
+                self._draft = None
+                self._place_stamp(pno, points[0], points[-1] if drag["moved"] else None)
+            elif tool == "callout":
                 box = fitz.Rect(points[1], points[-1]).normalize()
                 if box.width < 24 or box.height < 14:
                     box = fitz.Rect(points[1][0], points[1][1], points[1][0] + 150, points[1][1] + 36)
@@ -1346,6 +1387,8 @@ class Backend(QObject):
             points[drag["handle"]] = (px + dx, py + dy)
             return editor.reshape(self.document, drag["page"], drag["xref"], points) if commit else points
         rect = editor.resized(drag["rect"], drag["handle"], dx, dy)
+        if drag.get("keep"):
+            rect = editor.proportional(drag["rect"], rect, drag["handle"])
         return editor.resize(self.document, drag["page"], drag["xref"], rect) if commit else rect
 
     def _cancel_drag(self):
@@ -1426,6 +1469,8 @@ class Backend(QObject):
         """The zoom box goes when its point has been scrolled out of sight."""
         if not self._drag:                  # the page moved under a still pointer: the cue is no longer under it
             self._show_cue(None)
+            if self._tool == "stamp" and self._stamps.ghost:
+                self._move_ghost(*self._hover[:2]) if self._hover else self._stamps.hide_ghost()
         if self._zoom_box and not self.view.on_screen(*self._zoom_box):
             self.closeZoomBox()
 
@@ -1473,6 +1518,9 @@ class Backend(QObject):
         except Exception as error:
             self.message.emit(str(error))
             return
+        self._after_create(tool, pno, xref, areas)
+
+    def _after_create(self, tool, pno, xref, areas):
         if tool == self._tool and tool in editor.ONCE and not self._locked:
             self._tool = "pan"
             self._selection = editor.with_group(self.document, pno, xref)
@@ -1480,6 +1528,15 @@ class Backend(QObject):
             self._show_cue(None)
             self.toolChanged.emit()
         self._after_edit(areas)
+
+    def _place_stamp(self, pno, start, end):
+        self._stamps.hide_ghost()
+        try:
+            xref, rect = self._stamps.place(pno, start, end)
+        except Exception as error:
+            self.message.emit(f"Could not place the stamp: {error}")
+            return
+        self._after_create("stamp", pno, xref, {pno: [rect]})
 
     # --- text in place ---
     def _edit_text(self, pno, box, text, *, create="", tip=None, xref=0):
@@ -1718,7 +1775,9 @@ class Backend(QObject):
             waiting = tool in editor.CLICK_TOOLS or (not drag and (tool in editor.TWO_POINT or tool == "callout"))
             if pointer and waiting:
                 shown.append(pointer)
-            if tool == "callout":
+            if tool == "stamp":
+                pass                                    # its ghost is the preview
+            elif tool == "callout":
                 if len(shown) > 2:
                     path, closed = editor.outline(tool, shown[1:])
                     preview = self._world_path(pno, path, closed)
@@ -1831,6 +1890,8 @@ class Backend(QObject):
             self.overlayChanged.emit()
 
     def shutdown(self):
+        self._claude.shutdown()                     # before the documents go
+        self._stamps.shutdown()
         if self._snapper:
             self._snapper.shutdown(wait=0.2)        # it may be busy reading a page, and holds nothing to lose
         self.view.shutdown()

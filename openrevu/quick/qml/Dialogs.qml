@@ -5,8 +5,9 @@ import "."
 
 Item {
     id: dialogs
-    readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible || blank.visible
+    readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible || blank.visible || claude.visible
 
+    function claudeConnection() { claude.open() }
     function open() { openFile.open() }
     function newBlank() { blank.open() }
     function saveAs() {
@@ -231,6 +232,8 @@ Item {
             TextButton { id: create; objectName: "create"; text: "Create"; primary: true; onClicked: blank.accept() }
         ]
     }
+
+    ClaudeSheet { id: claude }
 
     Connections {
         target: backend

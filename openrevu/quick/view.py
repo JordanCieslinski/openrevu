@@ -266,6 +266,10 @@ class PageView(QObject):
                 self._stash.popitem(last=False)
         self.clear()
 
+    def page_of(self, key) -> int:
+        """The page the reader is on in the tab `key`, shown or not."""
+        return self._page if key == self._key else self._places.get(key, {}).get("_page", 0)
+
     def forget(self, key):
         """The tab was closed: drop everything kept for it."""
         if key == self._key:

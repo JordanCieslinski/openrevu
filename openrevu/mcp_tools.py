@@ -217,9 +217,84 @@ class Pending:
         self.receiver.close()
 
 
-class Tools:
+class ClassicHost:
+    """What Tools needs from the classic window. The Qt Quick interface has its own, in quick/claude.py.
+
+    A host gives `views` of the open documents, each with .doc, .current_page(), .goto_page(i) and .catch_up()."""
+
     def __init__(self, window):
         self.window = window
+
+    def busy(self, write: bool) -> str:
+        """Why the window cannot be touched now, or ""."""
+        app = W.QApplication
+        if app.activeModalWidget() is not None:
+            return "a dialog is open"
+        if app.mouseButtons() != QtCore.Qt.NoButton:
+            return "a mouse button is held down"
+        if self.window._busy:
+            return "the window is updating"
+        canvases = self.window.canvases()
+        if any(cv._mode for cv in canvases):
+            return "the user is dragging"
+        if write:
+            if any(cv.text_editor for cv in canvases):
+                return "the user is typing the text of a markup"
+            if any(cv.drawing() for cv in canvases):
+                return "the user is drawing a markup"
+            if any(cv.forms.editing for cv in canvases):
+                return "the user is filling in a form field"
+            if app.activePopupWidget() is not None:
+                return "a menu is open"
+            comment = self.window.p_comment
+            selected = self.window._selected()
+            if comment.hasFocus() and selected is not None and comment.toPlainText() != selected.comment:
+                return "the user is typing a comment"
+            fields = [self.window.p_subject] + [ed for _, ed in self.window.p_custom_editors.values()]
+            if any(isinstance(f, W.QLineEdit) and f.hasFocus() and f.isModified() for f in fields):
+                return "the user is typing in the properties panel"
+        return ""
+
+    def active(self):
+        return self.window.cv
+
+    def documents(self):
+        """One view of each open document, the one in the active pane where there are two."""
+        return self.window.documents()
+
+    def name(self, doc) -> str:
+        return self.window.doc_name(doc)
+
+    def show(self, view):
+        self.window.show_canvas(view)
+
+    def load(self, path):
+        return Document(path)
+
+    def attach(self, doc, path):
+        """Show a document just loaded; returns its view."""
+        self.window.prefs.add_recent(path)
+        self.window._attach(doc, os.path.basename(path))
+        return self.window.cv
+
+    def refresh(self, view, reload=False):
+        """What Main._run does after an operation."""
+        view.reload() if reload else view.invalidate()
+        if view.doc is self.window.doc:
+            self.window._after_change()
+        else:
+            self.window._update_titles(view.doc)
+
+    def undone(self, view):
+        if view.doc is self.window.doc:
+            self.window.refresh_thumbs()
+            self.window.refresh_toc()
+            self.window.refresh_layers()
+
+
+class Tools:
+    def __init__(self, window, host=None):
+        self.host = host or ClassicHost(window)
         self.pending = None
         self.searches: dict = {}     # search_id -> {doc, revision, matches, rect}
 
@@ -249,43 +324,18 @@ class Tools:
 
     # ---------- the window ----------
     def busy(self, write: bool) -> str:
-        app = W.QApplication
-        if app.activeModalWidget() is not None:
-            return "a dialog is open"
-        if app.mouseButtons() != QtCore.Qt.NoButton:
-            return "a mouse button is held down"
-        if self.window._busy:
-            return "the window is updating"
-        canvases = self.window.canvases()
-        if any(cv._mode for cv in canvases):
-            return "the user is dragging"
-        if write:
-            if any(cv.text_editor for cv in canvases):
-                return "the user is typing the text of a markup"
-            if any(cv.drawing() for cv in canvases):
-                return "the user is drawing a markup"
-            if any(cv.forms.editing for cv in canvases):
-                return "the user is filling in a form field"
-            if app.activePopupWidget() is not None:
-                return "a menu is open"
-            comment = self.window.p_comment
-            selected = self.window._selected()
-            if comment.hasFocus() and selected is not None and comment.toPlainText() != selected.comment:
-                return "the user is typing a comment"
-            fields = [self.window.p_subject] + [ed for _, ed in self.window.p_custom_editors.values()]
-            if any(isinstance(f, W.QLineEdit) and f.hasFocus() and f.isModified() for f in fields):
-                return "the user is typing in the properties panel"
-        return ""
+        return self.host.busy(write)
 
     def _documents(self):
-        """One view of each open document, the one in the active pane where there are two."""
-        return self.window.documents()
+        return self.host.documents()
 
     def _canvas(self, document=None):
+        """The view of a document, or of the one in front."""
         if document is None:
-            if self.window.cv is None:
+            view = self.host.active()
+            if view is None:
                 raise Refused("no document is open; use open_document")
-            return self.window.cv
+            return view
         for cv in self._documents():
             if doc_id(cv.doc) == document:
                 cv.catch_up()
@@ -294,14 +344,6 @@ class Tools:
 
     def _page(self, cv, page) -> int:
         return integer(page, "page", 1, cv.doc.page_count) - 1
-
-    def _refresh(self, cv, reload=False):
-        """What Main._run does after an operation."""
-        cv.reload() if reload else cv.invalidate()
-        if cv.doc is self.window.doc:
-            self.window._after_change()
-        else:
-            self.window._update_titles(cv.doc)
 
     def _carry(self, doc, before):
         """Our own change does not alter page content: searches that were current stay usable."""
@@ -324,7 +366,7 @@ class Tools:
                 if getattr(doc, "_mcp_revision", None) == before:
                     doc._mcp_revision = doc.revision
                 self._carry(doc, before)
-                self._refresh(cv, reload=True)
+                self.host.refresh(cv, reload=True)
             raise
         finally:
             doc.author = author
@@ -332,7 +374,7 @@ class Tools:
         doc._mcp_steps = (doc._mcp_steps if ours else 0) + 1
         doc._mcp_revision = doc.revision
         self._carry(doc, before)
-        self._refresh(cv, reload=reload or doc.generation != generation)
+        self.host.refresh(cv, reload=reload or doc.generation != generation)
         return result
 
     def _tag(self, doc, xref) -> str:
@@ -342,13 +384,13 @@ class Tools:
 
     # ---------- documents ----------
     def _describe_doc(self, cv):
-        d = cv.doc
-        return {"document": doc_id(d), "name": self.window.doc_name(d), "path": d.path, "pages": d.page_count,
-                "unsaved_changes": d.modified, "active": d is self.window.doc,
+        d, front = cv.doc, self.host.active()
+        return {"document": doc_id(d), "name": self.host.name(d), "path": d.path, "pages": d.page_count,
+                "unsaved_changes": d.modified, "active": front is not None and d is front.doc,
                 "current_page": cv.current_page() + 1}
 
     def op_status(self):
-        cv = self.window.cv
+        cv = self.host.active()
         return {"connected": True, "version": __version__, "busy": self.busy(True) or None,
                 "open_documents": len(self._documents()),
                 "active": self._describe_doc(cv) if cv else None}
@@ -362,29 +404,27 @@ class Tools:
             raise Refused("give the absolute path of a .pdf file")
         for cv in self._documents():
             if cv.doc.path and same_file(cv.doc.path, path):
-                self.window.show_canvas(cv)
+                self.host.show(cv)
                 return self._describe_doc(cv)
         if not os.path.isfile(path):
             raise Refused(f"no such file: {path}")
         try:
-            doc = Document(path)
+            doc = self.host.load(path)
         except PasswordRequired:
             raise Refused("this PDF needs a password: ask the user to open it in OpenRevu") from None
         except Exception as e:  # noqa: BLE001 - unreadable or corrupt file
             raise Refused(f"cannot open the file: {e}") from None
-        self.window.prefs.add_recent(path)
-        self.window._attach(doc, os.path.basename(path))
-        return self._describe_doc(self.window.cv)
+        return self._describe_doc(self.host.attach(doc, path))
 
     def op_activate_document(self, document):
         cv = self._canvas(string(document, "document"))
-        self.window.show_canvas(cv)
+        self.host.show(cv)
         return self._describe_doc(cv)
 
     def op_goto(self, page, document=None):
         cv = self._canvas(document)
         pno = self._page(cv, page)
-        self.window.show_canvas(cv)
+        self.host.show(cv)
         cv.goto_page(pno)
         return self._describe_doc(cv)
 
@@ -1091,9 +1131,6 @@ class Tools:
         doc._mcp_revision = doc.revision
         if ours:
             self._carry(doc, before)
-        self._refresh(cv, reload=True)
-        if cv.doc is self.window.doc:
-            self.window.refresh_thumbs()
-            self.window.refresh_toc()
-            self.window.refresh_layers()
+        self.host.refresh(cv, reload=True)
+        self.host.undone(cv)
         return {"document": doc_id(doc), "undone": True, "more_of_yours_to_undo": doc._mcp_steps}

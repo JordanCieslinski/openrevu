@@ -23,6 +23,7 @@ from .gui_ops import ERRORS, FIELD_LABELS, DocumentOps, FormOps, parse_pages, pl
 from .filesafety import same_file
 from . import forms, legends, legends_ui, recovery, spaces_ui, takeoff, scale_setup, markup_style, stamp_ui, views, workspaces
 from .mcp_bridge import McpBridge
+from .mcp_server import add_command, mcp_command
 from .page_panel import PageList, PageOpsUi
 from .print_ui import run_print
 from .stamp_library import StampLibrary
@@ -234,20 +235,6 @@ class StartPage(W.QWidget):
             it.setFlags(QtCore.Qt.NoItemFlags)
             self.recent.addItem(it)
         self.recent.setFixedHeight(min(210, 28 * self.recent.count() + 4))     # as tall as the list, no more
-
-
-def mcp_command() -> list[str]:
-    """The program Claude has to start: the one beside the packaged app, or the one of this Python."""
-    suffix = ".exe" if sys.platform == "win32" else ""
-    here = os.path.dirname(sys.executable)
-    if getattr(sys, "frozen", False):
-        return [os.path.join(here, "OpenRevuMCP" + suffix)]
-    for folder in (here, os.path.join(here, "Scripts")):
-        script = os.path.join(folder, "openrevu-mcp" + suffix)
-        if os.path.isfile(script):
-            return [script]
-    python = os.path.join(here, "python" + suffix) if suffix else sys.executable    # not pythonw: no stdio there
-    return [python if os.path.isfile(python) else sys.executable, "-m", "openrevu.mcp_server"]
 
 
 class ThumbDelegate(W.QStyledItemDelegate):
@@ -1975,8 +1962,7 @@ class Main(ChestOps, SplitView, Detached, DocumentOps, FormOps, MarkupEdit, List
 
     def claude_help_dialog(self):
         command = mcp_command()
-        line = 'claude mcp add openrevu -- ' + " ".join(f'"{c}"' if i == 0 or " " in c else c
-                                                       for i, c in enumerate(command))
+        line = add_command()
         entry = {"command": command[0], **({"args": command[1:]} if command[1:] else {})}
         config = json.dumps({"mcpServers": {"openrevu": entry}}, indent=2)
         dlg = W.QDialog(self)

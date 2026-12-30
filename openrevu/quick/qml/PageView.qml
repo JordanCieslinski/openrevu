@@ -98,6 +98,20 @@ Item {
             height: held.ph
             cache: false
         }
+        // the chosen stamp, under the pointer before it is placed
+        Image {
+            objectName: "stampGhost"
+            readonly property var held: backend.stamps.ghost
+            z: 8
+            visible: held.source !== undefined
+            source: held.source || ""
+            x: held.x || 0
+            y: held.y || 0
+            width: held.w || 0
+            height: held.h || 0
+            opacity: 0.6
+            cache: false
+        }
         Item {
             z: 10
             x: root.over.dx

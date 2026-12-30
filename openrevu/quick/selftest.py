@@ -4,7 +4,9 @@ Run by the packaged program as `--selftest [picture.png]`. QT_QPA_PLATFORM decid
 """
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -46,6 +48,65 @@ def selftest(picture=None) -> int:
         watchdog.cancel()
     print("self-test passed: " + ", ".join(steps))
     return 0
+
+
+def _claude(tmp, backend, root, pump):
+    """One request through the listener, and in a packaged app through the OpenRevuMCP program beside it."""
+    from PySide6.QtCore import QObject
+
+    from openrevu import mcp_server
+
+    before = os.environ.get("OPENREVU_MCP_DIR")
+    os.environ["OPENREVU_MCP_DIR"] = os.path.join(tmp, "mcp")          # never the person's own connection file
+    try:
+        backend.run("claude")
+        assert backend.claude.on, "the connection did not turn on"
+        reply: list = []
+
+        def ask():
+            try:
+                reply.append(mcp_server.call_app("status", {}, timeout=20))
+            except Exception as error:  # noqa: BLE001
+                reply.append(error)
+        # the sheet that opened counts as a dialog, which status reports and answers all the same
+        threading.Thread(target=ask, daemon=True).start()
+        pump(lambda: reply, seconds=30, what="an answer from the app")
+        assert isinstance(reply[0], dict) and reply[0]["connected"], f"status failed: {reply[0]}"
+        if getattr(sys, "frozen", False):
+            _server_program(mcp_server.mcp_command(), pump)
+        root.findChild(QObject, "claudeSheet").setProperty("visible", False)
+        backend.run("claude")
+        assert not os.path.exists(mcp_server.connection_file()), "the connection file was left behind"
+    finally:
+        if before is None:
+            del os.environ["OPENREVU_MCP_DIR"]
+        else:
+            os.environ["OPENREVU_MCP_DIR"] = before
+
+
+def _server_program(command, pump):
+    """Ask for the status through the program Claude would start."""
+    messages = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                    "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": {"name": "selftest", "version": "1"}}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "status", "arguments": {}}}]
+    server = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    replies: list = []
+    try:
+        def talk():
+            for message in messages:
+                server.stdin.write(json.dumps(message).encode() + b"\n")
+            server.stdin.flush()
+            for line in server.stdout:
+                replies.append(json.loads(line))
+        threading.Thread(target=talk, daemon=True).start()
+        pump(lambda: any(r.get("id") == 2 for r in replies), seconds=40, what="an answer from OpenRevuMCP")
+        answer = next(r for r in replies if r.get("id") == 2)
+        assert '"connected"' in json.dumps(answer).replace("\\", ""), f"OpenRevuMCP said: {answer}"
+    finally:
+        server.kill()
+        server.wait()
 
 
 def _run(tmp, picture, steps, held):
@@ -162,6 +223,49 @@ def _run(tmp, picture, steps, held):
         pump(lambda: not backend.view.busy, what="the first tab to come back")
         assert len(backend.document.markups()) == 1, "the first tab lost its document"
         steps.append("tabs")
+
+        def seen():
+            image = root.grabWindow()
+            if image.isNull():
+                return None
+            x, y = backend.view.page_to_screen(0, (400, 280))
+            ratio = image.devicePixelRatio()
+            colour = QColor(image.pixel(int(x * ratio), int(y * ratio)))
+            return colour.red(), colour.green(), colour.blue()
+
+        def shows(wanted):
+            def yes():
+                colour = seen()
+                return bool(colour) and wanted(colour)
+            return yes
+
+        def redraw():                                  # what a change to the pages is followed by
+            backend._renew_pages()
+            backend._after_edit(None)
+
+        def green(colour):
+            return all(abs(a - b) <= 24 for a, b in zip(colour, FILL))
+
+        backend.document.grayscale()
+        redraw()
+        pump(shows(lambda c: max(c) - min(c) <= 6 and max(c) < 220), seconds=20, what="the page to turn gray")
+        backend.run("undo")
+        pump(shows(green), seconds=20, what="the colour to come back")
+        steps.append("grayscale")
+
+        backend.settings.set("stampFolder", os.path.join(tmp, "stamps"))      # nothing is kept: see above
+        backend.stamps.refresh()                        # previews are drawn by a process of their own
+        pump(lambda: not backend.stamps.busy, seconds=30, what="the stamp previews")
+        assert all(r["source"] for r in backend.stamps.rows.rows if r["name"]), "a built-in stamp has no picture"
+        steps.append("stamp previews")
+
+        _claude(tmp, backend, root, pump)
+        steps.append("Claude connection")
+
+        from PySide6.QtPrintSupport import QPrinter, QPrinterInfo
+        assert QPrinter().pageLayout().isValid(), "print support did not load"
+        QPrinterInfo.availablePrinterNames()
+        steps.append("print support")
 
         if picture:
             shot = []

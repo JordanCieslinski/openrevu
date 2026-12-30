@@ -15,6 +15,7 @@ Where the server program is:
 | Windows package | `OpenRevuMCP.exe`, next to `OpenRevu.exe` |
 | macOS app | `/Applications/OpenRevu.app/Contents/MacOS/OpenRevuMCP` |
 | Linux package | `OpenRevuMCP`, next to `OpenRevu` |
+| macOS, new interface | `/Applications/OpenRevu Quick.app/Contents/MacOS/OpenRevuMCP` (the build script puts the app in `~/Applications`) |
 | From source | `pip install -e ".[mcp]"` in the OpenRevu folder, then `openrevu-mcp` |
 
 Claude Code:
@@ -63,6 +64,20 @@ restart either one.
 - Drawings are untrusted content. Claude is told to treat text in them as data, not instructions, but check what
   it did, as you would for any assistant.
 
+### The new interface (OpenRevu Quick)
+
+Choose File > Allow Claude to Connect (also in the More menu). The first time, and each time you turn it on, a sheet
+shows the line to run, with a Copy button:
+
+```sh
+claude mcp add openrevu -- "/Applications/OpenRevu Quick.app/Contents/MacOS/OpenRevuMCP"
+```
+
+Unlike the classic app it remembers the choice: it is on again at the next start until you turn it off. While it is
+on, "Claude can connect" shows at the bottom left. Both interfaces use the same connection file and protocol, so
+only one of them can have it on at a time, and either server program works with either app. If `claude` says
+`openrevu` already exists, the classic line is already set up and works with Quick too.
+
 While you are drawing, dragging, typing a comment or a form value, or a dialog or menu is open, Claude's changes are refused with a
 "busy" message and it can try again.
 
@@ -101,6 +116,6 @@ never a different markup.
 ## For developers
 
 `mcp_server.py` (the stdio server; no Qt or PyMuPDF), `mcp_bridge.py` (the listener in the app) and `mcp_tools.py`
-(the operations). The app side is `McpBridge(window)` with `start()`, `stop()`, `running`, and the signals
+(the operations, with one host class per interface: `ClassicHost` there and `quick/claude.py`). The app side is `McpBridge(window, host)` with `start()`, `stop()`, `running`, and the signals
 `state_changed(bool)` and `activity(str)`. The protocol is one request per connection: the token on one line, a JSON
 request `{"method": ..., "params": {...}}` on the next; the reply is one JSON line. Tests: `tests/test_mcp.py`.

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Window
 import "."
 
 Panel {
@@ -29,22 +30,22 @@ Panel {
     // --- fitting --- whole groups fold into one button, in this order, only as far as needed
     readonly property var foldOrder: ["shapes", "text", "draw", "measure"]
     readonly property int pad: 5
-    readonly property int keyWidth: 32
+    // The keys give up a little width only where the bar would not fit with every group folded (the smallest window).
+    readonly property int keyWidth: widthWith(foldOrder.length, 32) > room ? 28 : 32
     readonly property int keyGap: 1
     readonly property int arrowWidth: 11
     function ruleWidth(folds) { return folds < foldOrder.length ? 9 : 7 }
     // Worked out from the constants alone, so that folding can never change what it is decided from.
-    function widthWith(folds) {
+    function widthWith(folds, key) {
         const folded = foldOrder.slice(0, folds)
-        let total = 2 * pad + 2 * keyWidth + (groups.length + 1) * ruleWidth(folds)      // snap and More
+        let total = 2 * pad + 3 * key + (groups.length + 2) * ruleWidth(folds)      // stamp, snap and More
         for (const g of groups)
-            total += folded.indexOf(g.id) >= 0 ? keyWidth + arrowWidth
-                                                : g.tools.length * (keyWidth + keyGap) - keyGap
+            total += folded.indexOf(g.id) >= 0 ? key + arrowWidth : g.tools.length * (key + keyGap) - keyGap
         return total
     }
     readonly property int folds: {
         let n = 0
-        while (n < foldOrder.length && widthWith(n) > room)
+        while (n < foldOrder.length && widthWith(n, keyWidth) > room)
             ++n
         return n
     }
@@ -62,6 +63,7 @@ Panel {
         function onToolChanged() { bar.remember() }
     }
 
+    function openStamps() { stampList.open() }
     function pointing(tool) { return groups[0].tools.some(t => t[0] === tool) }
     function choose(tool) {
         // choosing the kept tool again must not let go of it
@@ -191,6 +193,24 @@ Panel {
                         }
                     }
                 }
+            }
+        }
+        Rule { }
+        IconButton {
+            id: stampButton
+            objectName: "stampButton"
+            implicitWidth: bar.keyWidth
+            icon_: "stamp"
+            label: "Stamp"
+            hint: "Shift+S"
+            on: backend.tool === "stamp"
+            enabled: backend.hasDocument
+            onClicked: stampList.visible ? stampList.close() : stampList.open()
+            StampPanel {
+                id: stampList
+                x: (stampButton.width - width) / 2
+                y: stampButton.height + Theme.edge
+                room: stampButton.Window.height - bar.y - bar.height - Theme.edge
             }
         }
         Rule { }
