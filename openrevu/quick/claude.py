@@ -12,6 +12,7 @@ from PySide6.QtQuick import QQuickWindow
 from PySide6.QtWidgets import QApplication
 
 from openrevu import mcp_server, recovery
+from openrevu.mcp_tools import Refused
 
 from . import editor, stamp_art
 
@@ -53,7 +54,8 @@ class _View:
             self.doc.recovery_id = recovery.new_id()          # Claude's name for the document
 
     def current_page(self):
-        return self.backend.view.page_of(self.tab.id)
+        # a page remembered for a tab behind may be gone by now
+        return min(self.backend.view.page_of(self.tab.id), self.doc.page_count - 1)
 
     def goto_page(self, pno):
         self.backend.view.go_to(pno)
@@ -94,6 +96,32 @@ class QuickHost:
 
     def stamps(self):
         return stamp_art, self.backend.stamps.folder
+
+    def page_ops(self):
+        from . import page_ops
+        return page_ops
+
+    def pages_moved(self, view):
+        b = self.backend
+        if view.tab is b._current:
+            b._selection, b._clicks, b._calibration = [], [], None
+            b._update_selection()
+        else:
+            view.tab.selection, view.tab.text = [], None
+            view.tab.pages, view.tab.anchor = set(), 0
+
+    def print_sheet(self, view, pages):
+        b = self.backend
+        self.show(view)
+        tools = b.page_tools
+        if pages:
+            b.view.go_to(pages[0])                  # a single picked page is let go of when it is out of view
+            tools.pick(pages)
+            tools.printPicked()
+        else:
+            tools.run("print")
+        if not tools.waiting:
+            raise Refused("OpenRevu could not open the print sheet now")
 
     def active(self):
         b = self.backend

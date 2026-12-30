@@ -103,6 +103,8 @@ Pages are numbered from 1. Positions are page points (1/72 inch of paper) as the
 | `add_markup` | Rectangle, cloud, text, callout, highlight, note |
 | `list_markups`, `update_markup`, `delete_markups` | Review and change markups: text, status, colour, line width, fill, move; how a measurement is written and labelled, and how far its line is pulled out |
 | `list_stamps`, `place_stamp` | Place a stamp from your stamp folder or a built-in one (new interface only; no other files) |
+| `edit_pages` | Page labels, copy / cut / paste between open documents, delete, move, rotate, blank pages, pages from a PDF, flatten, grayscale (new interface only). Each is one undo step and stays unsaved until you save |
+| `print_document` | Opens the print sheet for you to confirm; it never prints by itself (new interface only) |
 | `takeoff_summary`, `list_assemblies`, `set_assembly` | Totals and costs |
 | `export_takeoff`, `save_copy` | New `.xlsx` / `.csv` / `.pdf` files |
 | `undo` | Undo Claude's last step (your own only with `force`) |

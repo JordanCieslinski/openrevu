@@ -33,7 +33,15 @@ MAX_MATCHES = 500
 # Methods that change something: also refused while the user is half way through drawing.
 WRITES = {"open_document", "activate_document", "set_scale", "measure_length", "measure_perimeter", "measure_area",
           "fill_area", "place_counts", "place_symbol_counts", "add_markup", "update_markup", "delete_markups",
-          "set_assembly", "set_measurement", "set_units", "undo", "goto", "save_copy", "place_stamp"}
+          "set_assembly", "set_measurement", "set_units", "undo", "goto", "save_copy", "place_stamp",
+          "edit_pages", "print_document"}
+# edit_pages: the arguments each action takes, besides `document`
+PAGE_ACTIONS = {
+    "label": {"labels"}, "number": {"pages", "all_pages", "prefix", "start", "digits"},
+    "clear_labels": {"pages", "all_pages"}, "delete": {"pages"}, "move": {"pages", "after"},
+    "rotate": {"pages", "all_pages", "degrees"}, "insert_blank": {"after", "size", "width", "height", "orientation"},
+    "insert_pdf": {"after", "path"}, "copy": {"pages", "all_pages"}, "cut": {"pages"}, "paste": {"after"},
+    "flatten": {"pages", "all_pages"}, "grayscale": {"pages", "all_pages", "include_markups"}}
 QUANTITY_KEYS = {"height", "slope", "rise", "drop", "wall_sides", "openings", "total_as"}
 STYLE_KEYS = {"format", "label", "line_width", "fill"}
 FILLABLE = ("Square", "Circle", "Polygon", "FreeText")
@@ -206,6 +214,12 @@ def doc_id(doc) -> str:
     return doc.recovery_id[:12]
 
 
+def _layout(doc) -> list:
+    """Which pages there are, in what order and which way round."""
+    xrefs = [doc.doc.page_xref(i) for i in range(doc.page_count)]
+    return [(x, doc.doc.xref_get_key(x, "Rotate")[1]) for x in xrefs]
+
+
 class Pending:
     """A reply that comes later: the symbol search runs in its own process, so the window stays responsive."""
 
@@ -310,6 +324,18 @@ class ClassicHost:
         raise Refused("stamps are placed through this connection in OpenRevu Quick only; in this app, ask the user "
                       "to place the stamp")
 
+    def page_ops(self):
+        """The module that does things to whole pages."""
+        raise Refused("page changes are made through this connection in OpenRevu Quick only; in this app, ask the "
+                      "user to do it")
+
+    def pages_moved(self, view):
+        """Pages were added, removed, moved or turned: page numbers kept elsewhere are stale."""
+
+    def print_sheet(self, view, pages):
+        raise Refused("printing through this connection needs OpenRevu Quick; in this app, ask the user to press "
+                      "Ctrl+P (Cmd+P on a Mac)")
+
     def active(self):
         return self.window.cv
 
@@ -412,6 +438,7 @@ class Tools:
         """Run change() as one undo step, all or nothing, and show the result."""
         doc = cv.doc
         before, generation, author = doc.revision, doc.generation, doc.author
+        layout = _layout(doc)
         doc.author = AUTHOR
         try:
             with undo_step(doc):
@@ -428,7 +455,10 @@ class Tools:
         ours = getattr(doc, "_mcp_revision", None) == before
         doc._mcp_steps = (doc._mcp_steps if ours else 0) + 1
         doc._mcp_revision = doc.revision
-        self._carry(doc, before)
+        if _layout(doc) == layout:          # otherwise a search's page numbers are stale: it is not carried
+            self._carry(doc, before)
+        else:
+            self.host.pages_moved(cv)
         self.host.refresh(cv, reload=reload or doc.generation != generation)
         return result
 
@@ -1236,6 +1266,145 @@ class Tools:
         self._write(cv, lambda: [doc.delete(m) for m in whole.values()], reload=True)
         return {"document": doc_id(doc), "deleted": len(found)}
 
+    # ---------- pages ----------
+    def _pages(self, cv, pages, all_pages=False) -> list:
+        """0-based page numbers from `pages` (1-based) or all_pages."""
+        if all_pages is None:
+            if pages is None:
+                raise Refused("give pages")
+        elif (pages is None) == (not all_pages):
+            raise Refused("give either pages or all_pages=true")
+        if all_pages:
+            return list(range(cv.doc.page_count))
+        return sorted({self._page(cv, p) for p in listing(pages, "pages", 1, 10000)})
+
+    def op_edit_pages(self, action, document=None, **given):
+        if action not in PAGE_ACTIONS:
+            raise Refused(f"action must be one of {', '.join(PAGE_ACTIONS)}")
+        given = {k: v for k, v in given.items() if v is not None and v is not False or k == "include_markups"
+                 and v is not None}
+        extra = set(given) - PAGE_ACTIONS[action]
+        if extra:
+            raise Refused(f"{action} does not take {', '.join(sorted(extra))}")
+        cv = self._canvas(document)
+        doc = cv.doc
+        ops = self.host.page_ops()
+        pnos = None
+        if "pages" in PAGE_ACTIONS[action]:
+            whole = bool(given.get("all_pages")) if "all_pages" in PAGE_ACTIONS[action] else None
+            pnos = self._pages(cv, given.get("pages"), whole)
+        after = None
+        if "after" in PAGE_ACTIONS[action]:
+            if "after" not in given:
+                raise Refused(f"{action} needs `after`: the page to put them after, 0 for the start")
+            after = integer(given["after"], "after", 0, doc.page_count) - 1
+        try:
+            done = self._page_action(cv, ops, action, pnos, after, given)
+        except (ValueError, RuntimeError, IndexError, OSError) as e:
+            raise Refused(f"{e}. Nothing was changed.") from None
+        return {"document": doc_id(doc), "action": action, **done, "page_count": doc.page_count,
+                "unsaved_changes": doc.modified}
+
+    def _page_action(self, cv, ops, action, pnos, after, given) -> dict:
+        doc = cv.doc
+
+        def write(change):
+            return self._write(cv, change, reload=True)
+
+        def numbers(found):
+            return [p + 1 for p in found]
+
+        if action == "copy":                                 # the document does not change
+            return {"copied": ops.copy_pages(doc, pnos)}
+        if action == "delete":
+            return {"deleted": write(lambda: ops.delete_pages(doc, pnos))}
+        if action == "cut":
+            return {"cut": write(lambda: ops.cut_pages(doc, pnos))}
+        if action == "move":
+            others = [p for p in range(doc.page_count) if p not in pnos]
+            start = sum(p <= after for p in others)
+            if others[:start] + pnos + others[start:] == list(range(doc.page_count)):
+                return {"now_pages": numbers(pnos)}             # there already: nothing to undo
+            return {"now_pages": numbers(write(lambda: ops.move_pages(doc, pnos, after)))}
+        if action == "paste":
+            return {"new_pages": numbers(write(lambda: ops.paste_pages(doc, after)))}
+        if action == "rotate":
+            degrees = given.get("degrees")
+            if degrees not in (90, 180, 270, -90):
+                raise Refused("degrees must be 90, 180, 270 or -90 (clockwise)")
+            write(lambda: doc.rotate_pages(pnos, degrees))
+            return {"rotated": len(pnos)}
+        if action == "label":
+            labels = given.get("labels")
+            if not isinstance(labels, dict) or not 1 <= len(labels) <= 10000:
+                raise Refused("label needs labels: {page number: text}")
+            names = {}
+            for key, text in labels.items():
+                if not str(key).isdecimal():
+                    raise Refused("the keys of labels are page numbers")
+                names[self._page(cv, int(key))] = string(text, "label", 100, required=False)
+            return {"labelled": write(lambda: ops.set_labels(doc, names))}
+        if action == "number":
+            prefix = string(given.get("prefix"), "prefix", 50, required=False)
+            start = integer(given.get("start", 1), "start", 0, 1000000)
+            digits = integer(given.get("digits", 0), "digits", 0, 10)
+            return {"labelled": write(lambda: ops.number_pages(doc, pnos, prefix, start, digits))}
+        if action == "clear_labels":
+            return {"labelled": write(lambda: ops.clear_labels(doc, pnos))}
+        if action == "insert_blank":
+            width, height = self._blank_size(doc, ops, after, given)
+            return {"new_pages": numbers(write(lambda: ops.insert_blank(doc, after, width, height)))}
+        if action == "insert_pdf":
+            path = string(given.get("path"), "path")
+            if not os.path.isabs(path) or not path.lower().endswith(".pdf"):
+                raise Refused("give the absolute path of a .pdf file")
+            if not os.path.isfile(path):
+                raise Refused(f"no such file: {path}")
+            try:
+                source = ops.load_source(path)
+            except PasswordRequired:
+                raise Refused("that PDF needs a password: ask the user to insert it in OpenRevu") from None
+            except Exception as e:  # noqa: BLE001 - unreadable or corrupt file
+                raise Refused(f"cannot read the file: {e}") from None
+            return {"new_pages": numbers(write(lambda: ops.insert_sources(doc, after, [source])))}
+        if action == "flatten":
+            if not ops.markup_count(doc, pnos):
+                return {"flattened": 0, "locked_left_alone": 0}
+            done = write(lambda: ops.flatten(doc, pnos))
+            return {"flattened": done["markups"], "locked_left_alone": done["locked"]}
+        if not isinstance(given.get("include_markups", True), bool):
+            raise Refused("include_markups must be true or false")
+        return {"grayscale": write(lambda: ops.grayscale(doc, pnos, given.get("include_markups", True)))}
+
+    def _blank_size(self, doc, ops, after, given):
+        """Width and height in points of a new blank page, as it is seen."""
+        size, width, height = given.get("size"), given.get("width"), given.get("height")
+        orientation = given.get("orientation")
+        if orientation not in (None, "portrait", "landscape"):
+            raise Refused("orientation must be portrait or landscape")
+        if width is not None or height is not None:
+            if size is not None:
+                raise Refused("give size, or width and height, not both")
+            wide, high = (number(v, "width and height (inches)", .05, 200) * 72 for v in (width, height))
+        elif size is not None:
+            names = {" ".join(n.split("  ")[0].split()).lower(): (w, h) for n, w, h in ops.PAGE_SIZES}
+            if str(size).strip().lower() not in names:
+                raise Refused(f"size must be one of {', '.join(names)}")
+            wide, high = names[str(size).strip().lower()]
+        else:                                                # like its neighbour
+            seen = doc._page(max(after, 0)).rect
+            wide, high = seen.width, seen.height
+        if orientation and (wide > high) != (orientation == "landscape"):
+            wide, high = high, wide
+        return wide, high
+
+    def op_print_document(self, pages=None, document=None):
+        cv = self._canvas(document)
+        pnos = None if pages is None else self._pages(cv, pages, None)
+        self.host.print_sheet(cv, pnos)
+        return {"document": doc_id(cv.doc), "print_sheet_open": True, "printed": False,
+                "note": "The user now confirms or cancels printing in OpenRevu."}
+
     # ---------- takeoff ----------
     def op_takeoff_summary(self, by="subject", document=None):
         if by not in ("subject", "space"):
@@ -1351,12 +1520,14 @@ class Tools:
         if not ours and not force:
             raise Refused("the last change was not made through this connection (or the document was saved since). "
                           "Ask the user before using force=true.")
-        before = doc.revision
+        before, layout = doc.revision, _layout(doc)
         if not doc.undo():
             raise Refused("there is nothing to undo")
         doc._mcp_steps = doc._mcp_steps - 1 if ours else 0
         doc._mcp_revision = doc.revision
-        if ours:
+        if _layout(doc) != layout:
+            self.host.pages_moved(cv)
+        elif ours:
             self._carry(doc, before)
         self.host.refresh(cv, reload=True)
         self.host.undone(cv)

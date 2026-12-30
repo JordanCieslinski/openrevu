@@ -2,8 +2,7 @@
 moving, detail windows and stamps."""
 import pytest
 
-from openrevu import measure_extend, measure_label
-from openrevu.mcp_tools import Refused
+from openrevu import measure_extend
 
 from conftest import make_pdf, pump
 from test_claude import PLAN, app, call, folder, on, plan, refused  # noqa: F401 - fixtures
@@ -200,3 +199,185 @@ def test_a_tab_behind_and_a_turned_page(on, stamps, tmp_path, rotation):
     for _ in range(4):
         on.run("undo")
     assert not on.document.markups()
+
+
+# ---------- pages and printing ----------
+def labels(on):
+    return [r["number"] for r in on.view.sheets.rows]
+
+
+@pytest.fixture
+def two(on, tmp_path):
+    """Two documents of three pages, the second in front. Their ids."""
+    for name in ("Alpha", "Beta"):
+        on.openFile(make_pdf(tmp_path / f"{name}.pdf", pages=3, text=name))
+        on.view.fit_page()
+        drawn(on.view)
+    return [d["document"] for d in call("list_documents")["documents"]]
+
+
+def texts(document):
+    return [document.doc[i].get_text().split("\n")[0] for i in range(document.page_count)]
+
+
+def test_pages(on, two, tmp_path):
+    back, front = two
+    a, b = (tab.document for tab in on._tabs)
+    edit = lambda action, **kw: call("edit_pages", action=action, **kw)
+    assert edit("label", document=back, labels={"2": "A-2"})["labelled"] == 1
+    edit("number", document=back, pages=[1, 3], prefix="S-", start=5, digits=2)
+    assert on.tabIndex == 1 and b.doc.get_page_labels() == []
+    edit("copy", document=back, pages=[1])
+    assert edit("paste", after=0)["new_pages"] == [1] and texts(b)[0] == "Alpha page 1"
+    assert edit("move", pages=[1], after=4)["now_pages"] == [4] and texts(b)[3] == "Alpha page 1"
+    edit("cut", pages=[4])
+    edit("delete", document=back, pages=[2])
+    assert texts(a) == ["Alpha page 1", "Alpha page 3"] and texts(b) == [f"Beta page {n}" for n in (1, 2, 3)]
+    drawn(on.view)
+    assert_screen_shows(on.view, b, 0)
+    on.selectTab(0)
+    drawn(on.view)
+    assert len(on.view.pages) == 2 and labels(on) == ["S-05", "S-06"]
+    assert_screen_shows(on.view, a, 1)
+    for _ in range(3):                                   # delete, number, label
+        call("undo", document=back)
+    assert a.page_count == 3 and len(on.view.pages) == 3 and not a.modified
+
+
+def test_turn_insert_flatten_grayscale(on, two, tmp_path):
+    back, front = two
+    a, b = (tab.document for tab in on._tabs)
+    edit = lambda action, **kw: call("edit_pages", action=action, **kw)
+    edit("rotate", document=back, pages=[1], degrees=90)
+    assert a.doc[0].rotation == 90 and on.tabIndex == 1
+    assert edit("insert_blank", after=1, size="arch d", orientation="landscape")["new_pages"] == [2]
+    assert tuple(b.doc[1].rect)[2:] == (2592, 1728)
+    edit("insert_blank", document=back, after=0, width=10, height=5)
+    assert tuple(a.doc[0].rect)[2:] == (720, 360)
+    other = make_pdf(tmp_path / "extra.pdf", pages=2, text="Extra")
+    assert edit("insert_pdf", after=4, path=other)["new_pages"] == [5, 6] and texts(b)[4] == "Extra page 1"
+    call("add_markup", page=1, items=[{"type": "rectangle", "rect": [80, 200, 200, 280]}])
+    assert edit("flatten", pages=[1])["flattened"] == 1 and not b.markups()
+    drawn(on.view)
+    assert_screen_shows(on.view, b, 0)
+    edit("grayscale", all_pages=True)
+    drawn(on.view)
+    assert_screen_shows(on.view, b, 0)
+    pix = b.doc[0].get_pixmap()
+    assert len(set(pix.pixel(200, 200))) == 1
+    for _ in range(5):                                   # gray, flatten, rectangle, insert, blank
+        call("undo")
+    assert b.page_count == 3 and not b.modified
+    on.selectTab(0)
+    drawn(on.view)
+    assert on.view.pages[1][2:] != on.view.pages[0][2:]
+    assert_screen_shows(on.view, a, 1)
+
+
+def test_page_arguments_are_checked(on, two, tmp_path):
+    a, b = (tab.document for tab in on._tabs)
+    for match, kw in (("action must be", {"action": "shred"}),
+                      ("does not take", {"action": "delete", "pages": [1], "degrees": 90}),
+                      ("give pages", {"action": "delete"}),
+                      ("does not take all_pages", {"action": "delete", "all_pages": True}),
+                      ("either pages or all_pages", {"action": "flatten"}),
+                      ("page must be between", {"action": "delete", "pages": [9]}),
+                      ("at least one page", {"action": "delete", "pages": [1, 2, 3]}),
+                      ("needs `after`", {"action": "paste"}),
+                      ("after must be between", {"action": "move", "pages": [1], "after": 7}),
+                      ("degrees", {"action": "rotate", "pages": [1], "degrees": 45}),
+                      ("page numbers", {"action": "label", "labels": {"one": "x"}}),
+                      ("absolute path", {"action": "insert_pdf", "after": 1, "path": "x.pdf"}),
+                      ("no such file", {"action": "insert_pdf", "after": 1, "path": str(tmp_path / "no.pdf")}),
+                      ("size must be", {"action": "insert_blank", "after": 1, "size": "huge"})):
+        refused("edit_pages", match, **kw)
+    assert not a.modified and not b.modified and not on.canUndo
+
+
+def test_print_opens_the_sheet_and_prints_nothing(on, two):
+    back, front = two
+    out = call("print_document", document=back, pages=[2, 3])
+    assert out["print_sheet_open"] and not out["printed"] and on.tabIndex == 0
+    assert on.page_tools.waiting and on.page_tools.selected == [1, 2] and not on.page_tools.printing
+    refused("edit_pages", "busy", action="delete", pages=[1])
+    refused("print_document", "busy")
+
+
+def state(document):
+    return (texts(document), [document.doc[i].rotation for i in range(document.page_count)],
+            document.doc.get_page_labels())
+
+
+@pytest.mark.parametrize("given", [
+    {"action": "label", "labels": {"1": "A"}}, {"action": "number", "all_pages": True, "prefix": "P"},
+    {"action": "clear_labels", "pages": [2]}, {"action": "delete", "pages": [2]},
+    {"action": "move", "pages": [3], "after": 0}, {"action": "rotate", "pages": [2], "degrees": 270},
+    {"action": "insert_blank", "after": 0}, {"action": "cut", "pages": [1]}, {"action": "paste", "after": 3},
+    {"action": "flatten", "all_pages": True}, {"action": "grayscale", "all_pages": True}],
+    ids=lambda g: g["action"])
+def test_every_page_change_is_one_undo_step(on, two, given):
+    b = on._tabs[1].document
+    call("edit_pages", action="label", labels={"2": "Two"})
+    call("edit_pages", action="copy", pages=[1])
+    call("add_markup", page=2, items=[{"type": "rectangle", "rect": [80, 200, 200, 280]}])
+    before, markups = state(b), len(b.markups())
+    pixels = b.doc[0].get_pixmap().samples
+    call("edit_pages", **given)
+    call("undo")
+    assert state(b) == before and len(b.markups()) == markups and b.doc[0].get_pixmap().samples == pixels
+    drawn(on.view)
+    assert_screen_shows(on.view, b, 0)
+
+
+def test_changing_nothing_leaves_no_undo_step(on, two):
+    assert call("edit_pages", action="move", pages=[2], after=1)["now_pages"] == [2]
+    assert call("edit_pages", action="move", pages=[2], after=2)["now_pages"] == [2]
+    assert call("edit_pages", action="flatten", all_pages=True)["flattened"] == 0
+    assert not on.canUndo and not on.modified
+
+
+def test_pasted_markups_get_ids_of_their_own(plan, on):
+    made = wall()
+    call("edit_pages", action="copy", pages=[1])
+    call("edit_pages", action="paste", after=1)
+    found = [m["id"] for m in rows()]
+    assert len(set(found)) == 2 and made["id"] in found
+    call("delete_markups", ids=[made["id"]])
+    assert [m["page"] for m in rows()] == [2]
+
+
+def test_a_tab_behind_that_was_on_a_page_now_gone(on, two):
+    back, front = two
+    on.selectTab(0)
+    on.view.go_to(2)
+    drawn(on.view)
+    on.selectTab(1)
+    call("edit_pages", action="delete", document=back, pages=[2, 3])
+    assert call("get_scale", document=back)["page"] == 1
+    on.selectTab(0)
+    drawn(on.view)
+    assert len(on.view.pages) == 1
+    assert_screen_shows(on.view, on.document, 0)
+    call("edit_pages", action="insert_blank", after=1)
+    on.view.go_to(1)
+    drawn(on.view)
+    on.selectTab(1)
+    call("undo", document=back)
+    assert call("get_scale", document=back)["page"] == 1
+    on.selectTab(0)
+    drawn(on.view)
+    assert len(on.view.pages) == 1
+
+
+def test_an_ordinary_undo_keeps_the_selection_of_pages(on, two):
+    """Undo reopens the file: that alone must not look like pages having moved."""
+    on.page_tools.pick({1, 2})
+    call("add_markup", page=1, items=[{"type": "rectangle", "rect": [80, 200, 200, 280]}])
+    moved = []
+    on._claude.host.pages_moved = lambda view: moved.append(view)
+    call("undo")
+    assert not moved and on.page_tools.selected == [1, 2]
+
+
+def test_print_the_sheets_own_choice(on, two):
+    assert call("print_document")["print_sheet_open"] and on.page_tools.waiting and not on.page_tools.printing

@@ -494,6 +494,43 @@ def build_server():
         return send("set_units", length=length, area=area, volume=volume, precision=precision,
                     estimator_names=estimator_names, quantity_columns=quantity_columns, document=document)
 
+    # --- pages and printing ---
+    Pages = Annotated[Optional[list[Page]], Field(min_length=1, max_length=10000)]
+
+    @tool(destructive=True)
+    def edit_pages(action: Literal["label", "number", "clear_labels", "delete", "move", "rotate", "insert_blank",
+                                   "insert_pdf", "copy", "cut", "paste", "flatten", "grayscale"],
+                   pages: Pages = None, all_pages: bool = False,
+                   after: Annotated[Optional[int], Field(ge=0, description="put them after this page; 0 = first")] = None,
+                   labels: Annotated[Optional[dict[str, str]], Field(description="label: {page number: text}; '' "
+                                                                     "gives the page its number again")] = None,
+                   prefix: Optional[str] = None, start: Optional[int] = None,
+                   digits: Annotated[Optional[int], Field(description="number: pad with zeros to this width")] = None,
+                   degrees: Annotated[Optional[Literal[90, 180, 270, -90]], Field(description="rotate, clockwise")] = None,
+                   size: Annotated[Optional[str], Field(description="insert_blank: letter, tabloid, arch c, arch d, "
+                                                        "arch e1, a4, a3 or a1; default: like its neighbour")] = None,
+                   width: Annotated[Optional[float], Field(description="or width and height in inches")] = None,
+                   height: Optional[float] = None,
+                   orientation: Optional[Literal["portrait", "landscape"]] = None,
+                   path: Annotated[Optional[str], Field(description="insert_pdf: absolute path of a PDF")] = None,
+                   include_markups: Annotated[Optional[bool], Field(description="grayscale: markups too "
+                                                                     "(default true)")] = None,
+                   document: Doc = None) -> str:
+        """Change whole pages of an open document. label {labels}; number, clear_labels, delete, rotate, flatten
+        (markups become part of the page), grayscale: {pages} (or all_pages, not for delete); move {pages, after};
+        insert_blank {after}; insert_pdf {after, path}; copy or cut {pages}, then paste {after} into any open
+        document. One undo step each. Nothing is saved: the change stays unsaved until the user saves."""
+        return send("edit_pages", action=action, pages=pages, all_pages=all_pages or None, after=after, labels=labels,
+                    prefix=prefix, start=start, digits=digits, degrees=degrees, size=size, width=width,
+                    height=height, orientation=orientation, path=path, include_markups=include_markups,
+                    document=document)
+
+    @tool()
+    def print_document(pages: Pages = None, document: Doc = None) -> str:
+        """Open the print sheet in OpenRevu for the user, with these pages picked (default: the sheet's own
+        choice). It never prints by itself: the user confirms or cancels."""
+        return send("print_document", pages=pages, document=document)
+
     # --- takeoff ---
     @tool(read_only=True)
     def takeoff_summary(by: Literal["subject", "space"] = "subject", document: Doc = None) -> str:
