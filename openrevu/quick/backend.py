@@ -335,6 +335,7 @@ class Backend(QObject):
         self._cancel_drag()
         self.closeZoomBox()
         self._show_cue(None)
+        self.scales.leave()
         self._calibration = self._pointer = self._hover = None
         self._current.selection, self._selection = self._selection, []
         self._current.text, self._tsel = self._tsel, None

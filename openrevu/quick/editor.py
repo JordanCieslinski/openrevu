@@ -666,7 +666,7 @@ def info(doc, selection):
         "label": _label_info(m) if measured and _labelled(m) else {},
         "value": value_text(m) if one else "",
         "format": measure_style.current(m) if measured else "",
-        "formats": [{"id": i, "text": t} for i, t in measure_style.choices(m)] if measured else [],
+        "formats": [{"id": i, "text": t, "note": _finest(i)} for i, t in measure_style.choices(m)] if measured else [],
         "detail": detail,
         "subject": subject if one else "",
         "color": _colour_of(m),
@@ -681,6 +681,12 @@ def info(doc, selection):
         "author": m.author if one else "",
         "isText": kind == "FreeText" or kind == "Text",
     }
+
+
+def _finest(style):
+    """What tells the feet-and-inches choices apart when a round value reads the same in all of them."""
+    unit, _, n = style.partition(":")
+    return "" if unit != "ftin" else 'to 1"' if n == "1" else f'to 1/{n}"'
 
 
 def _label_info(m):

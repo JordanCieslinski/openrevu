@@ -192,7 +192,7 @@ Panel {
                     model: choice.options.length
                     delegate: MenuRow {
                         required property int index
-                        width: 150
+                        width: 170
                         text: choice.labels[index]
                         checked_: choice.value !== undefined && choice.value === choice.options[index]
                         onClicked: { menu.close(); backend.setSelectionProperty(choice.property_, choice.options[index]) }
@@ -243,7 +243,7 @@ Panel {
                     label: "Shown as"
                     property_: "format"
                     options: (insp.info.formats || []).map(f => f.id)
-                    labels: (insp.info.formats || []).map(f => f.text)
+                    labels: (insp.info.formats || []).map(f => f.text + (f.note ? "  (" + f.note + ")" : ""))
                     value: insp.info.format
                     shownText: ((insp.info.formats || []).find(f => f.id === insp.info.format) || {}).text
                                || insp.info.value || "Choose"

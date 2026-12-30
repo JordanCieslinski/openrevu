@@ -63,6 +63,19 @@ class ScaleFlow(QObject):
         self._apply = self._rect = self._index = self._preset = None
         self.changed.emit()
 
+    @Slot()
+    def cancel(self):
+        """Forget what was being set, and put down the tool that was picking for it."""
+        if self.backend.tool in PICKING:
+            self.backend.setTool("pan")
+        self.reset()
+
+    def leave(self):
+        """Another file is being shown: what was being picked belonged to this one."""
+        if self._apply or self.backend.tool == "scaleWindow":
+            self.cancel()
+        self._pending = None
+
     # --- from the sheet ---
     @Slot(str, str)
     def choose(self, preset, apply):
@@ -125,7 +138,11 @@ class ScaleFlow(QObject):
         self._request(change)
 
     def _request(self, change):
-        count = scale_ops.affected(self.backend.document, **change)
+        try:
+            count = scale_ops.affected(self.backend.document, **change)
+        except Exception as error:                      # e.g. the window was undone meanwhile
+            self.backend.message.emit(str(error))
+            return
         if count:
             self._pending = self.backend._current, change
             self.backend.setTool("pan")

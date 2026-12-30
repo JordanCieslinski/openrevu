@@ -10,6 +10,7 @@ Sheet {
     property string measured: ""
     property string problem: ""
     property string apply: "page"
+    property bool accepted: false            // closed any other way (Cancel, Escape, another file) is a cancel
     readonly property bool changing: backend.scaling.changing
     anchors.centerIn: undefined
     parent: Overlay.overlay
@@ -21,24 +22,29 @@ Sheet {
     message: measured ? "The line is " + measured + ". How long is it really?" : ""
     onOpened: {
         problem = ""
+        accepted = false
         backend.clearSelection()         // the inspector would be in the way of the windows
         backend.scaling.sheetOpen = true
         if (measured) { real.text = ""; real.forceActiveFocus() }
         else set.forceActiveFocus()
     }
-    onClosed: backend.scaling.sheetOpen = false
+    onClosed: {
+        backend.scaling.sheetOpen = false
+        if (!accepted) backend.scaling.cancel()
+    }
     function start(line) { measured = line; if (!line) apply = "page"; open() }
     function accept() {
         if (measured) {
             problem = backend.calibrate(real.text, unit.currentText)
-            if (!problem) close()
+            if (!problem) { accepted = true; close() }
         } else {
             const preset_ = preset.currentIndex > 0 ? preset.currentText : ""
+            accepted = true
             close()
             backend.scaling.choose(preset_, apply)
         }
     }
-    function cancel() { close(); backend.scaling.reset() }
+    function cancel() { close() }
 
     Row {
         visible: sheet.measured !== ""

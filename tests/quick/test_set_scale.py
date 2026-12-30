@@ -1,6 +1,7 @@
 """Set Scale: this page, all pages or a detail window, and what happens to measurements already there."""
 import pytest
 from PySide6.QtCore import QObject, Qt
+from PySide6.QtTest import QTest
 
 from conftest import Hand, pump
 from openrevu import scale_ops
@@ -149,3 +150,115 @@ def test_the_button_the_sheet_and_the_window_chips(window):
     w.click(w.centre(delete))
     w.settle(10)
     assert not b.document.viewports
+
+
+def sheet_of(w, name="scaleSheet"):
+    return w.root.findChild(QObject, name)
+
+
+def press(w, name):
+    w.click(w.centre(next(w.items(lambda i: i.objectName() == name))))
+
+
+def open_scale(w):
+    w.click(w.centre(w.button("Set scale")))
+    w.settle(20)
+    assert sheet_of(w).property("opened")
+
+
+def closed(w, name="scaleSheet"):
+    pump(lambda: not sheet_of(w, name).property("visible"))
+
+
+def choose(w, apply, preset):
+    if apply:
+        press(w, "apply_" + apply)
+    sheet_of(w).findChild(QObject, "scalePreset").setProperty("currentIndex", preset)
+    press(w, "setScale")
+    closed(w)
+
+
+def type_length(w, text):
+    w.settle(20)
+    assert sheet_of(w).property("opened")
+    for char in text:
+        QTest.keyClick(w.root, char)
+    w.key(Qt.Key_Return)
+    closed(w)
+
+
+def known_line(w):
+    w.click(w.point((80, 100)))
+    w.click(w.point((260, 100)))
+
+
+def a_window_over_a_length(w):
+    b = w.backend
+    b.document.set_scale(Scale("ft", 0.25))
+    b.setTool("length")
+    known_line(w)
+    open_scale(w)
+    choose(w, "window", 1)
+    w.drag(w.point((60, 60)), w.point((300, 200)))
+    w.settle(20)
+
+
+def value(b):
+    return b.document.markups()[0].measurement()[1]
+
+
+def test_the_update_question_and_changing_a_window_on_screen(window):
+    w, b = window, window.backend
+    a_window_over_a_length(w)
+    assert sheet_of(w, "updateSheet").property("opened") and not b.document.viewports
+    press(w, "updateValues")
+    closed(w, "updateSheet")
+    assert len(b.document.viewports) == 1 and value(b) != pytest.approx(45)
+    open_scale(w)
+    press(w, "changeWindow")
+    w.settle(20)
+    assert b.scales.changing
+    choose(w, None, 0)
+    assert b.tool == "calibrate"
+    known_line(w)
+    type_length(w, "90")
+    w.settle(20)
+    press(w, "updateValues")
+    assert value(b) == pytest.approx(90) and b.tool == "pan" and len(b.document.viewports) == 1
+
+
+@pytest.mark.parametrize("how", ["escape", "cancel"])
+def test_giving_up_on_changing_a_window_forgets_the_window(window, how):
+    w, b = window, window.backend
+    a_window_over_a_length(w)
+    press(w, "keepValues")
+    closed(w, "updateSheet")
+    ((_, _, before),) = b.document.viewports
+    open_scale(w)
+    press(w, "changeWindow")
+    w.settle(20)
+    if how == "escape":
+        w.key(Qt.Key_Escape)
+    else:
+        w.click(w.centre(next(w.items(lambda i: i.property("text") == "Cancel" and i.isEnabled()
+                                      and "Button" in i.metaObject().className()))))
+    closed(w)
+    assert not b.scales.changing
+    b.setTool("calibrate")
+    w.click(w.point((80, 300)))
+    w.click(w.point((260, 300)))
+    type_length(w, "90")
+    w.settle(20)
+    if sheet_of(w, "updateSheet").property("visible"):
+        press(w, "keepValues")
+    assert b.document.viewports[0][2] == before
+    assert b.document.page_scales[0].unit_per_pt == pytest.approx(0.5, rel=.02)
+
+
+def test_switching_files_drops_what_was_being_picked(window):
+    w, b = window, window.backend
+    open_scale(w)
+    choose(w, "window", 1)
+    assert b.tool == "scaleWindow"
+    b.scales.leave()
+    assert b.tool == "pan" and b.scales._apply is None
