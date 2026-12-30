@@ -69,6 +69,8 @@ class Stamps(QObject):
     @Slot()
     def refresh(self):
         """Read the folder again (each time the list opens). Pictures of unchanged files are kept."""
+        if self.backend._tool == "stamp":
+            self.backend.setTool("pan")         # the file in hand may have changed or gone: pick again
         self._stop()
         rows, wanted = [], []
 

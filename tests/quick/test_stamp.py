@@ -222,8 +222,9 @@ def test_upright_on_turned_pages_and_after_saving(backend, folder, tmp_path, rot
     assert (m.rect.width, m.rect.height) == pytest.approx((150, 75), abs=1)
     out = str(tmp_path / "saved.pdf")
     backend.setTool("pan")
-    hand.drag((275, 237.5), (335, 250))                     # and resized where it lies, still upright
-    hand.drag((335, 267.5), (275, 237.5))
+    hand.drag((275, 237.5), (335, 250))                     # and resized where it lies
+    assert box(stamps(backend)[0]) == pytest.approx((125, 162.5, 335, 267.5), abs=1.5)
+    hand.drag((335, 267.5), (275, 237.5))                   # and back, still upright
     backend.saveAs(out)
     again = Document(out)
     saved, = [m for m in again.markups() if m.kind == "Stamp"]
@@ -235,6 +236,52 @@ def test_upright_on_turned_pages_and_after_saving(backend, folder, tmp_path, rot
 
     assert colour(140, 175) == (0, 0, 1) and colour(260, 175) == (1, 0, 0) and colour(140, 228) == (1, 0, 0)
     assert again.doc[0].rotation == rotation
+
+
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_a_stamp_from_another_program_keeps_its_artwork(backend, tmp_path, rotation):
+    d = fitz.open()
+    page = d.new_page(width=600, height=600)
+    a = page.add_stamp_annot((100, 100, 300, 200), stamp=0)
+    form = int(d.xref_get_key(a.xref, "AP/N")[1].split()[0])
+    x0, y0, x1, y1 = (float(v) for v in d.xref_get_key(form, "BBox")[1].strip("[]").split())
+    d.update_stream(form, f"0 1 0 rg {x0} {y0} {x1 - x0} {y1 - y0} re f".encode())     # its own artwork: all green
+    page.set_rotation(rotation)
+    d.save(tmp_path / "other.pdf")
+    backend.openFile(str(tmp_path / "other.pdf"))
+    backend.view.fit_page()
+
+    def green():
+        m, = stamps(backend)
+        shown = page_picture(backend.document, 0, 1)
+        r = m.rect
+        assert tuple(shown[int((r.y0 + r.y1) / 2), int((r.x0 + r.x1) / 2)]) == (0, 255, 0)
+        return box(m)
+
+    was = green()
+    hand = Hand(backend)
+    backend.setTool("select")
+    middle = ((was[0] + was[2]) / 2, (was[1] + was[3]) / 2)
+    hand.drag(middle, (middle[0] + 30, middle[1] + 40))
+    moved = green()
+    assert moved == pytest.approx((was[0] + 30, was[1] + 40, was[2] + 30, was[3] + 40), abs=1.5)
+    hand.drag(moved[2:], (moved[2] + 60, moved[3] + 60))
+    assert green()[2] > moved[2] + 30
+    drawn(backend.view)
+    assert_screen_shows(backend.view, backend.document, 0)
+    backend.saveAs(str(tmp_path / "saved.pdf"))
+    again = page_picture(Document(str(tmp_path / "saved.pdf")), 0, 1)
+    r = stamps(backend)[0].rect
+    assert tuple(again[int((r.y0 + r.y1) / 2), int((r.x0 + r.x1) / 2)]) == (0, 255, 0)
+
+
+def test_opening_the_list_again_puts_the_stamp_down(backend, folder, tmp_path):
+    open_plan(backend, tmp_path)
+    use(backend, folder)
+    choose(backend, "Mine")
+    make_png(folder / "Mine.png", (400, 100))
+    use(backend, folder)
+    assert backend.tool == "pan" and not backend.stamps.ghost
 
 
 def test_first_page_of_a_pdf_svg_and_text_stamps(backend, folder, tmp_path):

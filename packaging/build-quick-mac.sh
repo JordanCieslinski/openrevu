@@ -23,6 +23,8 @@ echo "2/4  Building the app"
 "$tools/venv/bin/python" -m PyInstaller --noconfirm --log-level WARN packaging/openrevu-quick.spec
 app="dist/OpenRevu Quick.app"
 codesign --verify --deep --strict "$app"
+# Finder must start the window program, not the server beside it
+[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")" = "OpenRevu Quick" ]
 codesign --verify --strict "$app/Contents/MacOS/OpenRevuMCP"   # the program Claude starts
 
 echo "3/4  Testing it (a window opens and closes by itself)"
