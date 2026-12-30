@@ -120,6 +120,19 @@ def _run(tmp, picture, steps, held):
         pump()
         assert len(backend.document.markups()) == 1, "the markup was not added"
         steps.append("markup")
+
+        backend.setTool("length")                     # starts the second helper process, which reads the lines
+        corner = backend.view.page_to_screen(0, (60, 60))
+        near = corner[0] + 4, corner[1] + 3
+
+        def snaps():
+            backend.pointerMoved(*near)
+            cue = backend.snapCue
+            return cue and cue.get("x") is not None and all(
+                abs(a - b) < 0.5 for a, b in zip((cue["x"], cue["y"]), backend.view.page_to_world(0, (60, 60))))
+        pump(snaps, what="the corner of the drawing to be snapped to")
+        backend.setTool("pan")
+        steps.append("snapping")
         backend.save()
         assert not backend.modified, "not saved: " + "; ".join(held["said"])
         steps.append("save")
