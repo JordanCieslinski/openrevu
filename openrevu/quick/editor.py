@@ -288,7 +288,7 @@ LABEL = {"labelColor": "color", "labelFont": "font", "labelBold": "bold", "label
 def _apply_defaults(doc, pno, xref, leader, defaults):
     for name in PROPERTIES:
         value = defaults.get(name)
-        if value is None or (name == "fill" and not value and not textbox.is_box(find(doc, pno, xref))):
+        if value is None:                               # [] is a choice: no fill
             continue
         for target in (xref, leader):
             m = target and find(doc, pno, target)

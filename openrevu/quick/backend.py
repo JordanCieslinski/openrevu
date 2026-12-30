@@ -1554,10 +1554,15 @@ class Backend(QObject):
                 look = markup_shapes.text_format(m)
                 size, colour, fill = look["size"], look["color"], look["fill"]
                 pad = textbox.style(m)[1]
+                if not fill:                            # its own text would show through the one being typed
+                    self.view.hide(pno, {xref}, tuple(m.rect))
+                    fill = ()
 
         def web(c):
             return "" if not c or len(c) != 3 else "#" + "".join(f"{round(v * 255):02x}" for v in c)
-        return {"size": float(size), "color": web(colour), "fill": web(fill), "pad": float(pad)}
+        # "" is white paper; a box without a fill shows the drawing behind the typing
+        ground = "transparent" if fill is not None and not len(fill) else web(fill)
+        return {"size": float(size), "color": web(colour), "fill": ground, "pad": float(pad)}
 
     @Slot(str)
     def setDraftText(self, text):
@@ -1571,6 +1576,7 @@ class Backend(QObject):
             return
         self._text = {"active": False}
         self.textChanged.emit()
+        self.view.unhide()
         self._draft = None
         pno, box = state["page"], state["box"]
         if state["create"]:
@@ -1590,6 +1596,7 @@ class Backend(QObject):
         if self._text.get("active"):
             self._text = {"active": False}
             self._draft = None
+            self.view.unhide()
             self.textChanged.emit()
             self._build_overlay()
 

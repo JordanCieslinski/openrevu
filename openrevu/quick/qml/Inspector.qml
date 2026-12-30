@@ -445,7 +445,7 @@ Panel {
             Line_ {
                 name: "Fill"
                 visible: insp.more && insp.info.hasFill === true
-                Swatch { label: "Fill"; property_: "fill"; value: insp.rgb(insp.info.fill || []) }
+                Swatch { objectName: "fill"; label: "Fill"; property_: "fill"; none: "None"; value: insp.rgb(insp.info.fill || []) }
             }
             Item {
                 width: parent.width
