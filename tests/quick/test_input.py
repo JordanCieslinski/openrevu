@@ -49,6 +49,7 @@ def test_a_name_being_typed_stays_with_its_markup(window):
     w, b = window, window.backend
     b.setTool("rectangle")
     w.hand.drag((100, 100), (160, 140))
+    b.setTool("rectangle")
     w.hand.drag((100, 220), (160, 260))
     b.setTool("select")
     b.run("markups")

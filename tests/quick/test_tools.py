@@ -42,6 +42,8 @@ def test_lines_by_drag_and_by_two_clicks(opened, tool, subject):
     hand = Hand(opened)
     opened.setTool(tool)
     hand.drag((100, 120), (220, 180))
+    assert opened.tool == "pan"
+    opened.setTool(tool)
     hand.click((100, 220))
     hand.click((240, 260))
     first, second = hand.markups()
@@ -213,7 +215,7 @@ def test_vertex_handle_reshapes_a_measurement(opened):
 
 def test_marquee_shift_click_delete_and_duplicate(opened):
     hand = Hand(opened)
-    opened.setTool("rectangle")
+    opened.lockTool("rectangle")                       # three in a row
     hand.drag((100, 100), (140, 140))
     hand.drag((200, 100), (240, 140))
     hand.drag((100, 220), (140, 260))

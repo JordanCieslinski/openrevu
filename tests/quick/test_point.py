@@ -27,14 +27,14 @@ def double(b, x, y, modifiers=0):
 def rectangle(b, a=(100, 120), z=(200, 200)):
     b.setTool("rectangle")
     Hand(b).drag(a, z)
-    b.setTool("pan")
+    b.clearSelection()                                  # drawing left it selected, with Pan chosen
 
 
 def test_pan_is_where_everything_starts_and_ends(opened):
     assert opened.tool == "pan"
     rectangle(opened)
     Hand(opened).click((100, 160))
-    assert opened.selection["count"] == 1 and not opened.overlay["handles"]    # dragging pans, so no handles
+    assert opened.selection["count"] == 1 and len(opened.overlay["handles"]) == 8
     opened.setTool("select")
     assert opened.selection["count"] == 1 and len(opened.overlay["handles"]) == 8
     opened.escape()
@@ -70,15 +70,18 @@ def test_drag_pans_and_a_click_picks(opened):
 
 
 @pages
-def test_double_click_zooms_at_the_pointer(opened):
+def test_double_click_opens_the_zoom_box_at_the_pointer(opened):
     view = opened.view
-    view.set_zoom(2.0)
+    view.set_zoom(3.0)                  # wide enough that the page is not held in the middle
     at = (430, 390)
     world, zoom = view.to_world(*at), view.zoom
     double(opened, *at)
+    assert opened.zoomBox["active"] and view.zoom == zoom                # it no longer zooms by itself
+    assert (opened.zoomBox["x"], opened.zoomBox["y"]) == pytest.approx(world)
+    opened.zoomBoxStep(1)
     pump(lambda: not view._zoomer.isActive())
-    assert view.zoom == pytest.approx(zoom * 2) and view.to_world(*at) == pytest.approx(world, abs=1)
-    double(opened, *at, SHIFT)
+    assert view.zoom == pytest.approx(zoom * 1.25) and view.to_world(*at) == pytest.approx(world, abs=1)
+    opened.zoomBoxStep(-1)
     pump(lambda: not view._zoomer.isActive())
     assert view.zoom == pytest.approx(zoom) and view.to_world(*at) == pytest.approx(world, abs=1)
     opened.middleDoubleClick(*at)
@@ -113,18 +116,18 @@ def test_holding_the_second_click_and_dragging_zooms(opened):
     assert view.zoom == pytest.approx(top / 2) and not opened.selection
 
 
-def test_double_click_on_a_text_markup_zooms_and_picks_nothing(opened):
+def test_double_click_on_a_text_markup_opens_the_box_and_picks_nothing(opened):
     hand = Hand(opened)
     opened.setTool("text")
     hand.drag((100, 120), (260, 170))
     opened.commitText("note")
-    opened.setTool("pan")
+    opened.clearSelection()
     zoom = opened.view.zoom
     double(opened, *hand.at((150, 140)))
-    pump(lambda: not opened.view._zoomer.isActive())
-    assert opened.view.zoom == pytest.approx(zoom * 2)
+    assert opened.zoomBox["active"] and opened.view.zoom == zoom
     assert not opened.textEdit["active"] and not opened.selection
     opened.setTool("select")
+    assert not opened.zoomBox["active"]
     opened.doubleClick(*hand.at((150, 140)))
     assert opened.textEdit["text"] == "note"
 
@@ -299,23 +302,32 @@ def test_the_text_tools_in_the_window(window, tmp_path):
     assert b.selectedText == "\n".join(LINES)
 
 
+def mouse(window, kind, x, y, button=LEFT, held=LEFT):   # QTest spaces its clicks so that none is a double
+    at = QPointF(x, y)
+    QCoreApplication.sendEvent(window.root, QMouseEvent(kind, at, window.root.mapToGlobal(at), button, held, NONE))
+
+
+def double_in_window(window, x, y, button=LEFT):
+    mouse(window, QEvent.MouseButtonPress, x, y, button, button)
+    mouse(window, QEvent.MouseButtonRelease, x, y, button, Qt.NoButton)
+    mouse(window, QEvent.MouseButtonPress, x, y, button, button)
+    mouse(window, QEvent.MouseButtonDblClick, x, y, button, button)
+    mouse(window, QEvent.MouseButtonRelease, x, y, button, Qt.NoButton)
+    pump()
+
+
 def test_double_and_middle_double_click_in_the_window(window):
     w, view = window, window.backend.view
     view.set_zoom(1.0)
     w.settle()
-    at = QPoint(600, 450)
     world = view.to_world(600, 450)
-    QTest.mouseDClick(w.root, LEFT, NONE, at)
-    QTest.mouseRelease(w.root, LEFT, NONE, at)
-    pump(lambda: view.zoom > 1.99 and not view._zoomer.isActive())
-    assert view.to_world(600, 450) == pytest.approx(world, abs=1)
+    double_in_window(w, 600, 450)
+    assert window.backend.zoomBox["active"] and view.zoom == pytest.approx(1.0)
+    assert (window.backend.zoomBox["x"], window.backend.zoomBox["y"]) == pytest.approx(world, abs=1)
+    window.backend.closeZoomBox()
     QTest.qWait(500)
-    QTest.mouseDClick(w.root, LEFT, Qt.ShiftModifier, at)
-    QTest.mouseRelease(w.root, LEFT, Qt.ShiftModifier, at)
-    pump(lambda: view.zoom < 1.01 and not view._zoomer.isActive())
-    QTest.qWait(500)
-    QTest.mouseDClick(w.root, MIDDLE, NONE, at)
-    QTest.mouseRelease(w.root, MIDDLE, NONE, at)
+    QTest.mouseDClick(w.root, MIDDLE, NONE, QPoint(600, 450))
+    QTest.mouseRelease(w.root, MIDDLE, NONE, QPoint(600, 450))
     pump(lambda: view._fit == "page")
 
 

@@ -42,16 +42,17 @@ def open_text(backend, path):
 SENTENCE = (80, 100, "The quick brown fox")
 
 
-@pytest.mark.parametrize("second", [1, 2], ids=["two-double-clicks", "after-a-wheel-notch"])
+@pytest.mark.parametrize("second", [1, 2], ids=["two-clicks-of-plus", "after-a-wheel-notch"])
 def test_a_zoom_is_not_lost_to_one_still_moving(opened, second):
     view = opened.view
     view.set_zoom(2.0)
+    double(opened, 430, 390)                        # opens the zoom box
     if second == 2:
         view.smooth_scroll(0, 120)
     for _ in range(3 - second):
-        double(opened, 430, 390)
+        opened.zoomBoxStep(1)
     pump(lambda: not view._zoomer.isActive() and not view._glider.isActive())
-    assert view.zoom == pytest.approx(8.0 if second == 1 else 4.0)
+    assert view.zoom == pytest.approx(2.0 * 1.25 ** (3 - second))
 
 
 def test_dragging_on_while_a_page_turns_out_to_have_no_text(backend, tmp_path):

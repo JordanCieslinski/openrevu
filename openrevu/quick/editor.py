@@ -22,7 +22,12 @@ DRAG_TOOLS = {"pen", "rectangle", "ellipse", "line", "arrow", "cloud", "highligh
 CLICK_TOOLS = {"polygon", "area", "perimeter"}            # a point per click
 TWO_POINT = {"line", "arrow", "length", "calibrate"}
 POINTING = {"pan", "select", "textSelect"}                # tools that draw nothing
+# placed once, then back to Pan; measuring, counting and the pen are used over and over
+ONCE = {"text", "callout", "note", "highlight", "rectangle", "ellipse", "line", "arrow", "cloud", "polygon"}
 TOOLS = {"note", "callout", "count"} | POINTING | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT
+# tools whose points snap to the drawing (the callout's only for its tip)
+SNAPPING = {"rectangle", "ellipse", "line", "arrow", "cloud", "polygon", "callout", "length", "area", "perimeter",
+            "count", "calibrate"}
 HANDLES = ((0, 0), (.5, 0), (1, 0), (1, .5), (1, 1), (.5, 1), (0, 1), (0, .5))
 NUDGE = 14.0                                              # how far a duplicate lands from its original
 

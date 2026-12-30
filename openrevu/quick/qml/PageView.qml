@@ -152,6 +152,37 @@ Item {
                 border.width: 1.5 / root.view.zoom
             }
         }
+        // What the pointer snapped to, the same size at any zoom. The shape says what kind of point it is.
+        Item {
+            id: cue
+            objectName: "snapCue"
+            readonly property var at: backend.snapCue
+            z: 13
+            visible: at.kind !== ""
+            x: at.x
+            y: at.y
+            scale: 1 / root.view.zoom
+            transformOrigin: Item.TopLeft
+            readonly property string mark: at.kind === "end" ? "M -6 -6 H 6 V 6 H -6 Z"
+                : at.kind === "mid" ? "M 0 -7 L 7 6 H -7 Z"
+                : at.kind === "cross" ? "M -6 -6 L 6 6 M 6 -6 L -6 6"
+                : "M -4 0 A 4 4 0 1 0 4 0 A 4 4 0 1 0 -4 0 M -10 0 H -4 M 4 0 H 10"
+            Shape {
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {                         // a light edge, so that it shows on black lines
+                    strokeColor: Theme.paper
+                    strokeWidth: 4.5
+                    fillColor: "transparent"
+                    PathSvg { path: cue.mark }
+                }
+                ShapePath {
+                    strokeColor: Theme.snap
+                    strokeWidth: 2
+                    fillColor: "transparent"
+                    PathSvg { path: cue.mark }
+                }
+            }
+        }
     }
 
     MouseArea {
@@ -183,9 +214,10 @@ Item {
                 lastX = e.x
                 lastY = e.y
             } else {
-                backend.pointerMoved(e.x, e.y)
+                backend.pointerMoved(e.x, e.y, e.modifiers)
             }
         }
+        onExited: backend.pointerLeft()
         onReleased: (e) => {
             zooming = false
             if (panning)
@@ -220,6 +252,82 @@ Item {
     PinchHandler {
         target: null
         onScaleChanged: (delta) => root.view.zoom_at(delta, centroid.position.x, centroid.position.y)
+    }
+
+    // Opened by a double-click with Pan: drag in it, or click + and -, to zoom about its point.
+    Item {
+        id: zoomBox
+        objectName: "zoomBox"
+        readonly property var box: backend.zoomBox
+        // the point of the drawing it zooms about, on screen
+        readonly property real atX: box.x * root.view.zoom - root.view.sx
+        readonly property real atY: box.y * root.view.zoom - root.view.sy
+        function held(centre, size, low, high) { return Math.round(Math.max(low, Math.min(high - size, centre - size / 2))) }
+        visible: box.active
+        width: Theme.zoomBoxWidth
+        height: Theme.zoomBoxHeight
+        x: held(atX, width, root.leftSpace + Theme.gap, root.width - root.rightSpace - Theme.gap)
+        y: held(atY, height, root.topSpace + Theme.gap, root.height - Theme.gap)
+
+        Shape {
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                fillColor: Theme.zoomFill
+                strokeColor: Theme.zoomInk
+                strokeWidth: 2
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [1, 1.5]
+                PathRectangle { x: 1; y: 1; width: zoomBox.width - 2; height: zoomBox.height - 2; radius: Theme.zoomBoxRadius }
+            }
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.SizeVerCursor
+            property real last: 0
+            function at(e) { return mapToItem(root, e.x, e.y).y }     // the box may shift as the page does
+            onPressed: (e) => last = at(e)
+            onPositionChanged: (e) => {
+                backend.zoomBoxDrag(last - at(e))
+                last = at(e)
+            }
+            onDoubleClicked: {}         // or it would reach the drawing underneath
+        }
+        // on the point itself as far as the buttons allow, also when the box had to be moved to stay in view
+        Item {
+            x: Math.max(38, Math.min(zoomBox.width - 38, zoomBox.atX - zoomBox.x))
+            y: Math.max(80, Math.min(zoomBox.height - 80, zoomBox.atY - zoomBox.y))
+            Repeater {
+                model: [[-36, -2, 24, 4], [12, -2, 24, 4], [-2, -36, 4, 24], [-2, 12, 4, 24]]
+                delegate: Rectangle {
+                    required property var modelData
+                    x: modelData[0]
+                    y: modelData[1]
+                    width: modelData[2]
+                    height: modelData[3]
+                    color: Theme.zoomInk
+                }
+            }
+        }
+        component Step: AbstractButton {
+            id: step
+            required property int direction
+            width: 34
+            height: 34
+            anchors.horizontalCenter: parent.horizontalCenter
+            focusPolicy: Qt.NoFocus
+            Accessible.name: direction > 0 ? "Zoom in" : "Zoom out"
+            onClicked: backend.zoomBoxStep(direction)
+            background: Rectangle {
+                radius: width / 2
+                color: Theme.zoomInk
+                opacity: step.down ? 0.75 : 1
+                Rectangle { anchors.centerIn: parent; width: 14; height: 2; color: Theme.zoomGlyph }
+                Rectangle { visible: step.direction > 0; anchors.centerIn: parent; width: 2; height: 14; color: Theme.zoomGlyph }
+            }
+        }
+        Step { objectName: "zoomIn"; direction: 1; y: 8 }
+        Step { objectName: "zoomOut"; direction: -1; y: parent.height - height - 8 }
     }
 
     // What can be done with selected text, over the selection (under it when there is no room above).

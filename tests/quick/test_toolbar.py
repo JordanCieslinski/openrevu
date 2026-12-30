@@ -1,9 +1,9 @@
 """The toolbar: every tool one click away, folding by groups when the window is narrow."""
 import pytest
-from PySide6.QtCore import Property, QPointF, Qt, Signal, Slot
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 
-from conftest import NONE, Window, make_pdf, pump
+from conftest import NONE, pump
 
 GROUPS = {
     "": {"Pan": "pan", "Select": "select", "Select Text": "textSelect"},
@@ -223,72 +223,6 @@ def test_the_end_of_more_can_be_reached_in_the_lowest_window(window):
     assert w.backend.appearance == "dark"
 
 
-# --- the parts of the backend that hold a tool and snap ---
-class Holding:
-    """A backend with lockTool, toolLocked and snapping, whatever the real one has."""
-
-    @staticmethod
-    def make():
-        from openrevu.quick.backend import Backend
-
-        class Kept(Backend):
-            keptChanged = Signal()
-            snapSwitched = Signal()
-            kept = ""
-            snap = False
-
-            @Slot(str)
-            def lockTool(self, tool):
-                self.kept = tool
-                self.keptChanged.emit()
-
-            @Slot(str)
-            def setTool(self, tool):
-                self.kept = ""
-                super().setTool(tool)
-                self.keptChanged.emit()
-
-            @Slot(str)
-            def run(self, command):
-                if command == "snap":
-                    self.snap = not self.snap
-                    self.snapSwitched.emit()
-                else:
-                    super().run(command)
-
-            toolLocked = Property(bool, lambda self: bool(self.kept), notify=keptChanged)
-            snapping = Property(bool, lambda self: self.snap, notify=snapSwitched)
-
-        return Kept()
-
-
-@pytest.fixture
-def holding(tmp_path):
-    from PySide6.QtCore import qInstallMessageHandler
-
-    from openrevu.quick.app import create
-
-    printed = []
-    qInstallMessageHandler(lambda kind, context, text: printed.append(text))
-    engine, backend, warnings = create(Holding.make())
-    root = engine.rootObjects()[0]
-    root.setWidth(1440)
-    root.setHeight(800)
-    root.requestActivate()
-    w = Window(root, backend)
-    backend.openFile(make_pdf(tmp_path / "plan.pdf"))
-    w.settle()
-    pump(lambda: not backend.view.busy)
-    yield w
-    assert not warnings + [t for t in printed if ".qml" in t or "QML" in t]
-    root.setProperty("closing", True)
-    root.close()
-    engine.deleteLater()
-    pump()
-    backend.shutdown()
-    qInstallMessageHandler(None)
-
-
 def double_click(w, item):
     at = w.centre(item)
     QTest.mouseClick(w.root, Qt.LeftButton, NONE, at)
@@ -298,8 +232,8 @@ def double_click(w, item):
 
 
 @pytest.mark.parametrize("width", [800, 1440])
-def test_a_double_click_keeps_the_tool(holding, width):
-    w, b = holding, holding.backend
+def test_a_double_click_keeps_the_tool(window, width):
+    w, b = window, window.backend
     resize(w, width)
     key = buttons(w, "Rectangle")[0]
     w.click(w.centre(key))
@@ -318,10 +252,10 @@ def test_a_double_click_keeps_the_tool(holding, width):
     assert not b.toolLocked
 
 
-def test_the_snap_button_shows_and_switches_snapping(holding):
-    w, b = holding, holding.backend
+def test_the_snap_button_shows_and_switches_snapping(window):
+    w, b = window, window.backend
     key = buttons(w, "Snap to drawing")[0]
-    assert not key.property("on")
+    assert not b.snapping and not key.property("on")    # the fixture turns it off
     w.click(w.centre(key))
     assert b.snapping and key.property("on")
     QTest.qWait(50)

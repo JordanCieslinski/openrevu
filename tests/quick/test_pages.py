@@ -5,6 +5,7 @@ import pytest
 from PySide6.QtCore import QObject, Qt
 
 from openrevu.core import Document
+from openrevu.quick import textbox
 
 from conftest import RIGHT, Hand, make_pdf, pump
 
@@ -461,8 +462,9 @@ def box_and_leader(backend):
 
 
 def attached(box, leader):
-    r = box.rect
-    return leader.points()[0] == pytest.approx(((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2), abs=2)
+    """The leader leaves from the side of its box that faces the tip."""
+    start, tip = leader.points()
+    return start == pytest.approx(textbox.anchor(box, tip), abs=1)
 
 
 def make_callout(backend, tip, start, end, text):

@@ -154,7 +154,7 @@ def test_a_callout_resizes_as_one_and_its_leader_follows(opened):
         return next(x for x in opened.document.markups() if x.kind == "Line")
 
     def joined():
-        assert leader().points()[0] == pytest.approx(textbox.centre(box(opened)), abs=.6)
+        assert leader().points()[0] == pytest.approx(textbox.anchor(box(opened), leader().points()[-1]), abs=.6)
         assert leader().points()[-1] == pytest.approx((110, 300), abs=1)
 
     steps = len(opened.document._undo)

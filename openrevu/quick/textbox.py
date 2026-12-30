@@ -25,11 +25,25 @@ def centre(m):
     return (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
 
 
+def anchor(box, tip):
+    """Where the leader leaves the box: the middle of the side that faces its tip, so it never crosses the text."""
+    r, (cx, cy) = box.rect, centre(box)
+    dx, dy = tip[0] - cx, tip[1] - cy
+    if r.x0 <= tip[0] <= r.x1 and r.y0 <= tip[1] <= r.y1:
+        return cx, cy
+    if abs(dx) * r.height > abs(dy) * r.width:
+        return (r.x1 if dx > 0 else r.x0), cy
+    return cx, (r.y1 if dy > 0 else r.y0)
+
+
 def is_leader(line, box) -> bool:
-    """Whether `line` is the leader of `box`: grouped with it and starting at its middle."""
+    """Whether `line` is the leader of `box`: grouped with it and starting at the box. Ones made by the classic
+    application start at its middle."""
     group = group_id(box)
-    return bool(line.kind == "Line" and group and group_id(line) == group
-                and math.dist(line.points()[0], centre(box)) < 2)
+    if line.kind != "Line" or not group or group_id(line) != group:
+        return False
+    (x, y), r = line.points()[0], box.rect
+    return r.x0 - 2 <= x <= r.x1 + 2 and r.y0 - 2 <= y <= r.y1 + 2
 
 
 def one_box(items):
@@ -122,6 +136,7 @@ def fit(m, want=None, handle=(1, 1)):
 
 
 def attach(box, leader):
-    """Run the leader from the middle of its box again."""
-    if math.dist(leader.points()[0], centre(box)) > 0.01:
-        leader.reshape([centre(box), leader.points()[-1]])
+    """Run the leader from the side of its box that faces the tip."""
+    start, tip = leader.points()[0], leader.points()[-1]
+    if math.dist(start, anchor(box, tip)) > 0.01:
+        leader.reshape([anchor(box, tip), tip])

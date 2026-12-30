@@ -78,6 +78,16 @@ ApplicationWindow {
         const left = (sidebarVisible ? Theme.sidebarEdge + Theme.sidebarWidth : 0) + Theme.edge
         inspectorRoom = window.height - top - Theme.edge
         const b = backend.selectionBounds
+        if (b.length === 4 && backend.selectionPlaced) {
+            // just placed: the page stays put; the inspector takes the clear side, or ends above the markup
+            const x0 = b[0] * view.zoom - view.sx, x1 = x0 + b[2] * view.zoom
+            const y0 = b[1] * view.zoom - view.sy
+            const beside = (x) => x1 < x - gap || x0 > x + iw + gap
+            inspectorX = beside(right) || !beside(left) ? right : left
+            if (!beside(inspectorX) && y0 - top - gap >= 160)
+                inspectorRoom = Math.min(inspectorRoom, y0 - top - gap)
+            return
+        }
         if (b.length !== 4) {
             inspectorX = right
             view.set_reserve(0)
