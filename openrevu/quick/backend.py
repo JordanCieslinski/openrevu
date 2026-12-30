@@ -26,6 +26,7 @@ from .view import PageView
 SLOP = 4          # screen pixels before a press becomes a drag
 GRAB = 8          # screen pixels around a handle or point
 ZOOM_DRAG = 100   # screen pixels up or down that double or halve the zoom
+ZOOM_STEP = 1.25  # one click of + or - on the zoom box
 TEXT_PAGES = 30   # pages whose text is kept for selecting
 NO_TEXT = "No selectable text on this page"
 
@@ -72,6 +73,7 @@ class Backend(QObject):
     selectionChanged = Signal()
     overlayChanged = Signal()
     textChanged = Signal()
+    zoomBoxChanged = Signal()
     appearanceChanged = Signal()
     markupsChanged = Signal()
     message = Signal(str)
@@ -88,11 +90,15 @@ class Backend(QObject):
         self.document = None
         self.view = PageView(self)
         self.view.pageChanged.connect(self.stateChanged)
+        self.view.moved.connect(self._view_moved)
         self.view.service.found.connect(self._found)
         self.view.service.text.connect(self._text_arrived)
         self._page_texts: OrderedDict = OrderedDict()      # (tab, page) -> PageText
         self._tsel = None               # {"page", "from", "to", "mode"}: the selected page text
         self._clicks: list = []         # the last two presses of the Pan tool
+        self._zoom_box = None           # the point of the drawing the zoom box zooms about
+        self._locked = False            # the tool stays after placing
+        self._placed: list = []         # the markups just placed, while they stay selected
         self._double = None             # (time, x, y) of a double-click on text
         self._tabs: list = []
         self._current = None
@@ -160,6 +166,10 @@ class Backend(QObject):
     canRedo = Property(bool, lambda self: bool(self.document and self.document._redo), notify=stateChanged)
     pageCount = Property(int, lambda self: len(self.view.pages), notify=stateChanged)
     tool = Property(str, lambda self: self._tool, notify=toolChanged)
+    toolLocked = Property(bool, lambda self: self._locked, notify=toolChanged)
+    # just placed: the window must not move the page to show it beside the inspector
+    selectionPlaced = Property(bool, lambda self: bool(self._placed) and self._selection == self._placed,
+                               notify=selectionChanged)
     selection = Property("QVariantMap", lambda self: self._info, notify=selectionChanged)
     overlay = Property("QVariantMap", lambda self: self._overlay, notify=overlayChanged)
     textEdit = Property("QVariantMap", lambda self: self._text, notify=textChanged)
@@ -227,7 +237,7 @@ class Backend(QObject):
         self._update_selection()
         self._refresh_marks()
         if not tab:
-            self._tool = "pan"
+            self._tool, self._locked = "pan", False
             self.toolChanged.emit()
         self.stateChanged.emit()
         self.switched.emit()
@@ -242,6 +252,7 @@ class Backend(QObject):
             return
         self.commitText(self._text.get("text", ""))
         self._cancel_drag()
+        self.closeZoomBox()
         self._calibration = self._pointer = None
         self._current.selection, self._selection = self._selection, []
         self._current.text, self._tsel = self._tsel, None
@@ -595,6 +606,10 @@ class Backend(QObject):
             return
         self.commitText(self._text.get("text", ""))
         self._cancel_drag()
+        self.closeZoomBox()
+        self._clicks = []
+        if tool != self._tool:
+            self._locked = False
         self._tool = tool
         self._tsel = None
         if tool not in ("pan", "select"):
@@ -604,10 +619,20 @@ class Backend(QObject):
         self.toolChanged.emit()
         self._update_selection()                        # which handles show depends on the tool
 
+    @Slot(str)
+    def lockTool(self, tool):
+        """Keep a tool after placing with it, until another is chosen or Esc."""
+        self.setTool(tool)
+        if self._tool == tool and tool not in editor.POINTING:
+            self._locked = True
+            self.toolChanged.emit()
+
     @Slot()
     def escape(self):
         if self._text.get("active"):
             self.cancelText()
+        elif self._zoom_box:
+            self.closeZoomBox()
         elif self._drag:
             self._cancel_drag()
         elif self._draft:
@@ -665,12 +690,20 @@ class Backend(QObject):
     def press(self, x, y, modifiers=0):
         if not self.document:
             return
-        if self._text.get("active"):
+        if self._text.get("active") or self._zoom_box:         # this click only finishes that
             self.commitText(self._text.get("text", ""))
+            self.closeZoomBox()
+            self._clicks, self._drag = [], None
+            return
         shift = bool(modifiers & Qt.ShiftModifier.value)
+        if self._tool != "pan":
+            self._clicks = []
         if self._tool == "pan":
-            self._clicks = [*self._clicks[-1:], (x, y, self.view.to_world(x, y), list(self._selection))]
-            self._drag = {"kind": "pan", "screen": (x, y), "last": (x, y), "moved": False, "shift": shift}
+            before = list(self._selection)
+            held = not shift and self._press_handle(x, y)
+            self._clicks = [*self._clicks[-1:], (x, y, self.view.to_world(x, y), before, held)]
+            if not held:
+                self._drag = {"kind": "pan", "screen": (x, y), "last": (x, y), "moved": False, "shift": shift}
         elif self._tool == "textSelect":
             self._press_text(x, y, shift)
         elif self._tool == "select":
@@ -679,21 +712,26 @@ class Backend(QObject):
             self._press_tool(x, y)
         self._build_overlay()
 
+    def _press_handle(self, x, y):
+        """Start dragging the handle under the pointer. False if there is none."""
+        for i, (hx, hy) in enumerate(self._handles):
+            sx, sy = self.view.to_screen(hx, hy)
+            if abs(sx - x) <= GRAB and abs(sy - y) <= GRAB:
+                if self._handle_kind == "textbox":
+                    self._press_box_handle(x, y, i)
+                    return True
+                pno, xref = self._selection[0]
+                m = editor.find(self.document, pno, xref)
+                self._drag = {"kind": self._handle_kind, "page": pno, "xref": xref, "handle": i,
+                              "from": self._point(x, y, pno)[1], "rect": tuple(m.rect),
+                              "points": m.points() if self._handle_kind == "points" else [], "moved": False,
+                              "screen": (x, y), "closed": m.kind == "Polygon"}
+                return True
+        return False
+
     def _press_select(self, x, y, shift):
-        if self._handles and not shift:
-            for i, (hx, hy) in enumerate(self._handles):
-                sx, sy = self.view.to_screen(hx, hy)
-                if abs(sx - x) <= GRAB and abs(sy - y) <= GRAB:
-                    if self._handle_kind == "textbox":
-                        self._press_box_handle(x, y, i)
-                        return
-                    pno, xref = self._selection[0]
-                    m = editor.find(self.document, pno, xref)
-                    self._drag = {"kind": self._handle_kind, "page": pno, "xref": xref, "handle": i,
-                                  "from": self._point(x, y, pno)[1], "rect": tuple(m.rect),
-                                  "points": m.points() if self._handle_kind == "points" else [], "moved": False,
-                                  "screen": (x, y), "closed": m.kind == "Polygon"}
-                    return
+        if not shift and self._press_handle(x, y):
+            return
         where = self._point(x, y)
         if where is None:
             if not shift and self._selection:
@@ -745,6 +783,7 @@ class Backend(QObject):
         for key in [k for k in self._page_texts if self._current and k[0] == self._current.id]:
             del self._page_texts[key]
         self._tsel = None
+        self.closeZoomBox()
 
     # --- page text ---
     def _page_text(self, pno):
@@ -971,8 +1010,7 @@ class Backend(QObject):
                 self._click(x, y, drag["shift"])
         elif drag["kind"] == "zoom":
             if not drag["moved"]:
-                self.view.glide_zoom(0.5 if drag["shift"] else 2.0, *drag["screen"], drag["world"],
-                                     smooth=not self._reduced_motion())
+                self._open_zoom_box(drag["world"])
         elif drag["kind"] == "text":
             if not drag["moved"] and self._tsel and self._tsel["from"] == self._tsel["to"]:
                 self._tsel = None                        # a plain click selects nothing
@@ -1052,7 +1090,7 @@ class Backend(QObject):
         if not self.document:
             return
         if self._tool == "pan":
-            self._press_zoom(x, y, bool(modifiers & Qt.ShiftModifier.value))
+            self._press_zoom(x, y)
             return
         if self._tool == "textSelect":
             self._drag = None
@@ -1080,22 +1118,55 @@ class Backend(QObject):
             box = (r.x0, r.y0, r.x1, r.y1) if m.kind == "FreeText" else (r.x0, r.y0, r.x0 + 180, r.y0 + 48)
             self._edit_text(pno, box, m.comment, xref=m.xref)
 
-    def _press_zoom(self, x, y, shift):
+    def _press_zoom(self, x, y):
         """The second press of a double-click with Pan. Held, dragging up or down zooms about this point; let go
-        without dragging, it is twice as close, or with Shift half."""
-        self._drag = None
-        first = next((c for c in self._clicks if math.hypot(c[0] - x, c[1] - y) <= GRAB), None)
-        world = None
-        if first:                                   # the first click may have selected and moved the page
-            world = first[2]
-            if self._selection != first[3]:
-                self._selection = first[3]
-                self._update_selection()
-        self._clicks = []
+        without dragging, the zoom box opens there."""
+        self._drag = None                               # or letting go would count as another click
+        clicks, self._clicks = self._clicks, []
+        # not a double-click that began with another tool, closed something or took hold of a handle
+        if len(clicks) < 2 or clicks[0][4] or math.hypot(clicks[0][0] - x, clicks[0][1] - y) > GRAB:
+            return
+        _, _, world, selection, _ = clicks[0]           # the first click may have selected and moved the page
+        if self._selection != selection:
+            self._selection = selection
+            self._update_selection()
         self.view.set_reserve(0)
         self.view.set_headroom(0)
-        self._drag = {"kind": "zoom", "screen": (x, y), "last": y, "world": world or self.view.to_world(x, y),
-                      "moved": False, "shift": shift}
+        self._drag = {"kind": "zoom", "screen": (x, y), "last": y, "world": world, "moved": False}
+
+    # --- the zoom box ---
+    @Property("QVariantMap", notify=zoomBoxChanged)
+    def zoomBox(self):
+        x, y = self._zoom_box or (0.0, 0.0)
+        return {"active": self._zoom_box is not None, "x": float(x), "y": float(y)}
+
+    def _open_zoom_box(self, world):
+        self._zoom_box = world
+        self.zoomBoxChanged.emit()
+
+    @Slot()
+    def closeZoomBox(self):
+        if self._zoom_box:
+            self._zoom_box = None
+            self.zoomBoxChanged.emit()
+
+    def _view_moved(self):
+        """The zoom box goes when its point has been scrolled out of sight."""
+        if self._zoom_box and not self.view.on_screen(*self._zoom_box):
+            self.closeZoomBox()
+
+    def _box_zoom(self, factor, smooth):
+        if self._zoom_box:
+            self.view.glide_zoom(factor, *self.view.to_screen(*self._zoom_box), self._zoom_box, smooth=smooth)
+
+    @Slot(int)
+    def zoomBoxStep(self, direction):
+        self._box_zoom(ZOOM_STEP ** direction, not self._reduced_motion())
+
+    @Slot(float)
+    def zoomBoxDrag(self, up):
+        """The pointer went `up` screen pixels while held inside the box."""
+        self._box_zoom(2 ** (up / ZOOM_DRAG), False)
 
     @Slot(float, float)
     def middleDoubleClick(self, x, y):
@@ -1124,10 +1195,15 @@ class Backend(QObject):
 
     def _create(self, tool, pno, points, text=""):
         try:
-            _, areas = editor.create(self.document, tool, pno, points, text, self._defaults(tool))
+            xref, areas = editor.create(self.document, tool, pno, points, text, self._defaults(tool))
         except Exception as error:
             self.message.emit(str(error))
             return
+        if tool == self._tool and tool in editor.ONCE and not self._locked:
+            self._tool = "pan"
+            self._selection = editor.with_group(self.document, pno, xref)
+            self._placed = list(self._selection)
+            self.toolChanged.emit()
         self._after_edit(areas)
 
     # --- text in place ---
@@ -1277,7 +1353,7 @@ class Backend(QObject):
             return str(error)
         self._calibration = None
         self._after_edit({})
-        self.setTool("select")
+        self.setTool("pan")
         return ""
 
     @Slot(str)
@@ -1289,6 +1365,8 @@ class Backend(QObject):
 
     # --- what is drawn over the pages ---
     def _update_selection(self):
+        if self._selection != self._placed:
+            self._placed = []
         self._info = editor.info(self.document, self._selection) if self.document and self._selection else {}
         self._outlines, self._handles, self._handle_kind = [], [], ""
         if self.document and self._selection:
@@ -1303,7 +1381,7 @@ class Backend(QObject):
                     points, closed = [tuple(r.tl), tuple(r.tr), tuple(r.br), tuple(r.bl)], True
                 self._outlines.append((m.page_no, points, closed))
             box = textbox.one_box(items)
-            if (box or len(items) == 1) and self._tool == "select":
+            if (box or len(items) == 1) and self._tool in ("select", "pan"):
                 m = box[0] if box else items[0]
                 self._handle_kind = editor.can_resize(m)
                 if box and self._handle_kind == "box":
@@ -1422,7 +1500,7 @@ class Backend(QObject):
         if not m:
             return
         self.view.go_to(pno, tuple(m.rect))
-        self._selection = editor.with_group(self.document, pno, xref)
+        self._selection, self._placed = editor.with_group(self.document, pno, xref), []
         self._update_selection()
 
     # --- search ---

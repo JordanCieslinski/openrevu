@@ -222,6 +222,82 @@ Item {
         onScaleChanged: (delta) => root.view.zoom_at(delta, centroid.position.x, centroid.position.y)
     }
 
+    // Opened by a double-click with Pan: drag in it, or click + and -, to zoom about its point.
+    Item {
+        id: zoomBox
+        objectName: "zoomBox"
+        readonly property var box: backend.zoomBox
+        // the point of the drawing it zooms about, on screen
+        readonly property real atX: box.x * root.view.zoom - root.view.sx
+        readonly property real atY: box.y * root.view.zoom - root.view.sy
+        function held(centre, size, low, high) { return Math.round(Math.max(low, Math.min(high - size, centre - size / 2))) }
+        visible: box.active
+        width: Theme.zoomBoxWidth
+        height: Theme.zoomBoxHeight
+        x: held(atX, width, root.leftSpace + Theme.gap, root.width - root.rightSpace - Theme.gap)
+        y: held(atY, height, root.topSpace + Theme.gap, root.height - Theme.gap)
+
+        Shape {
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                fillColor: Theme.zoomFill
+                strokeColor: Theme.zoomInk
+                strokeWidth: 2
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [1, 1.5]
+                PathRectangle { x: 1; y: 1; width: zoomBox.width - 2; height: zoomBox.height - 2; radius: Theme.zoomBoxRadius }
+            }
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.SizeVerCursor
+            property real last: 0
+            function at(e) { return mapToItem(root, e.x, e.y).y }     // the box may shift as the page does
+            onPressed: (e) => last = at(e)
+            onPositionChanged: (e) => {
+                backend.zoomBoxDrag(last - at(e))
+                last = at(e)
+            }
+            onDoubleClicked: {}         // or it would reach the drawing underneath
+        }
+        // on the point itself, also when the box had to be moved to stay in view
+        Item {
+            x: Math.max(24, Math.min(zoomBox.width - 24, zoomBox.atX - zoomBox.x))
+            y: Math.max(72, Math.min(zoomBox.height - 72, zoomBox.atY - zoomBox.y))
+            Repeater {
+                model: [[-36, -2, 24, 4], [12, -2, 24, 4], [-2, -36, 4, 24], [-2, 12, 4, 24]]
+                delegate: Rectangle {
+                    required property var modelData
+                    x: modelData[0]
+                    y: modelData[1]
+                    width: modelData[2]
+                    height: modelData[3]
+                    color: Theme.zoomInk
+                }
+            }
+        }
+        component Step: AbstractButton {
+            id: step
+            required property int direction
+            width: 34
+            height: 34
+            anchors.horizontalCenter: parent.horizontalCenter
+            focusPolicy: Qt.NoFocus
+            Accessible.name: direction > 0 ? "Zoom in" : "Zoom out"
+            onClicked: backend.zoomBoxStep(direction)
+            background: Rectangle {
+                radius: width / 2
+                color: Theme.zoomInk
+                opacity: step.down ? 0.75 : 1
+                Rectangle { anchors.centerIn: parent; width: 14; height: 2; color: Theme.zoomGlyph }
+                Rectangle { visible: step.direction > 0; anchors.centerIn: parent; width: 2; height: 14; color: Theme.zoomGlyph }
+            }
+        }
+        Step { objectName: "zoomIn"; direction: 1; y: 8 }
+        Step { objectName: "zoomOut"; direction: -1; y: parent.height - height - 8 }
+    }
+
     // What can be done with selected text, over the selection (under it when there is no room above).
     Panel {
         id: textBar

@@ -30,6 +30,10 @@ QtObject {
     readonly property color paperEdge: "#24000000"
     readonly property color marquee: "#1a0a6cff"
     readonly property color textSelection: "#520a6cff"
+    // the zoom box lies on the drawing, which is white in both appearances
+    readonly property color zoomFill: dark ? "#b31e2a44" : "#b3d5eaf5"
+    readonly property color zoomInk: dark ? "#2f5fc4" : "#0f2a70"
+    readonly property color zoomGlyph: "#ffffff"
 
     readonly property var trafficLights: ["#ff5f57", "#febc2e", "#28c840"]
 
@@ -61,6 +65,9 @@ QtObject {
     readonly property int shadowBlur: 18
     readonly property int shadowOffset: 4
     readonly property int handleSize: 8
+    readonly property int zoomBoxWidth: 130
+    readonly property int zoomBoxHeight: 256
+    readonly property int zoomBoxRadius: 18
 
     readonly property int smallText: 11
     readonly property int noteText: 12

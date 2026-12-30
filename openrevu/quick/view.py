@@ -223,6 +223,10 @@ class PageView(QObject):
     def to_screen(self, wx, wy):
         return wx * self._zoom - self._sx, wy * self._zoom - self._sy
 
+    def on_screen(self, wx, wy):
+        x, y = self.to_screen(wx, wy)
+        return 0 <= x <= self._w and 0 <= y <= self._h
+
     def page_at(self, wx, wy, nearest=False):
         """(page, point in its visual coordinates), or None between pages."""
         best = None
