@@ -9,7 +9,7 @@ import math
 
 import pymupdf as fitz
 
-from openrevu import markup_meta, markup_shapes, turn
+from openrevu import markup_meta, markup_shapes, measure_style, quantities, turn
 from openrevu._util import undo_step
 from openrevu.core import PARENT_KEY, STATUSES, TEXT_MARKUP_TYPES, Document, Markup, _now, _xget, cloud_points
 from openrevu.geometry import ellipse_points
@@ -148,21 +148,29 @@ def outline(tool, pts):
     return list(pts), tool in ("polygon", "area", "perimeter") and len(pts) > 2
 
 
-def running_value(doc, pno, tool, pts):
+MEASURES = {"length": 1, "perimeter": 1, "area": 2}      # the measuring tools, by the dimensions of what they give
+
+
+def as_written(doc, kind, value, unit, styles=None):
+    """A quantity that is not on the page yet, as a new measurement would show it. `styles` are the ways chosen
+    for new ones, {1: for lengths, 2: for areas}."""
+    dim = quantities.DIMS.get(kind)
+    style = (styles or {}).get(dim) or (measure_style.DEFAULT_LENGTH if dim == 1 and unit in ("ft", "in") else "")
+    return measure_style.text(kind, value, unit, style) or doc.fmt(kind, value, unit)
+
+
+def running_value(doc, pno, tool, pts, styles=None):
     """The text shown beside the pointer while measuring."""
     if len(pts) < 2 or tool not in ("length", "area", "perimeter", "calibrate"):
         return ""
     sc = doc.scale_at(pno, pts)
     if tool == "calibrate":
         return f"{math.dist(pts[0], pts[-1]) / 72:.2f} in on paper"
-    if tool == "length":
-        text = doc.fmt("length", sc.length(pts), sc.unit)
-    elif tool == "area" and len(pts) > 2:
-        text = doc.fmt("area", sc.area(pts), sc.unit)
-    elif tool == "perimeter":
-        text = doc.fmt("perimeter", sc.length(pts + pts[:1] if len(pts) > 2 else pts), sc.unit)
+    if tool == "area" and len(pts) > 2:
+        text = as_written(doc, "area", sc.area(pts), sc.unit, styles)
     else:
-        text = doc.fmt("length", sc.length(pts), sc.unit)
+        closed = tool == "perimeter" and len(pts) > 2
+        text = as_written(doc, "length", sc.length(pts + pts[:1] if closed else pts), sc.unit, styles)
     return text if is_calibrated(doc, pno) else f"{text} (scale not set)"
 
 
@@ -230,12 +238,25 @@ def create(doc, tool, pno, pts, text="", defaults=None):
         if tool in ("text", "callout"):
             textbox.adopt(find(doc, pno, xref))
         _apply_defaults(doc, pno, xref, leader and leader.xref, defaults or {})
+        if tool in MEASURES:
+            _dress(find(doc, pno, xref), defaults or {})
         if tool in ("text", "callout"):
             textbox.fit(find(doc, pno, xref))              # grown if what was typed does not fit
             if leader:
                 textbox.attach(find(doc, pno, xref), find(doc, pno, leader.xref))
     new = [m for m in doc.markups(page_no=pno, include_children=True) if m.xref not in before]
     return xref, {pno: [tuple(m.rect) for m in new]}
+
+
+def _dress(m, defaults):
+    """Give a new measurement its way of writing the value, and redraw its label."""
+    kind, value, unit = quantities.reported(m)
+    style = defaults.get("format")
+    if not style or measure_style.text(kind, value, unit, style) is None:
+        style = measure_style.DEFAULT_LENGTH if quantities.DIMS[kind] == 1 and unit in ("ft", "in") else ""
+    if style:
+        measure_style.put(m, style)
+    m._relabel(kind)
 
 
 TEXT_COLOURS = {"highlight": (1, 1, 0), "underline": (0, 0.6, 0), "strikeout": (1, 0, 0)}
@@ -398,6 +419,7 @@ def duplicate(doc, selection):
                 pts = [(p[0] + NUDGE, p[1] + NUDGE) for p in m.points()]
                 add = getattr(doc, "add_" + measured[0])
                 xref = add(pno, pts, color=colour, subject=m.subject)[0].xref
+                _copy_looks(m, find(doc, pno, xref))
             elif measured and measured[0] == "count":
                 centre = (m.rect.tl + m.rect.br) / 2
                 xref = doc.add_count(pno, (centre.x + NUDGE, centre.y + NUDGE), colour, m.subject).xref
@@ -415,6 +437,18 @@ def duplicate(doc, selection):
         out.setdefault(pno, []).extend(tuple(m.rect) for m in doc.markups(page_no=pno, include_children=True)
                                        if m.xref not in before)
     return made, out, skipped
+
+
+def _copy_looks(source, copy):
+    """What was chosen for a measurement, onto a copy of it."""
+    for key in (measure_style.KEY,):
+        value = _xget(source.d.doc, source.xref, key)
+        if value:
+            copy.d.doc.xref_set_key(copy.xref, key, f"({value})")
+    copy.set_width(source.annot.border.get("width", 1))
+    copy.set_opacity(source.annot.opacity if 0 <= source.annot.opacity <= 1 else 1.0)
+    copy.set_colors(fill=tuple(source.annot.colors.get("fill") or ()))
+    copy._relabel(copy.measurement()[0])
 
 
 def _colour_of(m):
@@ -438,6 +472,9 @@ def set_property(doc, selection, name, value):
         items = [callout[0]]                                # the leader has no words of its own
     if name == "fontsize":
         items = [m for m in items if textbox.is_box(m)]
+    if name == "format":                                    # only what measures the same kind of thing
+        dim = _dim(value)
+        items = [m for m in items if m.measurement() and dim(m)]
     if not items or all(_same(_current(m, name), value) for m in items):
         return None
     wanted = [(m.page_no, m.xref) for m in items]
@@ -462,9 +499,19 @@ def set_property(doc, selection, name, value):
     return merge(before, areas(selected(doc, changed)))
 
 
+def _dim(style):
+    """Whether a way of writing fits a measurement."""
+    def fits(m):
+        kind, number, unit = quantities.reported(m)
+        return measure_style.text(kind, number, unit, style) is not None
+    return fits
+
+
 def _set(m, name, value):
     measured = m.measurement()
-    if name == "subject":
+    if name == "format":
+        measure_style.set_style(m, value)
+    elif name == "subject":
         m.set_subject(value)
     elif name == "comment":
         m.set_comment(value)
@@ -509,6 +556,8 @@ def _same(a, b) -> bool:
 def _current(m, name):
     if name in ("subject", "comment", "status", "author"):
         return getattr(m, name)
+    if name == "format":
+        return measure_style.current(m)
     if name == "color":
         return _colour_of(m)
     if name == "fill":
@@ -537,8 +586,7 @@ def title(m):
 
 
 def value_text(m):
-    measured = m.measurement()
-    return m.d.fmt(*measured) if measured else ""
+    return quantities.text(m)
 
 
 def info(doc, selection):
@@ -554,7 +602,9 @@ def info(doc, selection):
     if one and measured and measured[0] == "area":
         pts = m.outline()
         sc = doc.scale_at(m.page_no, pts)
-        detail = "Perimeter " + doc.fmt("perimeter", sc.length(pts + pts[:1]), sc.unit)
+        length = sc.length(pts + pts[:1])
+        write = as_written(doc, "perimeter", length, sc.unit) if measure_style.stored(m) else None
+        detail = "Perimeter " + (write or doc.fmt("perimeter", length, sc.unit))
     subject = m.subject
     opacity = m.annot.opacity
     width = m.annot.border.get("width", -1)
@@ -566,6 +616,8 @@ def info(doc, selection):
         "sizes": list(textbox.SIZES),
         "canDefault": one and bool(type_of(m)),
         "value": value_text(m) if one else "",
+        "format": measure_style.current(m) if measured else "",
+        "formats": [{"id": i, "text": t} for i, t in measure_style.choices(m)] if measured else [],
         "detail": detail,
         "subject": subject if one else "",
         "color": _colour_of(m),
@@ -603,7 +655,16 @@ def rows(doc):
 
 
 def totals(doc):
-    return [{"name": kind.capitalize(), "value": doc.fmt(kind, value, unit)}
+    styles: dict = {}                       # a total is written as its parts are, when they all agree
+    for m in doc.markups():
+        r = quantities.reported(m)
+        if r:
+            styles.setdefault((r[0], r[2]), set()).add(measure_style.stored(m))
+
+    def write(kind, unit, value):
+        same = styles.get((kind, unit), set())
+        return (len(same) == 1 and measure_style.text(kind, value, unit, next(iter(same)))) or doc.fmt(kind, value, unit)
+    return [{"name": kind.capitalize(), "value": write(kind, unit, value)}
             for (kind, unit), value in sorted(doc.takeoff().items())]
 
 

@@ -174,8 +174,9 @@ Panel {
                     model: choice.options.length
                     delegate: MenuRow {
                         required property int index
-                        width: 130
+                        width: 150
                         text: choice.labels[index]
+                        checked_: choice.value !== undefined && choice.value === choice.options[index]
                         onClicked: { menu.close(); backend.setSelectionProperty(choice.property_, choice.options[index]) }
                     }
                 }
@@ -216,6 +217,20 @@ Panel {
                 font.pixelSize: Theme.noteText
             }
             Item { width: 1; height: 16 }
+            Line_ {
+                name: "Shown as"
+                visible: (insp.info.formats || []).length > 0
+                Choice {
+                    objectName: "format"
+                    label: "Shown as"
+                    property_: "format"
+                    options: (insp.info.formats || []).map(f => f.id)
+                    labels: (insp.info.formats || []).map(f => f.text)
+                    value: insp.info.format
+                    shownText: ((insp.info.formats || []).find(f => f.id === insp.info.format) || {}).text
+                               || insp.info.value || "Choose"
+                }
+            }
             Line_ {
                 name: "Name"
                 visible: insp.info.one === true

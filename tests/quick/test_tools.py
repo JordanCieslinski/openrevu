@@ -112,7 +112,7 @@ def test_length_shows_a_running_value_and_calibration_sets_the_scale(opened):
     opened.setTool("length")
     hand.click((100, 200))
     opened.pointerMoved(*hand.at((172, 200)))
-    assert opened.overlay["label"].startswith("6.0") and len(opened.overlay["preview"]) == 2
+    assert opened.overlay["label"].startswith("6'") and len(opened.overlay["preview"]) == 2
     hand.click((172, 200))
     m = only(hand)
     assert m.measurement() == ("length", pytest.approx(6, rel=.01), "ft")

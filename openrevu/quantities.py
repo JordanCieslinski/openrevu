@@ -339,7 +339,13 @@ def number(d, kind, val, unit) -> str:
 def text(m) -> str:
     """The reported quantity of a measurement, formatted; '' if it is not one."""
     r = reported(m)
-    return fmt(m.d, *r, precision(m, r[2])) if r else ""
+    return written(m, *r) if r else ""
+
+
+def written(m, name, value, unit) -> str:
+    """One quantity of measurement `m` as text: in the markup's own style if it has one."""
+    from .measure_style import apply
+    return apply(m, name, value, unit) or fmt(m.d, name, value, unit, precision(m, unit))
 
 
 def label_text(m) -> str:
@@ -353,7 +359,7 @@ def label_text(m) -> str:
         return prefix + text(m)
     values = quantities(m)
     shown = [n for n in p.get("show", ()) if n in values] or [next(iter(values))]
-    lines = [fmt(m.d, n, *values[n], precision(m, values[n][1])) for n in shown]
+    lines = [written(m, n, *values[n]) for n in shown]
     if shown != [kind]:
         lines = [f"{n.capitalize()}: {t}" for n, t in zip(shown, lines)]
     warning = compute(m, p, r)[2]

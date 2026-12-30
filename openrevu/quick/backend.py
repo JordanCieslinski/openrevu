@@ -11,7 +11,7 @@ import pymupdf as fitz
 from PySide6.QtCore import Property, QObject, QStandardPaths, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QTextBlockFormat, QTextCursor
 
-from openrevu import markup_shapes, turn
+from openrevu import markup_shapes, measure_style, quantities, turn
 from openrevu.core import Scale, parse_length
 from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
@@ -742,7 +742,21 @@ class Backend(QObject):
     # --- what new markups look like ---
     def _defaults(self, kind):
         value = self.settings.get("default/" + kind)
-        return value if isinstance(value, dict) else {}
+        value = dict(value) if isinstance(value, dict) else {}
+        if kind in editor.MEASURES:
+            value["format"] = self._styles().get(editor.MEASURES[kind])
+        return value
+
+    def _styles(self):
+        """The ways of writing lengths (1), areas (2) and volumes (3) that were last chosen."""
+        return {dim: self.settings.get(f"format/{dim}") for dim in (1, 2, 3)}
+
+    def _keep_style(self, items, style):
+        for m in items:
+            r = m.measurement() and quantities.reported(m)
+            if r and r[0] in quantities.DIMS:
+                self.settings.set(f"format/{quantities.DIMS[r[0]]}", style)
+                return
 
     @Slot(QObject, float)
     def setLineHeight(self, document, height):
@@ -764,6 +778,8 @@ class Backend(QObject):
         if not kind:
             return
         self.settings.set("default/" + kind, editor.defaults_of(m))
+        if m.measurement():
+            self._keep_style([m], measure_style.current(m))
         self.message.emit(f"New {'text box' if kind == 'text' else kind} markups will look like this one.")
 
     # --- snapping ---
@@ -1645,6 +1661,8 @@ class Backend(QObject):
             value = value.toVariant()
         if name in ("color", "fill"):
             value = [round(float(v), 4) for v in value]
+        if name == "format":                        # the last choice is what new measurements get
+            self._keep_style(editor.selected(self.document, self._selection)[-1:], value)
         self._apply(self._selection, name, value)
 
     @Slot()
@@ -1766,7 +1784,7 @@ class Backend(QObject):
                 preview = self._world_path(pno, path, closed)
             if self._text["active"]:                    # the editor shows the box, which may grow past the drag
                 preview = blank
-            label = editor.running_value(self.document, pno, tool, shown)
+            label = editor.running_value(self.document, pno, tool, shown, self._styles())
             if label and self._pointer:
                 label_x, label_y = self._pointer[0] + 14, self._pointer[1] + 16
         highlights, bar = [], []
