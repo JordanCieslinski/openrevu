@@ -9,10 +9,10 @@ import math
 
 import pymupdf as fitz
 
-from openrevu import markup_meta, markup_shapes, measure_label, measure_style, quantities, turn
+from openrevu import markup_meta, markup_shapes, measure_extend, measure_label, measure_style, quantities, turn
 from openrevu._util import undo_step
 from openrevu.core import PARENT_KEY, STATUSES, TEXT_MARKUP_TYPES, Document, Markup, _now, _xget, cloud_points
-from openrevu.geometry import ellipse_points
+from openrevu.geometry import ellipse_points, intersection
 from openrevu.scale_setup import describe, is_calibrated
 from openrevu.selection import group_id
 
@@ -120,7 +120,22 @@ def merge(*many):
     return out
 
 
+def labelled_at(doc, pno, point):
+    """The measurement whose label is under the point, or None. A label stands clear of its line."""
+    page = doc._page(pno)
+    labels = [a for a in markup_meta.page_annots(page)
+              if a.type[1] == "FreeText" and _xget(doc.doc, a.xref, PARENT_KEY) and a.info.get("subject") == "Label"]
+    for a in reversed(labels):
+        if (a.rect * page.rotation_matrix).contains(fitz.Point(point)):
+            parent = int(_xget(doc.doc, a.xref, PARENT_KEY).split()[0])
+            return parent if find(doc, pno, parent) else None
+    return None
+
+
 def hit(doc, pno, point, tol):
+    labelled = labelled_at(doc, pno, point)
+    if labelled:
+        return labelled
     m = doc.markup_at(pno, point, tol)
     if m is None or m.kind == "Widget":
         return None
@@ -131,7 +146,15 @@ def inside(doc, pno, rect):
     """Markups the dragged rectangle touches."""
     from openrevu.selection import touches
     box = fitz.Rect(rect).normalize()
-    return [(pno, m.xref) for m in markups(doc, pno) if touches(box, m)]
+
+    def pulled(m):                                  # an extended length is met where its line is drawn
+        if not measure_extend.extension(m):
+            return False
+        _, a, b, _ = measure_extend.path(m)
+        corners = [tuple(box.tl), tuple(box.tr), tuple(box.br), tuple(box.bl), tuple(box.tl)]
+        return box.contains(fitz.Point(a)) or box.contains(fitz.Point(b)) or any(
+            intersection((a, b), edge) is not None for edge in zip(corners, corners[1:]))
+    return [(pno, m.xref) for m in markups(doc, pno) if pulled(m) or touches(box, m)]
 
 
 def outline(tool, pts):
@@ -448,12 +471,21 @@ def duplicate(doc, selection):
     return made, out, skipped
 
 
+def extend(doc, pno, xref, distance):
+    """Pull a length's line away from its points, as one undo step. Returns areas to redraw."""
+    before = areas([find(doc, pno, xref)])
+    measure_extend.set_extension(find(doc, pno, xref), distance)
+    return merge(before, areas([find(doc, pno, xref)]))
+
+
 def _copy_looks(source, copy):
     """What was chosen for a measurement, onto a copy of it."""
     for key in (measure_style.KEY, measure_label.KEY):
         value = _xget(source.d.doc, source.xref, key)
         if value:
             copy.d.doc.xref_set_key(copy.xref, key, f"({value})")
+    if measure_extend.extension(source):
+        measure_extend.put(copy, measure_extend.extension(source))
     copy.set_width(source.annot.border.get("width", 1))
     copy.set_opacity(source.annot.opacity if 0 <= source.annot.opacity <= 1 else 1.0)
     copy.set_colors(fill=tuple(source.annot.colors.get("fill") or ()))

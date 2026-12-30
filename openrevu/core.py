@@ -558,6 +558,11 @@ class Markup:
         if self.kind == "Circle":
             vr = self.rect
             return ((vr.x0 + vr.x1) / 2, (vr.y0 + vr.y1) / 2)
+        if kind == "length":
+            from .measure_extend import path
+            pts = path(self)
+            if len(pts) == 4:                          # the middle of the line where it is drawn
+                return ((pts[1][0] + pts[2][0]) / 2, (pts[1][1] + pts[2][1]) / 2)
         pts = self.points()
         if kind == "angle":
             return pts[1]

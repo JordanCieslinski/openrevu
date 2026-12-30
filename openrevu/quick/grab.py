@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pymupdf as fitz
 
-from openrevu import turn
+from openrevu import measure_extend, turn
 from openrevu.geometry import ellipse_points, on_or_inside
 from openrevu.markup_shapes import _near
 
@@ -37,5 +37,5 @@ def on(m, point, tol) -> bool:
 
 
 def drawn_path(m):
-    """The points the line of a markup runs through."""
-    return [tuple(q) for q in m.points()]
+    """The points the line of a markup runs through, an extended length's included."""
+    return [tuple(q) for q in (measure_extend.path(m) if m.kind == "Line" else m.points())]

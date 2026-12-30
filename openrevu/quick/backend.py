@@ -11,7 +11,7 @@ import pymupdf as fitz
 from PySide6.QtCore import Property, QObject, QStandardPaths, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QTextBlockFormat, QTextCursor
 
-from openrevu import markup_shapes, measure_style, quantities, turn
+from openrevu import markup_shapes, measure_extend, measure_style, quantities, turn
 from openrevu.core import Scale, parse_length
 from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
@@ -960,10 +960,13 @@ class Backend(QObject):
                     return True
                 pno, xref = self._selection[0]
                 m = editor.find(self.document, pno, xref)
+                if i == 2 and measure_extend.can_extend(m):
+                    return self._press_extend(x, y, m)
                 self._drag = {"kind": self._handle_kind, "page": pno, "xref": xref, "handle": i,
                               "from": self._point(x, y, pno)[1], "rect": tuple(m.rect),
                               "points": m.points() if self._handle_kind == "points" else [], "moved": False,
-                              "screen": (x, y), "closed": m.kind == "Polygon"}
+                              "screen": (x, y), "closed": m.kind == "Polygon",
+                              "pulled": measure_extend.extension(m)}
                 if self._handle_kind == "box":
                     # pen strokes and text boxes are not snapped
                     self._drag["snaps"] = m.kind not in ("Ink", "FreeText")
@@ -972,6 +975,20 @@ class Backend(QObject):
                         self._drag["frame"] = snapping.vertex_bounds(m)
                 return True
         return False
+
+    def _press_extend(self, x, y, m):
+        """Take the handle in the middle of a length's line. False where the line is too short to have one."""
+        a, b = (self.view.page_to_screen(m.page_no, p) for p in m.points())
+        if math.dist(a, b) < 5 * GRAB:
+            return False
+        self._drag = {"kind": "extend", "page": m.page_no, "xref": m.xref, "from": self._point(x, y, m.page_no)[1],
+                      "points": m.points(), "base": measure_extend.extension(m), "moved": False, "screen": (x, y)}
+        return True
+
+    def _extension(self, drag):
+        nx, ny = measure_extend.normal(drag["points"])
+        dx, dy = drag["to"][0] - drag["from"][0], drag["to"][1] - drag["from"][1]
+        return drag["base"] + dx * nx + dy * ny
 
     def _press_select(self, x, y, shift):
         if not shift and self._press_handle(x, y):
@@ -1300,7 +1317,7 @@ class Backend(QObject):
                 self._draft = (pno, [points[0], point])
         elif drag and drag["kind"] == "move":
             drag["delta"] = (point[0] - drag["from"][0], point[1] - drag["from"][1])
-        elif drag and drag["kind"] in ("box", "points", "marquee", "textbox"):
+        elif drag and drag["kind"] in ("box", "points", "marquee", "textbox", "extend"):
             drag["to"] = point
         elif not self._draft:
             return
@@ -1367,6 +1384,10 @@ class Backend(QObject):
         try:
             if drag["kind"] == "move":
                 areas = editor.move(self.document, self._selection, *drag["delta"])
+            elif drag["kind"] == "extend":
+                if "to" not in drag:
+                    return
+                areas = editor.extend(self.document, drag["page"], drag["xref"], self._extension(drag))
             elif drag["kind"] == "textbox":
                 if "to" not in drag:
                     return
@@ -1711,7 +1732,7 @@ class Backend(QObject):
             items = editor.selected(self.document, self._selection)
             for m in items:
                 if m.kind in ("Line", "Polygon", "PolyLine") and m.subject != "Cloud":
-                    points, closed = m.points(), m.kind == "Polygon"
+                    points, closed = grab.drawn_path(m), m.kind == "Polygon"
                 elif turn.angle(m):
                     points, closed = turn.corners(m), True
                 else:
@@ -1729,6 +1750,11 @@ class Backend(QObject):
                     self._want_lines(m.page_no)
                 if self._handle_kind == "points":
                     self._handles = [self.view.page_to_world(m.page_no, p) for p in m.points()]
+                    if measure_extend.can_extend(m):        # a third, in the middle of the line as drawn
+                        line = measure_extend.path(m)
+                        a, b = (line[1], line[2]) if len(line) == 4 else line
+                        self._handles.append(self.view.page_to_world(m.page_no, ((a[0] + b[0]) / 2,
+                                                                                 (a[1] + b[1]) / 2)))
                 elif self._handle_kind in ("box", "textbox"):
                     r = m.rect
                     self._handles = [self.view.page_to_world(m.page_no, (r.x0 + fx * r.width, r.y0 + fy * r.height))
@@ -1762,9 +1788,15 @@ class Backend(QObject):
                     self.view.stretch_floating(drag["page"], drag["rect"], (x0, y0, x1, y1))
                     label, label_x, label_y = f"{size:g} pt", self._pointer[0] + 14, self._pointer[1] + 16
                 outlines, handles = [], []
+            elif "to" in drag and drag["kind"] == "extend":
+                line = measure_extend.shifted(drag["points"], self._extension(drag))
+                preview = self._world_path(drag["page"], line, False)
+                outlines, handles = [], []
             elif "to" in drag:
                 shape = self._dragged_geometry(drag)
                 if drag["kind"] == "points":
+                    if drag.get("pulled"):
+                        shape = measure_extend.shifted(shape, drag["pulled"])
                     preview = self._world_path(drag["page"], shape, drag["closed"])
                 else:
                     x0, y0, x1, y1 = shape

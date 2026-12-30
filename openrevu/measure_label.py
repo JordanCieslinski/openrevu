@@ -11,7 +11,7 @@ import math
 
 import pymupdf as fitz
 
-from . import markup_shapes
+from . import markup_shapes, measure_extend
 from ._util import undo_step
 from .core import PARENT_KEY, Markup, _now, _xget
 
@@ -80,7 +80,11 @@ def set_look(m, **changes) -> None:
 
 def _beside(m, centre, w, h):
     """A label without a box, moved off the line it belongs to so that the line does not strike it through."""
-    pts = m.points()
+    pts = measure_extend.path(m)
+    out = 0                                             # the side an extended line was pulled to
+    if len(pts) == 4:
+        out = measure_extend.extension(m)
+        pts = pts[1:3]
     if len(pts) != 2:
         return centre
     (ax, ay), (bx, by) = pts
@@ -88,7 +92,10 @@ def _beside(m, centre, w, h):
     if not long:
         return centre
     nx, ny = (by - ay) / long, -(bx - ax) / long
-    if ny > 1e-6 or (abs(ny) <= 1e-6 and nx > 0):       # above it, or left of an upright line
+    if out:
+        if out < 0:                                     # beyond the line, not among the extension lines
+            nx, ny = -nx, -ny
+    elif ny > 1e-6 or (abs(ny) <= 1e-6 and nx > 0):     # above it, or left of an upright line
         nx, ny = -nx, -ny
     off = abs(nx) * w / 2 + abs(ny) * h / 2 + 1
     return centre[0] + nx * off, centre[1] + ny * off
