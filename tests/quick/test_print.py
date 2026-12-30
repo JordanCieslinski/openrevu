@@ -5,9 +5,9 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtPrintSupport import QPrinter
 
-from conftest import make_pdf, pump
+from conftest import RIGHT, make_pdf, pump
 from test_page_insert import closed, item
-from test_page_menu import sheet
+from test_page_menu import menu_row, sheet
 from test_page_select import CTRL, SHIFT, click, six      # noqa: F401  (a fixture)
 
 
@@ -110,23 +110,43 @@ def test_a_range_a_bad_range_and_actual_size(pdf_printer):
     assert columns.max() - columns.min() == pytest.approx(360, abs=3)    # the 360 pt square edges, at true size
 
 
-def test_the_window_keeps_running_and_cancel_stops(pdf_printer):
+def test_cancel_stops_a_job_under_way(pdf_printer, monkeypatch):
     w, output, chosen, said = pdf_printer
     b = w.backend
+    seen = []
+
+    def stop(done, words):                                  # as the first band has been painted
+        if done and not seen:
+            seen.append(done)
+            assert b.requestClose() is False and "Printing is still going" in said[-1]
+            b.run("rotateRight")                            # nothing is changed meanwhile
+            b.page_tools.cancelPrint()
+    b.page_tools.printProgress.connect(stop)
+
+    def choose(printer):
+        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+        printer.setOutputFileName(str(output))
+        printer.setResolution(600)                          # many bands
+        return True
+    monkeypatch.setattr(b.page_tools, "choose_printer", choose)
     ask(w)
     w.key(Qt.Key_Return)
-    pump(lambda: b.page_tools.printing, 30)
-    assert b.requestClose() is False and "Printing is still going" in said[-1]
-    b.run("rotateRight")                                        # nothing is changed meanwhile
-    assert b.document.doc[0].rotation == 0
-    s = sheet(w, "printingSheet")
-    pump(lambda: s.property("opened"))
-    w.settle(2)
-    if b.page_tools.printing:
-        w.click(w.centre(item(w, "printingSheet", "cancelPrint")))
     done(w)
-    assert said[-1] in ("Printing cancelled.", "PDF saved.")
-    assert not b.page_tools.waiting
+    assert seen and seen[0] < 0.2 and said[-1] == "Printing cancelled."
+    assert not b.page_tools.waiting and not b.page_tools.printing and b.document.doc[0].rotation == 0
+
+
+def test_the_page_menu_prints_the_picked_page(pdf_printer):
+    w, output, chosen, said = pdf_printer
+    click(w, 2, button=RIGHT)
+    w.click(w.centre(menu_row(w, "Print…")))
+    s = sheet(w, "printSheet")
+    pump(lambda: s.property("opened"))
+    w.settle(4)
+    assert item(w, "printSheet", "printWhat").property("currentIndex") == 2
+    w.key(Qt.Key_Return)
+    done(w)
+    assert len(printed(output)) == 1
 
 
 def test_cancelling_the_system_dialog_prints_nothing(pdf_printer, monkeypatch):

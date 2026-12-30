@@ -48,6 +48,6 @@ Popup {
         Line_ { text: "Flatten…"; onClicked: menu.run("flatten") }
         Line_ { text: "Grayscale…"; onClicked: menu.run("grayscale") }
         Line_ { text: "Page Labels…"; onClicked: menu.run("pageLabels") }
-        Line_ { text: "Print…"; onClicked: menu.run("print") }
+        Line_ { text: "Print…"; onClicked: { menu.close(); backend.pageTools.printPicked() } }
     }
 }

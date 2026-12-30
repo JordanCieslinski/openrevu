@@ -419,7 +419,7 @@ Item {
             actual = false
             markups = true
             range.text = ""
-            whichPages.currentIndex = about.picked > 1 ? 2 : 0
+            whichPages.currentIndex = about.picked > 1 || about.chosen === true ? 2 : 0
             next.forceActiveFocus()
         }
         onClosed: backend.pageTools.cancel("print")

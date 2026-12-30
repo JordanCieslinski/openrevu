@@ -35,29 +35,85 @@ def markup_count(doc, pnos) -> int:
     return page_clip.markup_count(doc, pnos)
 
 
-def delete_pages(doc, pnos) -> None:
-    page_clip.delete(doc, _kept(doc, pnos))
+# ---- labels ----
+# A page without a label of its own shows its number. Once a PDF has labels at all, every page has one written
+# down, and those that only said the number must go on saying the right one as pages come and go.
+def _plain(labels, pnos) -> list[bool]:
+    """Whether each of these pages just shows its number."""
+    return [labels is None or labels[p] in ("", str(p + 1)) for p in pnos]
+
+
+def _write_labels(pdf, labels) -> None:
+    if all(text == str(i + 1) for i, text in enumerate(labels)):
+        pdf.set_page_labels([])                 # nothing to remember
+    else:
+        page_clip._set_labels(pdf, labels)
+
+
+def _renumbering(doc, name, change, sources=()):
+    """Run `change()` as one undo step, after which the pages that only showed their number still do. `sources`
+    are the clips that `change` inserts, whose new page numbers it returns."""
+    with undo_step(doc, label=name):
+        plain = _plain(page_clip._labels(doc.doc), range(doc.page_count))
+        numbered = {doc.doc.page_xref(i) for i, yes in enumerate(plain) if yes}
+        result = change()
+        labels = page_clip._labels(doc.doc)
+        if labels is not None:
+            new = {}                            # the inserted pages: page -> whether it is numbered
+            if result and sources:
+                flags = [yes for clip in sources for yes in getattr(clip, "plain", [False] * clip.count)]
+                new = dict(zip(result, flags))
+            for i, text in enumerate(labels):
+                if not text or new.get(i, doc.doc.page_xref(i) in numbered):
+                    labels[i] = str(i + 1)
+            _write_labels(doc.doc, labels)
+    return result
+
+
+# ---- pages ----
+def delete_pages(doc, pnos) -> int:
+    """Returns how many."""
+    pnos = _kept(doc, pnos)
+    _renumbering(doc, "Delete Pages", lambda: page_clip.delete(doc, pnos))
+    return len(pnos)
 
 
 def copy_pages(doc, pnos) -> int:
     """Put the pages on the page clipboard, which all documents share. Returns how many."""
-    return page_clip.copy(doc, pnos).count
+    pnos = sorted(set(pnos))
+    plain = _plain(page_clip._labels(doc.doc), pnos)
+    clip = page_clip.copy(doc, pnos)
+    clip.plain = plain
+    return clip.count
 
 
 def cut_pages(doc, pnos) -> int:
-    return page_clip.cut(doc, _kept(doc, pnos)).count
+    pnos = _kept(doc, pnos)
+    with undo_step(doc, label="Cut Pages"):
+        copy_pages(doc, pnos)
+        delete_pages(doc, pnos)
+    return len(pnos)
 
 
 def paste_pages(doc, after: int) -> list[int]:
     """Insert the copied pages after page `after`. Returns their numbers."""
-    return page_clip.paste(doc, after + 1)
+    clip = page_clip.clipboard
+    if clip is None:
+        raise ValueError("no pages have been copied")
+    return _renumbering(doc, "Paste Pages", lambda: page_clip.paste(doc, after + 1, clip), [clip])
+
+
+def move_pages(doc, pnos, after: int) -> list[int]:
+    """Move pages, in their order, to after page `after`. Returns their new numbers."""
+    return _renumbering(doc, "Move Pages", lambda: page_clip.move(doc, pnos, after + 1))
 
 
 def insert_blank(doc, after: int, width: float, height: float) -> list[int]:
     """A blank page of `width` x `height` points, as it is seen."""
     if not (SMALLEST <= width <= LARGEST and SMALLEST <= height <= LARGEST):
         raise ValueError("A page can be from 0.05 to 200 inches on each side.")
-    return page_clip.insert_blank(doc, after + 1, width=width, height=height)
+    return _renumbering(doc, "Insert Blank Page",
+                        lambda: page_clip.insert_blank(doc, after + 1, width=width, height=height))
 
 
 def load_source(path, password=None) -> page_clip.PageClip:
@@ -66,28 +122,35 @@ def load_source(path, password=None) -> page_clip.PageClip:
     if images.is_image(path):
         data = images.to_pdf(path)
         with fitz.open("pdf", data) as pdf:
-            return page_clip.PageClip(data, len(pdf))
+            clip = page_clip.PageClip(data, len(pdf))
+        clip.plain = [True] * clip.count
+        return clip
     source = Document(os.fspath(path), password)
     try:
         if not source.page_count:
             raise ValueError("the file has no pages")
-        return page_clip._build(source, list(range(source.page_count)))
+        pnos = range(source.page_count)
+        clip = page_clip._build(source, list(pnos))
+        clip.plain = _plain(page_clip._labels(source.doc), pnos)
+        return clip
     finally:
         source.doc.close()
 
 
 def insert_sources(doc, after: int, sources) -> list[int]:
     """Insert what `load_source` returned, one after another, as one undo step. Returns the new page numbers."""
-    at = after + 1
-    with undo_step(doc, label="Insert Pages"):
+    def insert():
+        at = after + 1
         for source in sources:
             page_clip.paste(doc, at, source)
             at += source.count
-    return list(range(after + 1, at))
+        return list(range(after + 1, at))
+    return _renumbering(doc, "Insert Pages", insert, sources)
 
 
-def set_labels(doc, names: dict) -> None:
-    """Give pages the labels of `names` ({page: text}); an empty text gives a page its number again."""
+def set_labels(doc, names: dict) -> int:
+    """Give pages the labels of `names` ({page: text}); an empty text gives a page its number again. Returns how
+    many pages that was."""
     doc._check(list(names))
     with undo_step(doc, label="Page Labels"):
         labels = page_clip._labels(doc.doc) or [str(i + 1) for i in range(doc.page_count)]
@@ -98,16 +161,17 @@ def set_labels(doc, names: dict) -> None:
                 del record["number"]
                 record["unnumbered"] = True
                 write_record(doc.doc, pno, record)
-        page_clip._set_labels(doc.doc, labels)
+        _write_labels(doc.doc, labels)
+    return len(names)
 
 
-def number_pages(doc, pnos, prefix: str = "", start: int = 1, digits: int = 0) -> None:
+def number_pages(doc, pnos, prefix: str = "", start: int = 1, digits: int = 0) -> int:
     """Label the pages in order: A-101, A-102… `digits` pads the number with zeros to that width."""
-    set_labels(doc, {p: f"{prefix}{str(start + k).zfill(digits)}" for k, p in enumerate(sorted(set(pnos)))})
+    return set_labels(doc, {p: f"{prefix}{str(start + k).zfill(digits)}" for k, p in enumerate(sorted(set(pnos)))})
 
 
-def clear_labels(doc, pnos) -> None:
-    set_labels(doc, {p: "" for p in pnos})
+def clear_labels(doc, pnos) -> int:
+    return set_labels(doc, {p: "" for p in pnos})
 
 
 def flatten(doc, pnos=None) -> dict:

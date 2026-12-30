@@ -55,6 +55,7 @@ class Tab:
         self.selection: list = []
         self.text = None                # what is selected of the page text
         self.pages: set = set()         # picked in the sidebar
+        self.anchor = 0                 # where a Shift-click starts from
 
     @property
     def name(self) -> str:
@@ -1050,26 +1051,31 @@ class Backend(QObject):
         rows = self.view.sheets.rows
         return rows[pno]["number"] if 0 <= pno < len(rows) else ""
 
-    def edit_pages(self, action, areas=None):
+    def edit_pages(self, action, areas=None, raise_errors=False):
         """Run `action(document)`, a change to the pages themselves, as the window needs it done: what is half done
         is put away first, and afterwards the screen is drawn again. `areas` is where markups changed too (None:
-        anywhere). Returns what `action` did, or None."""
+        anywhere). Returns what `action` did. A failure is shown to the person and gives None; with `raise_errors`
+        it is raised to the caller instead."""
         if not self.document or self._blocked():
+            if raise_errors:
+                raise RuntimeError("there is no document, or a question is waiting for an answer")
             return None
         self._finish_typing()
         self._cancel_drag()                         # and whatever was half drawn
         self._calibration = self._pointer = self._double = None
         self._clicks, self._selection = [], []
         self._update_selection()
-        result = None
         try:
-            result = action(self.document)
+            return action(self.document)
         except Exception as error:
+            if raise_errors:
+                raise
             text = str(error)
             self.message.emit(text[:1].upper() + text[1:])
-        self._renew_pages()                         # also after a failure: the document was opened again
-        self._after_edit(areas)
-        return result
+            return None
+        finally:
+            self._renew_pages()                     # also after a failure: the document was opened again
+            self._after_edit(areas)
 
     def _rotate(self, pages, degrees):
         pages = list(pages)

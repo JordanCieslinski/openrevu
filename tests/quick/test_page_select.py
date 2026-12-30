@@ -106,7 +106,7 @@ def test_the_same_pages_stay_picked_through_pages_coming_and_going(six):
     b.run("undo")
     assert picked(w) == [1 + 2]
     b.edit_pages(lambda d: page_clip.move(d, [3], 0))
-    assert picked(w) == [0] or picked(w) == []          # a single page out of view is let go of
+    assert picked(w) == [0] and names(b.document)[0] == "4"
 
 
 def test_saving_and_undoing_keeps_the_places(six, tmp_path):
@@ -131,3 +131,29 @@ def test_each_tab_keeps_its_own(six):
     w.backend.selectTab(1)
     w.settle()
     assert picked(w) == [1, 3]
+
+
+def test_shift_click_never_picks_pages_of_another_tab(six, tmp_path):
+    w = six
+    b = w.backend
+    click(w, 5)                                             # the anchor, on the sixth page
+    b.selectTab(0)
+    w.settle(6)
+    b.page_tools.pick({0})
+    b.page_tools.click(1, SHIFT.value)
+    assert b.page_tools.selected == [0, 1]
+    b.run("rotateRight")
+    assert [b.document.doc[i].rotation for i in range(2)] == [90, 90]
+
+
+def test_the_anchor_moves_with_its_page(six):
+    w = six
+    b = w.backend
+    click(w, 3)
+    b.edit_pages(lambda d: page_clip.insert_blank(d, 0))
+    b.view.go_to(4)
+    w.settle(3)
+    click(w, 4, CTRL)                                       # picks nothing new: it was the current page
+    b.page_tools.click(4, 0)
+    b.page_tools.click(6, SHIFT.value)
+    assert picked(w) == [4, 5, 6]

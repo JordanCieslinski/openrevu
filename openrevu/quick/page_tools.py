@@ -33,7 +33,6 @@ class PageTools(QObject):
         super().__init__(backend)
         self.b = backend
         self._focused = False           # the sidebar's page list has the keys
-        self._anchor = 0                # where a Shift-click starts from
         self._ask = None                # (which sheet, what it is about) while one is open
         self._printing = None           # the PrintRun under way
         backend.view.pageChanged.connect(self._scrolled)
@@ -68,24 +67,27 @@ class PageTools(QObject):
     @Slot(int, int)
     def click(self, page, modifiers):
         current = self.b.view.currentPage
-        if modifiers & Qt.ShiftModifier.value:
-            first = self._anchor if self._picked() else current
+        tab, picked = self.b._current, self._picked()
+        if tab is None:
+            return
+        if modifiers & Qt.ShiftModifier.value:          # from where the last click was, if that still holds
+            first = current if not picked else tab.anchor if tab.anchor in picked else min(picked)
             span = range(min(first, page), max(first, page) + 1)
-            more = self._picked() if modifiers & Qt.ControlModifier.value else set()
-            self._anchor = first
+            more = picked if modifiers & Qt.ControlModifier.value else set()
+            tab.anchor = first
             self.pick(more | set(span))
         elif modifiers & Qt.ControlModifier.value:              # Cmd on the Mac
-            self._anchor = page
+            tab.anchor = page
             self.pick(set(self.pages()) ^ {page})
         else:
-            self._anchor = page
+            tab.anchor = page
             self.pick(())                                       # the page gone to is the page acted on
             self.b.view.go_to(page)
 
     @Slot(int)
     def rightClick(self, page):
         if page not in self.pages():
-            self._anchor = page
+            self.b._current.anchor = page
             self.pick({page})
 
     @Slot()
@@ -412,6 +414,10 @@ class PageTools(QObject):
     def printing(self) -> bool:
         return self._printing is not None
 
+    @Slot()
+    def printPicked(self):
+        self.ask("print", self.pages(), chosen=True)
+
     @Slot(str, str, bool, bool, result=str)
     def printPages(self, what, text, actual, markups):
         """`what`: "all", "current", "picked" or "range" (`text`, such as "1-3, 7"). Returns why it cannot be done,
@@ -501,14 +507,17 @@ class PageTools(QObject):
 
     # --- staying on the same pages while pages come and go ---
     def snapshot(self):
-        return [state[3][0] for state in self.b.view.state], set(self._picked())
+        tab = self.b._current
+        return [state[3][0] for state in self.b.view.state], set(self._picked()), tab.anchor if tab else 0
 
     def follow(self, before):
         """After a step that changed the pages: pick the same pages again, wherever they are now."""
-        old, picked = before
+        old, picked, anchor = before
+        new = [state[3][0] for state in self.b.view.state]
+        if anchor < len(old) and old[anchor] in new:
+            self.b._current.anchor = new.index(old[anchor])
         if not picked:
             return
-        new = [state[3][0] for state in self.b.view.state]
         if set(new) <= set(old) or set(new) >= set(old):        # the pages kept their numbers in the file
             gone = {old[i] for i in picked if i < len(old)}
             kept = {i for i, xref in enumerate(new) if xref in gone}

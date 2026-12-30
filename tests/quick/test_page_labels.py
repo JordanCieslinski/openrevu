@@ -1,14 +1,16 @@
 """Page labels: numbering, naming, and naming in place."""
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 
+from openrevu import page_clip
 from openrevu.core import Document
 from openrevu.quick import page_ops
 
 from conftest import NONE, make_pdf, pump
 from test_page_insert import closed, item
 from test_page_menu import sheet
-from test_page_select import CTRL, SHIFT, click, row, six      # noqa: F401  (a fixture)
+from test_page_select import CTRL, SHIFT, click, names, row, six      # noqa: F401  (a fixture)
 from test_bottombar import named
 
 
@@ -88,3 +90,60 @@ def test_double_click_renames_in_place(six):                    # noqa: F811
     QTest.keyClick(w.root, "x")
     w.key(Qt.Key_Escape)
     assert b.pageLabel(2) == "Roof"
+
+
+@pytest.fixture
+def six_pages(backend, tmp_path):
+    backend.openFile(make_pdf(tmp_path / "six.pdf", pages=6))
+    return backend
+
+
+def test_numbers_stay_right_around_a_named_page(six_pages):
+    b = six_pages
+    plain = ["1", "2", "3", "4", "5", "6"]
+    b.page_tools.rename(0, "Cover")
+    named_ = ["Cover", "2", "3", "4", "5", "6"]
+    b.edit_pages(lambda d: page_ops.delete_pages(d, [2]))
+    assert labels(b) == named_[:5]
+    b.run("undo")
+    assert labels(b) == named_
+    b.edit_pages(lambda d: page_ops.insert_blank(d, 1, 600, 400))
+    assert labels(b) == named_ + ["7"]
+    b.run("undo")
+    assert labels(b) == named_
+    b.edit_pages(lambda d: page_ops.move_pages(d, [0], 3))
+    assert labels(b) == ["1", "2", "3", "Cover", "5", "6"]
+    b.run("undo")
+    b.page_tools.pick({0, 1})
+    b.run("copyPages")
+    b.page_tools.clear()
+    b.page_tools.paste(3)
+    assert labels(b) == ["Cover", "2", "3", "4", "Cover", "6", "7", "8"]
+    b.run("undo")
+    assert labels(b) == named_ and names(b.document) == plain
+
+
+def test_plain_numbers_leave_no_labels_behind(six_pages):
+    b = six_pages
+    b.page_tools.rename(1, "Cover")
+    b.edit_pages(lambda d: page_ops.clear_labels(d, range(6)))
+    assert page_clip._labels(b.document.doc) is None
+    b.edit_pages(lambda d: page_ops.insert_blank(d, 0, 600, 400))
+    assert labels(b) == [str(n) for n in range(1, 8)]
+    b.run("undo")
+    b.run("undo")
+    assert labels(b)[1] == "Cover"
+
+
+def test_a_file_without_labels_is_numbered_into_one_with_them(six_pages, tmp_path):
+    b = six_pages
+    b.page_tools.rename(0, "Cover")
+    source = page_ops.load_source(make_pdf(tmp_path / "two.pdf", pages=2))
+    b.edit_pages(lambda d: page_ops.insert_sources(d, 0, [source]))
+    assert labels(b) == ["Cover", "2", "3", "4", "5", "6", "7", "8"]
+
+
+def test_tools_are_told_why_an_edit_failed(six_pages):
+    with pytest.raises(ValueError, match="at least one page"):
+        six_pages.edit_pages(lambda d: page_ops.delete_pages(d, range(6)), raise_errors=True)
+    assert six_pages.edit_pages(lambda d: page_ops.delete_pages(d, [0]), raise_errors=True) == 1
