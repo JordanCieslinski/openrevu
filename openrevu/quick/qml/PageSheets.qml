@@ -7,6 +7,7 @@ import "."
 Item {
     id: sheets
     readonly property bool busy: remove.visible || blank.visible || insertFiles.visible || secret.visible || labels.visible
+                                  || flat.visible || gray.visible || working.visible || notice.visible
 
     function count(n, word) { return n + " " + word + (n === 1 ? "" : "s") }
 
@@ -76,6 +77,34 @@ Item {
         wrapMode: Text.Wrap
         color: Theme.danger
         font.pixelSize: Theme.noteText
+    }
+    component Tick: AbstractButton {
+        id: tick
+        implicitHeight: Theme.buttonHeight
+        focusPolicy: Qt.TabFocus
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: text
+        Accessible.checkable: true
+        Accessible.checked: checked
+        contentItem: Row {
+            spacing: Theme.gap
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 18
+                height: 18
+                radius: 5
+                color: tick.checked ? Theme.accentFill : Theme.field
+                border.color: tick.checked ? Theme.accentFill : Theme.soft
+                Text { anchors.centerIn: parent; visible: tick.checked; text: "\u2713"; color: Theme.accentInk; font.pixelSize: Theme.noteText }
+                FocusRing { control: tick }
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: tick.text
+                color: Theme.ink
+                font.pixelSize: Theme.bodyText
+            }
+        }
     }
     component Label_: Text {
         anchors.verticalCenter: parent.verticalCenter
@@ -299,13 +328,93 @@ Item {
         ]
     }
 
+    Sheet {
+        id: flat
+        objectName: "flattenSheet"
+        property var about: ({})
+        title: "Flatten markups"
+        message: "They become part of the page; flattened measurements leave the markups list. Undo brings them back, "
+                 + "and nothing is written to the file until you save."
+        onOpened: { flatScope.currentIndex = 0; flatten.forceActiveFocus() }
+        onClosed: backend.pageTools.cancel("flatten")
+        function accept() { backend.pageTools.flatten(flatScope.everything); close() }
+        Scope {
+            id: flatScope
+            objectName: "flattenScope"
+            width: parent.width
+            about: flat.about
+            Keys.onReturnPressed: (e) => { if (popup.visible) e.accepted = false; else flat.accept() }
+            Keys.onEnterPressed: (e) => { if (popup.visible) e.accepted = false; else flat.accept() }
+        }
+        buttons: [
+            TextButton { text: "Cancel"; onClicked: flat.close() },
+            TextButton { id: flatten; objectName: "flattenNow"; text: "Flatten"; primary: true; onClicked: flat.accept() }
+        ]
+    }
+
+    Sheet {
+        id: gray
+        objectName: "graySheet"
+        property var about: ({})
+        property bool markups: true
+        title: "Convert to grayscale"
+        message: "The drawing stays sharp. Undo brings the colour back, and nothing is written to the file until you save."
+        onOpened: { grayScope.currentIndex = 0; markups = true; convert.forceActiveFocus() }
+        onClosed: backend.pageTools.cancel("grayscale")
+        function accept() { backend.pageTools.grayscale(grayScope.everything, markups); close() }
+        Scope {
+            id: grayScope
+            objectName: "grayScope"
+            width: parent.width
+            about: gray.about
+            Keys.onReturnPressed: (e) => { if (popup.visible) e.accepted = false; else gray.accept() }
+            Keys.onEnterPressed: (e) => { if (popup.visible) e.accepted = false; else gray.accept() }
+        }
+        Tick {
+            objectName: "grayMarkups"
+            text: "Convert the markups too"
+            checked: gray.markups
+            onClicked: gray.markups = !gray.markups
+        }
+        buttons: [
+            TextButton { text: "Cancel"; onClicked: gray.close() },
+            TextButton { id: convert; objectName: "convertNow"; text: "Convert"; primary: true; onClicked: gray.accept() }
+        ]
+    }
+
+    Sheet {
+        id: working
+        objectName: "workingSheet"
+        property var about: ({})
+        title: about.title || ""
+        message: "A large drawing can take a while. The window waits until it is done."
+        closePolicy: Popup.NoAutoClose
+        enter: null                     // it has to be there before the work starts
+        BusyIndicator { anchors.horizontalCenter: parent.horizontalCenter; running: working.visible }
+    }
+
+    Sheet {
+        id: notice
+        objectName: "noticeSheet"
+        property var about: ({})
+        title: about.title || ""
+        message: about.message || ""
+        onClosed: backend.pageTools.cancel("notice")
+        buttons: [ TextButton { text: "OK"; primary: true; focus: true; onClicked: notice.close() } ]
+    }
+
     Connections {
         target: backend.pageTools
+        function onFinished(sheet) { if (sheet === "working") working.close() }
         function onFilesWanted(after) { choose.after = after; choose.open() }
         function onAsked(sheet, about) {
             if (sheet === "delete") { remove.about = about; remove.open() }
             else if (sheet === "blank") { blank.about = about; blank.open() }
             else if (sheet === "labels") { labels.about = about; labels.open() }
+            else if (sheet === "flatten") { flat.about = about; flat.open() }
+            else if (sheet === "grayscale") { gray.about = about; gray.open() }
+            else if (sheet === "working") { working.about = about; working.open() }
+            else if (sheet === "notice") { notice.about = about; notice.open() }
             else if (sheet === "insert") { insertFiles.about = about; insertFiles.open() }
             else if (sheet === "sourcePassword") { secret.about = about; secret.open() }
         }

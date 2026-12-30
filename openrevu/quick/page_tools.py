@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Property, QObject, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 
 from openrevu import page_clip
 from openrevu.filesafety import PasswordRequired
@@ -24,6 +24,7 @@ class PageTools(QObject):
     selectionChanged = Signal()
     asked = Signal(str, "QVariantMap")      # a question for the person: which sheet, and what it shows
     filesWanted = Signal(int)               # the window asks which files to insert after this page
+    finished = Signal(str)                  # the sheet that only waits can go
 
     def __init__(self, backend):
         super().__init__(backend)
@@ -115,6 +116,8 @@ class PageTools(QObject):
             self.insertPdf(-1)
         elif command == "pageLabels":
             self.ask("labels", self.pages(), label=self.b.pageLabel(self.pages()[0]))
+        elif command in ("flatten", "grayscale"):
+            self.ask(command, self.pages())
 
     @property
     def waiting(self) -> bool:
@@ -353,6 +356,52 @@ class PageTools(QObject):
         self.b.edit_pages(change, areas={})
         self.b._drain()
         return ""
+
+    # --- what is on the pages ---
+    @Slot(bool)
+    def flatten(self, everything):
+        pages = self._answer("flatten")
+        if not pages:
+            return
+        done = self.b.edit_pages(lambda document: page_ops.flatten(document, None if everything else pages))
+        if done:
+            count, locked = done["markups"], done["locked"]
+            said = f"Flattened {count} markup{'' if count == 1 else 's'}."
+            if locked:
+                said += f" {locked} locked markup{' was' if locked == 1 else 's were'} left alone."
+            self.b.message.emit(said)
+        self.b._drain()
+
+    @Slot(bool, bool)
+    def grayscale(self, everything, include_markups):
+        """Turn pages gray. It can take a while, so say so first and let that be drawn."""
+        pages = self._answer("grayscale")
+        if not pages:
+            return
+        self._ask = "working", None
+        self.asked.emit("working", {"title": "Converting to grayscale…"})
+        tab = self.b._current
+
+        def convert():
+            self._ask = None
+            problem = []
+
+            def change(document):
+                try:
+                    return page_ops.grayscale(document, None if everything else pages, include_markups)
+                except ValueError as error:
+                    problem.append(str(error))
+
+            count = self.b.edit_pages(change) if self.b._current is tab else None
+            self.finished.emit("working")
+            if problem:
+                self.ask("notice", title="Could not convert to grayscale",
+                         message=problem[0][:1].upper() + problem[0][1:])
+                return
+            if count:
+                self.b.message.emit(f"Converted {_pages(count)} to grayscale.")
+            self.b._drain()
+        QTimer.singleShot(100, self, convert)
 
     def _land(self, page, picked):
         """Show `page`, and pick `picked`, after pages were added or taken away."""
