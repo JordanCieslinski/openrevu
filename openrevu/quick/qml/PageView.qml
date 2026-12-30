@@ -203,6 +203,7 @@ Item {
             root.forceActiveFocus()
             if (e.button === Qt.MiddleButton || root.spaceHeld) {
                 panning = true
+                backend.edgeSlide.stop()
                 lastX = e.x
                 lastY = e.y
             } else {

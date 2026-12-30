@@ -348,6 +348,7 @@ ApplicationWindow {
 
     // Undo and redo keep to their own corner, out of the way of the tools.
     Panel {
+        id: undoPanel
         objectName: "history"
         visible: backend.hasDocument
         width: historyRow.width + 10
@@ -436,6 +437,17 @@ ApplicationWindow {
     }
 
     Dialogs { id: dialogs }
+
+    // --- the page slides when the pointer rests near its edge; not under anything that floats over it ---
+    readonly property var floating: [strip, sidebar, toolbar, rightGroup, undoPanel, marks, inspector, search]
+        .filter(i => i.visible).map(i => [i.x, i.y, i.width, i.height])
+    Binding { target: backend.edgeSlide; property: "panels"; value: window.floating }
+    Binding { target: backend.edgeSlide; property: "covered"; value: [pages.leftSpace, pages.topSpace, pages.rightSpace] }
+    Binding {
+        target: backend.edgeSlide
+        property: "blocked"
+        value: dialogs.busy || moreMenu.visible || shareMenu.visible || !window.active
+    }
 
     // --- keys ---
     Shortcut { sequences: ["Escape"]; enabled: !dialogs.busy && !window.typing; onActivated: {

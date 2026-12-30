@@ -18,6 +18,7 @@ from openrevu.scale_setup import PRESETS
 
 from . import editor, grab, images, snapping, textbox
 from .commands import COMMANDS, NEEDS_DOCUMENT
+from .edgeslide import EdgeSlide
 from .models import Rows
 from .render import RenderService
 from .settings import Settings
@@ -146,6 +147,7 @@ class Backend(QObject):
         self._marks_at: dict = {}                       # (tab, page) -> (revision, snapping.MarkupPoints)
         self._cue = None                                # (world x, world y, kind) of what the pointer snapped to
         self._hover = None                              # where the pointer last was, to snap when lines arrive
+        self.slide = EdgeSlide(self)
         saved = self.settings.get("appearance")
         self._appearance = saved if saved in ("system", "light", "dark") else "system"
         self._pending = None            # (tab, then, discard) while the unsaved-changes question is open
@@ -172,6 +174,7 @@ class Backend(QObject):
     markupTotals = Property(QObject, lambda self: self.totals, constant=True)
     tileModel = Property(QObject, lambda self: self.view.tiles, constant=True)
     sheetModel = Property(QObject, lambda self: self.view.sheets, constant=True)
+    edgeSlide = Property(QObject, lambda self: self.slide, constant=True)
     reducedMotion = Property(bool, lambda self: self._reduced_motion(), notify=appearanceChanged)
 
     @staticmethod
@@ -694,6 +697,7 @@ class Backend(QObject):
         self.closeZoomBox()
         self._show_cue(None)
         self._clicks = []
+        self.slide.stop()
         if tool != self._tool:
             self._locked = False
         self._tool = tool
@@ -882,6 +886,7 @@ class Backend(QObject):
 
     @Slot()
     def pointerLeft(self):
+        self.slide.stop()
         self._hover = None
         self._show_cue(None)
 
@@ -1238,6 +1243,7 @@ class Backend(QObject):
                 self._lift(drag["page"])
             elif drag["kind"] == "textbox" and drag["handle"] in textbox.CORNERS:
                 self.view.set_floating(drag["page"], {drag["xref"]})       # stretched as the corner is pulled
+        self.slide.pointer(x, y)                    # after the drag above is known to be one
         if drag and drag["kind"] == "pan":
             self.view.scroll_by(drag["last"][0] - x, drag["last"][1] - y)
             drag["last"] = (x, y)
