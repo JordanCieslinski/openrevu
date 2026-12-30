@@ -31,7 +31,7 @@ QtObject {
     readonly property color marquee: "#1a0a6cff"
     readonly property color textSelection: "#520a6cff"
     // the zoom box lies on the drawing, which is white in both appearances
-    readonly property color zoomFill: dark ? "#4d3f7fd8" : "#b3d5eaf5"
+    readonly property color zoomFill: dark ? "#333f7fd8" : "#241394bf"    // faint: the drawing shows through
     readonly property color zoomInk: dark ? "#1f56c4" : "#0f2a70"
     readonly property color zoomGlyph: "#ffffff"
     readonly property color snap: "#d1006c"        // unlike the accent and the markups, on white paper

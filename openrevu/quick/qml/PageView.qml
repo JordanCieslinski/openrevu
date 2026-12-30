@@ -293,7 +293,7 @@ Item {
             }
             onDoubleClicked: {}         // or it would reach the drawing underneath
         }
-        // on the point itself, also when the box had to be moved to stay in view
+        // on the point itself as far as the buttons allow, also when the box had to be moved to stay in view
         Item {
             x: Math.max(38, Math.min(zoomBox.width - 38, zoomBox.atX - zoomBox.x))
             y: Math.max(80, Math.min(zoomBox.height - 80, zoomBox.atY - zoomBox.y))

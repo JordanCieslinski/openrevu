@@ -3,7 +3,8 @@ import math
 
 import pymupdf as fitz
 import pytest
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 
 from openrevu.core import Document
@@ -325,3 +326,54 @@ def test_the_cue_in_the_window(window, tmp_path):
     assert not b.snapping and not cue.property("visible")
     w.key(Qt.Key_F8)
     assert b.snapping
+
+
+def test_the_cue_goes_when_the_page_moves_under_the_pointer(snappy):
+    b = snappy
+    b.setTool("length")
+    ready(b)
+    b.view.set_zoom(3.0)
+    corner = seen(b, 100, 100)
+    b.view.go_to(0, (*corner, *corner))
+    for move in (lambda: b.view.scroll_by(0, 40), lambda: b.view.zoom_at(1.5, 500, 400)):
+        assert hover(b, corner, (3, 3))["kind"] == "end"
+        move()
+        assert not b.snapCue["kind"]
+
+
+@pytest.mark.parametrize("away", [8.5, 3])
+def test_a_click_that_snaps_to_the_first_point_closes_the_shape(snappy, away):
+    b, hand = snappy, Hand(snappy)
+    b.setTool("area")
+    ready(b)
+    corners = [seen(b, *p) for p in ((100, 100), (300, 100), (300, 220))]
+    for p in corners:
+        hand.click(p)
+    x, y = hand.at(corners[0])
+    b.press(x - away, y, 0)
+    b.release(x - away, y)
+    (m,) = b.document.markups()
+    assert len(m.points()) == 3
+
+
+def test_real_clicks_in_the_window_land_on_the_corners_and_alt_gets_through(window, tmp_path):
+    w, b = window, window.backend
+    b.run("snap")                                       # the fixture turns it off
+    b.openFile(drawing(tmp_path / "lines.pdf"))
+    w.settle()
+    w.key(Qt.Key_M)
+    ready(b)
+    w.settle()
+    corners = [(100, 100), (300, 100)]
+    for p in corners:
+        QTest.mouseMove(w.root, w.point(p) + QPoint(5, 5))
+        w.click(w.point(p) + QPoint(5, 5))
+    (m,) = b.document.markups()
+    assert [c for p in m.points() for c in p] == pytest.approx([100, 100, 300, 100], abs=1e-3)
+    at = QPointF(w.point((100, 220)) + QPoint(5, 5))
+    for held, kind in ((Qt.NoModifier, "end"), (Qt.AltModifier, ""), (Qt.NoModifier, "end")):
+        QCoreApplication.sendEvent(w.root, QMouseEvent(QEvent.MouseMove, at, w.root.mapToGlobal(at), Qt.NoButton,
+                                                       Qt.NoButton, held))
+        at += QPointF(1, 0)
+        w.settle(2)
+        assert b.snapCue["kind"] == kind, held

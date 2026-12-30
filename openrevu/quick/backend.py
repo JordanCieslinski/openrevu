@@ -497,7 +497,7 @@ class Backend(QObject):
             return
         self._finish_typing()
         tab = self._current
-        order = self._selection_order()
+        order, placed = self._selection_order(), self.selectionPlaced
         try:
             self.document.save(path, force=force)
         except FileChangedError as error:
@@ -509,6 +509,7 @@ class Backend(QObject):
             return
         self._current.source = ""
         self._restore_selection(order)                  # saving renumbers the objects in the file
+        self._placed = list(self._selection) if placed else []
         self._update_selection()
         self._refresh_marks()
         self.stateChanged.emit()
@@ -844,7 +845,7 @@ class Backend(QObject):
         if self._tool != "pan":
             self._clicks = []
         if self._tool == "pan":
-            before = list(self._selection)
+            before = list(self._selection), list(self._placed)
             held = not shift and self._press_handle(x, y)
             self._clicks = [*self._clicks[-1:], (x, y, self.view.to_world(x, y), before, held)]
             if not held:
@@ -1075,6 +1076,12 @@ class Backend(QObject):
         if self._snaps_here():
             point = self._snap(pno, point, modifiers)
             self._pointer = (x, y, point)
+            # a corner reaches further than the first point does: landing on that point closes the shape too
+            if (tool in editor.CLICK_TOOLS and self._draft and len(self._draft[1]) >= 3
+                    and math.dist(point, self._draft[1][0]) <= 1 / self.view.zoom):
+                self._show_cue(None)
+                self._finish()
+                return
         if tool in ("count", "note"):
             self._draft = (pno, [point])
             if tool == "count":
@@ -1298,9 +1305,9 @@ class Backend(QObject):
         # not a double-click that began with another tool, closed something or took hold of a handle
         if len(clicks) < 2 or clicks[0][4] or math.hypot(clicks[0][0] - x, clicks[0][1] - y) > GRAB:
             return
-        _, _, world, selection, _ = clicks[0]           # the first click may have selected and moved the page
+        _, _, world, (selection, placed), _ = clicks[0]         # the first click may have selected and moved the page
         if self._selection != selection:
-            self._selection = selection
+            self._selection, self._placed = selection, placed
             self._update_selection()
         self.view.set_reserve(0)
         self.view.set_headroom(0)
@@ -1324,6 +1331,8 @@ class Backend(QObject):
 
     def _view_moved(self):
         """The zoom box goes when its point has been scrolled out of sight."""
+        if not self._drag:                  # the page moved under a still pointer: the cue is no longer under it
+            self._show_cue(None)
         if self._zoom_box and not self.view.on_screen(*self._zoom_box):
             self.closeZoomBox()
 

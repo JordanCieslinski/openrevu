@@ -270,3 +270,12 @@ def test_placing_text_in_the_window(window):
     assert b.tool == "pan" and b.selectionPlaced and b.overlay["handles"]
     assert (view.sx, view.sy) == place_                 # the page did not jump
     assert w.root.findChild(QObject, "inspector").property("visible")
+
+
+def test_saving_keeps_what_was_just_placed(opened, tmp_path):
+    opened.setTool("cloud")
+    Hand(opened).drag((100, 100), (400, 200))
+    opened.saveAs(str(tmp_path / "saved.pdf"))
+    assert opened.selection["one"] and opened.selectionPlaced
+    double(opened, 900, 700)                            # the first click deselects, the box puts it back
+    assert opened.zoomBox["active"] and opened.selectionPlaced
