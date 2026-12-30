@@ -28,12 +28,14 @@ class RenderService(QObject):
     found = Signal(int, list)
     searched = Signal(int)
     text = Signal(int, list)                   # page, its lines of text
+    snapped = Signal(object, int, int, object)         # document key, page, rotation, its lines packed
     _message = Signal(int, object)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, slot_size=SLOT_SIZE):
         super().__init__(parent)
         self._message.connect(self._receive)
-        self._shm = SharedMemory(create=True, size=SLOTS * SLOT_SIZE)
+        self._slot = slot_size
+        self._shm = SharedMemory(create=True, size=SLOTS * slot_size)
         self._process, self._out = None, None
         self._epoch = 0
         self._gen = 0
@@ -41,6 +43,7 @@ class RenderService(QObject):
         self._held: OrderedDict = OrderedDict()      # keys open in the render process, oldest first
         self._jobs: dict = {}            # key -> (pno, scale, clip), in the order to be sent
         self._texts: set = set()         # pages whose text has been asked for
+        self._snaps: set = set()         # (page, rotation) whose lines have been asked for
         self._flying: dict = {}          # ident -> (key, slot, generation of the document)
         self._ident = 0
         self._restarts = 0
@@ -54,7 +57,7 @@ class RenderService(QObject):
         requests_in, requests_out = context.Pipe(duplex=False)
         replies_in, replies_out = context.Pipe(duplex=False)
         self._process = context.Process(target=worker.run, daemon=True, name="openrevu-render",
-                                        args=(requests_in, replies_out, self._shm.name, SLOT_SIZE))
+                                        args=(requests_in, replies_out, self._shm.name, self._slot))
         self._process.start()
         requests_in.close()
         replies_out.close()
@@ -104,6 +107,7 @@ class RenderService(QObject):
         self._source = (key, data, password)
         self._jobs.clear()
         self._texts.clear()
+        self._snaps.clear()
         self._send_open()
 
     def _send_open(self):
@@ -121,6 +125,8 @@ class RenderService(QObject):
             self._source = None
             self._gen += 1
             self._jobs.clear()
+            self._texts.clear()
+            self._snaps.clear()
         if self._held.pop(key, None):
             self._out.put(("drop", key))
 
@@ -138,7 +144,7 @@ class RenderService(QObject):
 
     @property
     def shared_bytes(self) -> int:
-        return SLOTS * SLOT_SIZE
+        return SLOTS * self._slot
 
     def cancel(self):
         self._jobs.clear()
@@ -148,6 +154,17 @@ class RenderService(QObject):
         if pno not in self._texts:
             self._texts.add(pno)
             self._out.put(("text", self._gen, pno))
+
+    @property
+    def key(self):
+        """The document shown to the process, or None."""
+        return self._source and self._source[0]
+
+    def want_snap(self, pno: int, rotation: int):
+        """Ask for the lines of a page; they arrive through `snapped`."""
+        if (pno, rotation) not in self._snaps:
+            self._snaps.add((pno, rotation))
+            self._out.put(("snap", self._gen, pno, rotation))
 
     def search(self, ident: int, query: str):
         self._out.put(("search", ident, self._gen, query))
@@ -179,7 +196,7 @@ class RenderService(QObject):
                 self.idle.emit()
             elif kind == "done":
                 width, height, x, y = msg[2:]
-                start = slot * SLOT_SIZE
+                start = slot * self._slot
                 data = bytes(self._shm.buf[start:start + width * height * 3])
                 self._pump()
                 self.rendered.emit(key, data, width, height, x, y)
@@ -191,6 +208,11 @@ class RenderService(QObject):
             if gen == self._gen:
                 self._texts.discard(pno)
                 self.text.emit(pno, lines)
+        elif kind == "snap":
+            gen, pno, rotation, data = msg[1:]
+            if gen == self._gen:
+                self._snaps.discard((pno, rotation))
+                self.snapped.emit(self.key, pno, rotation, data)
         elif kind == "found":
             self.found.emit(msg[1], msg[2])
         elif kind == "searched":
@@ -208,10 +230,12 @@ class RenderService(QObject):
             self._send_open()
             for pno in self._texts:
                 self._out.put(("text", self._gen, pno))
+            for pno, rotation in self._snaps:
+                self._out.put(("snap", self._gen, pno, rotation))
         for key in lost:
             self.failed.emit(key, "the render process stopped", True)
 
-    def shutdown(self):
+    def shutdown(self, wait=1.5):
         if self._closed:
             return
         self._closed = True
@@ -219,7 +243,7 @@ class RenderService(QObject):
         atexit.unregister(self.shutdown)
         if self._process:
             self._out.put(("quit",))
-            self._process.join(1.5)
+            self._process.join(wait)
             if self._process.is_alive():
                 self._process.kill()
                 self._process.join(1.5)

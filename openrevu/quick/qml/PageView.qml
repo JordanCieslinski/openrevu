@@ -152,6 +152,37 @@ Item {
                 border.width: 1.5 / root.view.zoom
             }
         }
+        // What the pointer snapped to, the same size at any zoom. The shape says what kind of point it is.
+        Item {
+            id: cue
+            objectName: "snapCue"
+            readonly property var at: backend.snapCue
+            z: 13
+            visible: at.kind !== ""
+            x: at.x
+            y: at.y
+            scale: 1 / root.view.zoom
+            transformOrigin: Item.TopLeft
+            readonly property string mark: at.kind === "end" ? "M -6 -6 H 6 V 6 H -6 Z"
+                : at.kind === "mid" ? "M 0 -7 L 7 6 H -7 Z"
+                : at.kind === "cross" ? "M -6 -6 L 6 6 M 6 -6 L -6 6"
+                : "M -4 0 A 4 4 0 1 0 4 0 A 4 4 0 1 0 -4 0 M -10 0 H -4 M 4 0 H 10"
+            Shape {
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {                         // a light edge, so that it shows on black lines
+                    strokeColor: Theme.paper
+                    strokeWidth: 4.5
+                    fillColor: "transparent"
+                    PathSvg { path: cue.mark }
+                }
+                ShapePath {
+                    strokeColor: Theme.snap
+                    strokeWidth: 2
+                    fillColor: "transparent"
+                    PathSvg { path: cue.mark }
+                }
+            }
+        }
     }
 
     MouseArea {
@@ -183,9 +214,10 @@ Item {
                 lastX = e.x
                 lastY = e.y
             } else {
-                backend.pointerMoved(e.x, e.y)
+                backend.pointerMoved(e.x, e.y, e.modifiers)
             }
         }
+        onExited: backend.pointerLeft()
         onReleased: (e) => {
             zooming = false
             if (panning)
@@ -263,8 +295,8 @@ Item {
         }
         // on the point itself, also when the box had to be moved to stay in view
         Item {
-            x: Math.max(24, Math.min(zoomBox.width - 24, zoomBox.atX - zoomBox.x))
-            y: Math.max(72, Math.min(zoomBox.height - 72, zoomBox.atY - zoomBox.y))
+            x: Math.max(38, Math.min(zoomBox.width - 38, zoomBox.atX - zoomBox.x))
+            y: Math.max(80, Math.min(zoomBox.height - 80, zoomBox.atY - zoomBox.y))
             Repeater {
                 model: [[-36, -2, 24, 4], [12, -2, 24, 4], [-2, -36, 4, 24], [-2, 12, 4, 24]]
                 delegate: Rectangle {

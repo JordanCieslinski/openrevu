@@ -9,7 +9,8 @@ import math
 
 import numpy as np
 
-from openrevu import turn
+from openrevu import markup_meta, turn
+from openrevu.core import PARENT_KEY, Markup, _xget
 from openrevu.geometry import SnapIndex
 
 CELL = 48                # points, as SnapIndex buckets them
@@ -20,15 +21,15 @@ TIE = 0.15               # of the radius: how much nearer a crossing must be to 
 def pack(page) -> tuple:
     """The line segments of a page, as bytes: (segments, long ones, cell keys, cell ends, cell members)."""
     index = SnapIndex(page)
-    number: dict = {}                       # a segment is one tuple, listed by every cell it passes
+    number: dict = {}                       # a segment is listed by every cell it passes, and stored once
     segments: list = []
 
     def numbers(items):
         out = []
         for s in items:
-            n = number.get(id(s))
+            n = number.get(s)
             if n is None:
-                n = number[id(s)] = len(segments)
+                n = number[s] = len(segments)
                 segments.append((*s[0], *s[1]))
             out.append(n)
         return out
@@ -116,14 +117,22 @@ class PageSnap:
         return (line[1], "line") if line else None
 
 
+def _bounds(points):
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def vertex_bounds(m):
+    """(x0, y0, x1, y1) around the points of a shape made of them, or None. Resizing one stretches these."""
+    return _bounds(m.points()) if m.kind in ("PolyLine", "Line", "Polygon") else None
+
+
 def base_rect(m):
     """(x0, y0, x1, y1) of what a rectangle-like markup draws: its annotation box is larger."""
     if m.kind in ("PolyLine", "Line", "Polygon"):
         pts = m.points()
-        if m.subject == "Cloud":
-            pts = pts[::6]                          # every sixth point of a cloud lies on its rectangle
-        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-        return min(xs), min(ys), max(xs), max(ys)
+        # every sixth point of a cloud lies on its rectangle, the others bulge out
+        return _bounds(pts[::6] if m.subject == "Cloud" else pts)
     r = m.rect
     if m.kind in ("Square", "Circle"):
         left, top, right, bottom = m._rd()
@@ -148,20 +157,44 @@ def _corners(m):
 
 
 class MarkupPoints:
-    """The corners, ends and vertices of the markups of one page."""
+    """The corners, ends and vertices of the markups of one page. Working them out is slow, so a markup's are only
+    read once the pointer is inside its box."""
 
-    def __init__(self, markups):
-        xrefs, points = [], []
-        for m in markups:
+    def __init__(self, doc, pno):
+        self.doc, self.pno = doc, pno
+        self.page = doc._page(pno)
+        turned = self.page.rotation_matrix
+        xrefs, boxes = [], []
+        for a in markup_meta.page_annots(self.page):
+            xrefs.append(a.xref)
+            boxes.append(tuple(a.rect * turned))
+        self.xrefs = xrefs
+        self.boxes = np.asarray(boxes, np.float64).reshape(-1, 4)
+        self.points: dict = {}                      # xref -> (n, 2) array
+
+    def _read(self, xref):
+        a = self.page.load_annot(xref)
+        points = []
+        if not (a.type[1] in ("Popup", "Link", "Widget") or _xget(self.doc.doc, xref, PARENT_KEY)
+                or _xget(self.doc.doc, xref, "IRT")):           # labels and replies are not shapes
             try:
-                found = _corners(m)
+                points = _corners(Markup(a, self.pno, self.page, self.doc))
             except (ValueError, RuntimeError):      # a damaged markup from another program
-                continue
-            points += found
-            xrefs += [m.xref] * len(found)
-        self.xrefs = np.asarray(xrefs, np.int64)
-        self.points = np.asarray(points, np.float64).reshape(-1, 2)
+                pass
+        return np.asarray(points, np.float64).reshape(-1, 2)
 
     def nearest(self, pt, radius, excluded=0):
         """(distance, point) or None; `excluded` is the markup being dragged."""
-        return _nearest(self.points[self.xrefs != excluded], pt, radius)
+        x, y = pt
+        box = self.boxes
+        inside = ((box[:, 0] - radius <= x) & (x <= box[:, 2] + radius)
+                  & (box[:, 1] - radius <= y) & (y <= box[:, 3] + radius))
+        near = []
+        for i in np.flatnonzero(inside):
+            xref = self.xrefs[i]
+            if xref == excluded:
+                continue
+            if xref not in self.points:
+                self.points[xref] = self._read(xref)
+            near.append(self.points[xref])
+        return _nearest(np.concatenate(near), pt, radius) if near else None

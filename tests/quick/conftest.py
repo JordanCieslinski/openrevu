@@ -103,6 +103,7 @@ class Hand:
 def backend():
     from openrevu.quick.backend import Backend
     b = Backend()
+    b.run("snap")                       # off: points go where the test puts them (test_snap.py turns it on)
     b.view.set_viewport(1000, 800, 1.0)
     yield b
     b.shutdown()
@@ -176,6 +177,7 @@ def window(tmp_path):
     printed = []
     qInstallMessageHandler(lambda kind, context, text: printed.append(text))
     engine, backend, warnings = create()
+    backend.run("snap")
     root = engine.rootObjects()[0]
     root.setWidth(1200)
     root.setHeight(800)

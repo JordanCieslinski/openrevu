@@ -65,6 +65,16 @@ class Renderer:
         return pix
 
 
+def snap_lines(doc, pno, rotation):
+    """The lines of a page for snapping, the page turned as the interface shows it."""
+    from .snapping import pack
+    # get_drawings reads annotations too: markups are snapped to from the live document, and may be gone by now
+    doc.xref_set_key(doc.page_xref(pno), "Annots", "null")
+    page = doc[pno]
+    page.set_rotation(rotation)
+    return pack(page)
+
+
 def text_lines(page):
     """The text of a page for selecting: [(direction, [(character, box)])] in reading order, visual coordinates."""
     from openrevu.textsearch import _page_text
@@ -153,6 +163,14 @@ def run(requests, replies, shm_name, slot_size):
                         except Exception:                 # a damaged page has no text to select
                             lines = []
                         replies.send(("text", gen, pno, lines))
+                elif kind == "snap":                   # only the helper that does no drawing gets these
+                    gen, pno, rotation = msg[1:]
+                    if gen == renderer.gen:
+                        try:
+                            data = snap_lines(renderer.doc, pno, rotation)
+                        except Exception:                 # a damaged page has nothing to snap to
+                            data = (b"",) * 5
+                        replies.send(("snap", gen, pno, rotation, data))
                 elif kind == "search":
                     ident, gen, query = msg[1:]
                     search = Search(renderer, ident, query) if gen == renderer.gen and query else None

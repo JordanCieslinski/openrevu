@@ -16,9 +16,10 @@ from openrevu.core import Document, Scale, parse_length
 from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
 
-from . import editor, images, textbox
+from . import editor, images, snapping, textbox
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .models import Rows
+from .render import RenderService
 from .settings import Settings
 from .textselect import PageText
 from .view import PageView
@@ -27,6 +28,9 @@ SLOP = 4          # screen pixels before a press becomes a drag
 GRAB = 8          # screen pixels around a handle or point
 ZOOM_DRAG = 100   # screen pixels up or down that double or halve the zoom
 ZOOM_STEP = 1.25  # one click of + or - on the zoom box
+SNAP = 9          # screen pixels within which a corner or a crossing takes the pointer
+SNAP_LINE = 6     # and a line
+SNAP_PAGES = 8    # pages whose lines are kept
 TEXT_PAGES = 30   # pages whose text is kept for selecting
 NO_TEXT = "No selectable text on this page"
 
@@ -43,6 +47,7 @@ class Tab:
 
     def __init__(self, ident, document, password=None, source=""):
         self.id, self.document, self.password = ident, document, password
+        self.pages = document.page_count        # as in the bytes it was opened from
         self.source = source            # the picture it was made from, until it has been saved as a PDF
         self.selection: list = []
         self.text = None                # what is selected of the page text
@@ -74,6 +79,8 @@ class Backend(QObject):
     overlayChanged = Signal()
     textChanged = Signal()
     zoomBoxChanged = Signal()
+    cueChanged = Signal()
+    snappingChanged = Signal()
     appearanceChanged = Signal()
     markupsChanged = Signal()
     message = Signal(str)
@@ -124,6 +131,12 @@ class Backend(QObject):
         self._overlay: dict = {}
         self._text: dict = {"active": False}
         self.settings = Settings()
+        self._snapping = self.settings.get("snap", True) is not False
+        self._snapper = None                            # the helper that reads lines, started when first wanted
+        self._lines: OrderedDict = OrderedDict()        # (tab, page, rotation) -> snapping.PageSnap
+        self._marks_at: dict = {}                       # (tab, page) -> (revision, snapping.MarkupPoints)
+        self._cue = None                                # (world x, world y, kind) of what the pointer snapped to
+        self._hover = None                              # where the pointer last was, to snap when lines arrive
         saved = self.settings.get("appearance")
         self._appearance = saved if saved in ("system", "light", "dark") else "system"
         self._pending = None            # (tab, then, discard) while the unsaved-changes question is open
@@ -167,6 +180,7 @@ class Backend(QObject):
     pageCount = Property(int, lambda self: len(self.view.pages), notify=stateChanged)
     tool = Property(str, lambda self: self._tool, notify=toolChanged)
     toolLocked = Property(bool, lambda self: self._locked, notify=toolChanged)
+    snapping = Property(bool, lambda self: self._snapping, notify=snappingChanged)
     # just placed: the window must not move the page to show it beside the inspector
     selectionPlaced = Property(bool, lambda self: bool(self._placed) and self._selection == self._placed,
                                notify=selectionChanged)
@@ -253,7 +267,8 @@ class Backend(QObject):
         self.commitText(self._text.get("text", ""))
         self._cancel_drag()
         self.closeZoomBox()
-        self._calibration = self._pointer = None
+        self._show_cue(None)
+        self._calibration = self._pointer = self._hover = None
         self._current.selection, self._selection = self._selection, []
         self._current.text, self._tsel = self._tsel, None
         self._clicks, self._double = [], None
@@ -266,6 +281,7 @@ class Backend(QObject):
             self._activate(others[min(index, len(others) - 1)] if others else None)
         self._tabs.remove(tab)
         self.view.forget(tab.id)
+        self._drop_lines(tab.id)
         for key in [k for k in self._page_texts if k[0] == tab.id]:
             del self._page_texts[key]
         tab.close()
@@ -592,6 +608,8 @@ class Backend(QObject):
             view.set_zoom(view.zoom / 1.25)
         elif command == "actualSize":
             view.set_zoom(1.0)
+        elif command == "snap":
+            self._toggle_snapping()
         elif command == "scale":
             self._calibration = None
             self.scaleRequested.emit("")
@@ -607,6 +625,7 @@ class Backend(QObject):
         self.commitText(self._text.get("text", ""))
         self._cancel_drag()
         self.closeZoomBox()
+        self._show_cue(None)
         self._clicks = []
         if tool != self._tool:
             self._locked = False
@@ -618,6 +637,8 @@ class Backend(QObject):
             self._want_text(self.view.currentPage)
         self.toolChanged.emit()
         self._update_selection()                        # which handles show depends on the tool
+        if tool in editor.SNAPPING:
+            self._want_lines(self.view.currentPage)
 
     @Slot(str)
     def lockTool(self, tool):
@@ -674,6 +695,129 @@ class Backend(QObject):
         self.settings.set("default/" + kind, editor.defaults_of(m))
         self.message.emit(f"New {'text box' if kind == 'text' else kind} markups will look like this one.")
 
+    # --- snapping ---
+    def _toggle_snapping(self):
+        self._snapping = not self._snapping
+        self.settings.set("snap", self._snapping)
+        self._show_cue(None)
+        if self._snapping and (self._tool in editor.SNAPPING or self._handle_kind in ("box", "points")):
+            self._want_lines(self.view.currentPage)
+        self.snappingChanged.emit()
+        self.message.emit("Snapping on" if self._snapping else "Snapping off")
+
+    def _line_key(self, pno):
+        return self._current.id, pno, self.document._page(pno).rotation
+
+    def _want_lines(self, pno):
+        """Have the helper read the lines of a page, unless they are here already."""
+        if not (self._snapping and self._current and 0 <= pno < len(self.view.pages)):
+            return
+        key = self._line_key(pno)
+        if key in self._lines:
+            self._lines.move_to_end(key)
+            return
+        if self._snapper is None:
+            self._snapper = RenderService(self, slot_size=1024)         # it draws nothing
+            self._snapper.snapped.connect(self._lines_arrived)
+        tab = self._current
+        if self._snapper.key != tab.id:
+            def data():                     # saving it out takes a while, so only when the pages have changed
+                doc = tab.document.doc
+                if doc.stream is not None and doc.page_count == tab.pages:
+                    return bytes(doc.stream)
+                return doc.tobytes()
+            self._snapper.open(tab.id, data, tab.password)
+        self._snapper.want_snap(pno, key[2])
+
+    def _lines_arrived(self, tab, pno, rotation, data):
+        self._lines[tab, pno, rotation] = snapping.PageSnap(data)
+        while len(self._lines) > SNAP_PAGES:
+            self._lines.popitem(last=False)
+        if self._hover:                             # the pointer is waiting on this page: snap it now
+            self.pointerMoved(*self._hover)
+
+    def _drop_lines(self, tab):
+        for store in (self._lines, self._marks_at):
+            for key in [k for k in store if k[0] == tab]:
+                del store[key]
+        if self._snapper:
+            self._snapper.forget(tab)
+
+    def _markup_points(self, pno):
+        key = self._current.id, pno
+        stamp = self.document.revision, self.document.generation
+        held = self._marks_at.get(key)
+        if not held or held[0] != stamp:
+            held = self._marks_at[key] = stamp, snapping.MarkupPoints(self.document, pno)
+        return held[1]
+
+    def _snap(self, pno, point, modifiers, dragged=0):
+        """Where a point put at `point` goes: what it snaps to, or `point` itself. Shows the cue. `dragged` is the
+        markup being reshaped, which cannot snap to itself."""
+        if not self._snapping or modifiers & Qt.AltModifier.value:
+            self._show_cue(None)
+            return point
+        self._want_lines(pno)
+        radius = SNAP / self.view.zoom
+        lines = self._lines.get(self._line_key(pno))
+        found = lines.nearest(point, radius, SNAP_LINE / self.view.zoom) if lines else None
+        mark = self._markup_points(pno).nearest(point, radius, dragged)
+        if mark and (not found or found[1] in ("mid", "line") or mark[0] < math.dist(point, found[0])):
+            found = mark[1], "end"
+        width, height = self.view.pages[pno][2:]
+        if not found or not (-0.01 <= found[0][0] <= width + 0.01 and -0.01 <= found[0][1] <= height + 0.01):
+            self._show_cue(None)
+            return point
+        self._show_cue((*self.view.page_to_world(pno, found[0]), found[1]))
+        return found[0]
+
+    def _snaps_here(self):
+        """Whether the point under the pointer is one the current tool places."""
+        if self._tool not in editor.SNAPPING or self._text.get("active"):
+            return False
+        return self._tool != "callout" or not self._draft            # its tip, not its box
+
+    def _snap_handle(self, drag, point, modifiers):
+        """Where the pointer counts as being while a handle is dragged, so that what the handle moves lands on
+        what it snapped to, however far off centre it was taken hold of."""
+        gx, gy = drag["from"]
+        if drag["kind"] == "points":
+            hx, hy = drag["points"][drag["handle"]]
+            wanted = self._snap(drag["page"], (hx + point[0] - gx, hy + point[1] - gy), modifiers, drag["xref"])
+            if not self._cue:
+                return point
+            return gx + wanted[0] - hx, gy + wanted[1] - hy
+        # A box handle sits on the annotation's box; what is drawn lies a little inside it.
+        fx, fy = editor.HANDLES[drag["handle"]]
+        inner, frame = drag["inner"], drag["frame"]
+        hx, hy = inner[0] + fx * (inner[2] - inner[0]), inner[1] + fy * (inner[3] - inner[1])
+        wanted = self._snap(drag["page"], (hx + point[0] - gx, hy + point[1] - gy), modifiers, drag["xref"])
+        if not self._cue:
+            return point
+        move = [wanted[0] - hx, wanted[1] - hy]
+        for axis, f in enumerate((fx, fy)):
+            if frame and f != .5:                   # its points are stretched, so the gap to them is too
+                edge, other = (frame[axis], frame[axis + 2]) if f == 0 else (frame[axis + 2], frame[axis])
+                drawn = inner[axis] if f == 0 else inner[axis + 2]
+                if abs(drawn - other) > 1e-6:
+                    move[axis] *= (edge - other) / (drawn - other)
+        return gx + move[0], gy + move[1]
+
+    def _show_cue(self, cue):
+        if cue != self._cue:
+            self._cue = cue
+            self.cueChanged.emit()
+
+    @Property("QVariantMap", notify=cueChanged)
+    def snapCue(self):
+        x, y, kind = self._cue or (0.0, 0.0, "")
+        return {"x": float(x), "y": float(y), "kind": kind}
+
+    @Slot()
+    def pointerLeft(self):
+        self._hover = None
+        self._show_cue(None)
+
     # --- the pointer, in viewport coordinates ---
     def _tol(self):
         return 6 / max(self.view.zoom, 0.01)
@@ -696,6 +840,7 @@ class Backend(QObject):
             self._clicks, self._drag = [], None
             return
         shift = bool(modifiers & Qt.ShiftModifier.value)
+        self._hover = (x, y, modifiers)
         if self._tool != "pan":
             self._clicks = []
         if self._tool == "pan":
@@ -709,7 +854,7 @@ class Backend(QObject):
         elif self._tool == "select":
             self._press_select(x, y, shift)
         else:
-            self._press_tool(x, y)
+            self._press_tool(x, y, modifiers)
         self._build_overlay()
 
     def _press_handle(self, x, y):
@@ -726,6 +871,12 @@ class Backend(QObject):
                               "from": self._point(x, y, pno)[1], "rect": tuple(m.rect),
                               "points": m.points() if self._handle_kind == "points" else [], "moved": False,
                               "screen": (x, y), "closed": m.kind == "Polygon"}
+                if self._handle_kind == "box":
+                    # pen strokes and text boxes are not snapped
+                    self._drag["snaps"] = m.kind not in ("Ink", "FreeText")
+                    if self._drag["snaps"]:
+                        self._drag["inner"] = snapping.base_rect(m)
+                        self._drag["frame"] = snapping.vertex_bounds(m)
                 return True
         return False
 
@@ -784,6 +935,9 @@ class Backend(QObject):
             del self._page_texts[key]
         self._tsel = None
         self.closeZoomBox()
+        self._show_cue(None)
+        if self._current:
+            self._drop_lines(self._current.id)
 
     # --- page text ---
     def _page_text(self, pno):
@@ -904,13 +1058,23 @@ class Backend(QObject):
         return textbox.drag(drag["rect"], drag["handle"], *editor.HANDLES[drag["handle"]], dx, dy, drag["size"],
                             drag["pad"], drag["font"], drag["text"], drag["turned"])
 
-    def _press_tool(self, x, y):
+    def _press_tool(self, x, y, modifiers=0):
         tool = self._tool
         pno = self._draft[0] if self._draft else None
         where = self._point(x, y, pno)
         if where is None:
             return
         pno, point = where
+        if tool in editor.CLICK_TOOLS and self._draft and len(self._draft[1]) >= 3:
+            # on the pointer itself: snapping must not move a click away from the first point
+            sx, sy = self.view.page_to_screen(pno, self._draft[1][0])
+            if math.hypot(sx - x, sy - y) <= GRAB:
+                self._show_cue(None)
+                self._finish()
+                return
+        if self._snaps_here():
+            point = self._snap(pno, point, modifiers)
+            self._pointer = (x, y, point)
         if tool in ("count", "note"):
             self._draft = (pno, [point])
             if tool == "count":
@@ -919,11 +1083,6 @@ class Backend(QObject):
                 self._edit_text(pno, (point[0], point[1], point[0] + 180, point[1] + 48), "", create="note")
         elif tool in editor.CLICK_TOOLS:
             points = list(self._draft[1]) if self._draft else []
-            if len(points) >= 3:
-                sx, sy = self.view.page_to_screen(pno, points[0])
-                if math.hypot(sx - x, sy - y) <= GRAB:
-                    self._finish()
-                    return
             if not points or math.dist(points[-1], point) > 1 / self.view.zoom:
                 points.append(point)
             self._draft = (pno, points)
@@ -940,9 +1099,11 @@ class Backend(QObject):
             self._drag = {"kind": "draw", "screen": (x, y), "moved": False}
 
     @Slot(float, float)
-    def pointerMoved(self, x, y):
+    @Slot(float, float, int)
+    def pointerMoved(self, x, y, modifiers=0):
         if not self.document:
             return
+        self._hover = (x, y, modifiers)
         drag = self._drag
         if drag and not drag["moved"]:
             sx, sy = drag["screen"]
@@ -972,8 +1133,15 @@ class Backend(QObject):
         pno = drag["page"] if drag and "page" in drag else self._draft[0] if self._draft else None
         where = self._point(x, y, pno)
         if where is None:
+            self._show_cue(None)                    # between pages
             return
-        point = where[1]
+        pno, point = where
+        if drag and (drag["kind"] == "points" or drag.get("snaps")):
+            point = self._snap_handle(drag, point, modifiers)
+        elif self._snaps_here() and (not drag or drag["kind"] == "draw"):
+            point = self._snap(pno, point, modifiers)         # before the first click too
+        else:
+            self._show_cue(None)
         self._pointer = (x, y, point)
         if drag and drag["kind"] == "draw" and self._draft:
             points = self._draft[1]
@@ -1042,6 +1210,9 @@ class Backend(QObject):
                 self._update_selection()
         elif drag["moved"]:
             self._commit_drag(drag)
+        if drag["kind"] in ("box", "points"):
+            self._hover = None
+            self._show_cue(None)
         self._build_overlay()
 
     def _commit_drag(self, drag):
@@ -1079,6 +1250,7 @@ class Backend(QObject):
 
     def _cancel_drag(self):
         drag, self._drag = self._drag, None
+        self._show_cue(None)
         if drag and drag["kind"] in ("move", "textbox"):
             self.view.clear_floating(redraw={drag["page"]: [(0, 0, *self.view.pages[drag["page"]][2:])]})
         self._draft = None
@@ -1203,6 +1375,7 @@ class Backend(QObject):
             self._tool = "pan"
             self._selection = editor.with_group(self.document, pno, xref)
             self._placed = list(self._selection)
+            self._show_cue(None)
             self.toolChanged.emit()
         self._after_edit(areas)
 
@@ -1278,6 +1451,7 @@ class Backend(QObject):
     def _history(self, which):
         self.commitText(self._text.get("text", ""))
         self._draft = self._drag = None
+        self._show_cue(None)
         try:
             done = getattr(self.document, which)()
         except Exception as error:
@@ -1387,6 +1561,8 @@ class Backend(QObject):
                 if box and self._handle_kind == "box":
                     self._handle_kind = "textbox"
 
+                if self._handle_kind in ("box", "points"):
+                    self._want_lines(m.page_no)
                 if self._handle_kind == "points":
                     self._handles = [self.view.page_to_world(m.page_no, p) for p in m.points()]
                 elif self._handle_kind in ("box", "textbox"):
@@ -1552,6 +1728,8 @@ class Backend(QObject):
             self.overlayChanged.emit()
 
     def shutdown(self):
+        if self._snapper:
+            self._snapper.shutdown(wait=0.2)        # it may be busy reading a page, and holds nothing to lose
         self.view.shutdown()
         for tab in self._tabs:
             tab.close()
