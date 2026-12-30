@@ -93,7 +93,10 @@ def test_title_is_shown_and_controls_have_names(window, tmp_path):
             yield from buttons(child)
 
     names = [b.property("label") or b.property("text") for b in buttons(root.contentItem())]
-    assert {"Pan", "Select", "Select Text", "Pen", "Shapes", "Text", "Measure", "More", "Search", "Markups list", "Share"} <= set(names)
+    # at this width nothing is folded away
+    assert {"Pan", "Select", "Select Text", "Pen", "Highlight", "Rectangle", "Ellipse", "Line", "Arrow", "Cloud",
+            "Polygon", "Text box", "Callout", "Note", "Length", "Area", "Perimeter", "Count", "Calibrate scale",
+            "Snap to drawing", "Undo", "Redo", "More", "Search", "Markups list", "Share"} <= set(names)
     assert not complaints(printed, warnings)
 
 
