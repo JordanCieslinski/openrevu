@@ -3,6 +3,7 @@ moving, detail windows and stamps."""
 import pytest
 
 from openrevu import measure_extend
+from openrevu.quick import claude
 
 from conftest import make_pdf, pump
 from test_claude import PLAN, app, call, folder, on, plan, refused  # noqa: F401 - fixtures
@@ -241,7 +242,7 @@ def test_pages(on, two, tmp_path):
     assert_screen_shows(on.view, a, 1)
     for _ in range(3):                                   # delete, number, label
         call("undo", document=back)
-    assert a.page_count == 3 and len(on.view.pages) == 3 and not a.modified
+    assert a.page_count == 3 and len(on.view.pages) == 3 and not on.canUndo
 
 
 def test_turn_insert_flatten_grayscale(on, two, tmp_path):
@@ -267,7 +268,7 @@ def test_turn_insert_flatten_grayscale(on, two, tmp_path):
     assert len(set(pix.pixel(200, 200))) == 1
     for _ in range(5):                                   # gray, flatten, rectangle, insert, blank
         call("undo")
-    assert b.page_count == 3 and not b.modified
+    assert b.page_count == 3 and not on.canUndo
     on.selectTab(0)
     drawn(on.view)
     assert on.view.pages[1][2:] != on.view.pages[0][2:]
@@ -369,12 +370,12 @@ def test_a_tab_behind_that_was_on_a_page_now_gone(on, two):
     assert len(on.view.pages) == 1
 
 
-def test_an_ordinary_undo_keeps_the_selection_of_pages(on, two):
+def test_an_ordinary_undo_keeps_the_selection_of_pages(on, two, monkeypatch):
     """Undo reopens the file: that alone must not look like pages having moved."""
     on.page_tools.pick({1, 2})
     call("add_markup", page=1, items=[{"type": "rectangle", "rect": [80, 200, 200, 280]}])
     moved = []
-    on._claude.host.pages_moved = lambda view: moved.append(view)
+    monkeypatch.setattr(claude.QuickHost, "pages_moved", lambda host, view: moved.append(view))
     call("undo")
     assert not moved and on.page_tools.selected == [1, 2]
 
