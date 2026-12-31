@@ -107,8 +107,7 @@ class QuickHost:
             b._selection, b._clicks, b._calibration = [], [], None
             b._update_selection()
         else:
-            view.tab.selection, view.tab.text = [], None
-            view.tab.pages, view.tab.anchor = set(), 0
+            view.tab.selection, view.tab.text = [], None          # picked pages are followed when it is shown
 
     def print_sheet(self, view, pages):
         b = self.backend

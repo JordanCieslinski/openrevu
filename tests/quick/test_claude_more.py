@@ -382,3 +382,26 @@ def test_an_ordinary_undo_keeps_the_selection_of_pages(on, two, monkeypatch):
 
 def test_print_the_sheets_own_choice(on, two):
     assert call("print_document")["print_sheet_open"] and on.page_tools.waiting and not on.page_tools.printing
+
+
+@pytest.mark.parametrize("behind", [False, True])
+def test_picked_pages_follow(on, two, behind):
+    back, front = two
+    on.selectTab(0)
+    drawn(on.view)
+
+    def change(*steps):
+        if behind:
+            on.selectTab(1)
+        for method, params in steps:
+            call(method, document=back, **params)
+        on.selectTab(0)
+        drawn(on.view)
+        return on.page_tools.selected
+
+    delete = lambda page: ("edit_pages", {"action": "delete", "pages": [page]})
+    on.page_tools.pick({1, 2})
+    assert change(delete(1)) == [0, 1]
+    assert change(("undo", {})) == [1, 2]
+    assert change(delete(1), ("undo", {})) == [1, 2]
+    assert change(delete(2)) == [1]
