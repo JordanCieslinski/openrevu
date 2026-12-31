@@ -8,7 +8,7 @@ MenuBar {
     property bool busy: false                // a question is open: nothing else may change the document
     function keptForText(command) {
         return command.shortcut !== "" && (!/^(Ctrl|Meta)/.test(command.shortcut)
-                                           || ["copy", "selectAll", "undo", "redo"].indexOf(command.id) >= 0)
+                                           || ["cut", "copy", "paste", "selectAll", "undo", "redo"].indexOf(command.id) >= 0)
     }
     Instantiator {
         model: ["File", "Edit", "View", "Page", "Tools", "Help"]

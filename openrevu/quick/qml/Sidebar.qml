@@ -74,10 +74,6 @@ Panel {
                 view.page_step(e.key === Qt.Key_PageDown ? 1 : -1)
             else if (e.key === Qt.Key_Delete || e.key === Qt.Key_Backspace)
                 backend.run("deletePages")
-            else if (e.key === Qt.Key_X && (e.modifiers & Qt.ControlModifier))
-                backend.run("cutPages")
-            else if (e.key === Qt.Key_V && (e.modifiers & Qt.ControlModifier))
-                backend.run("pastePages")
             else return
             e.accepted = true
         }

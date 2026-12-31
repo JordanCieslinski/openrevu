@@ -150,7 +150,7 @@ def test_text_note_and_callout_are_typed_in_place(opened):
     m = only(hand)
     assert (m.kind, m.comment) == ("FreeText", "Verify")
     near(box(m)[:2], (100, 120), 3)
-    assert m.rect.width < 45 and m.rect.height < 22        # as big as the word, not as what was dragged
+    assert m.rect.width <= 160.5 and 40 < m.rect.height <= 50.5        # the word fills what was dragged
     opened.setTool("note")
     hand.click((300, 100))
     opened.commitText("A note")

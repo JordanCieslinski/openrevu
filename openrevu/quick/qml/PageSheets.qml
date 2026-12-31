@@ -333,9 +333,10 @@ Item {
         id: flat
         objectName: "flattenSheet"
         property var about: ({})
-        title: "Flatten markups"
-        message: "They become part of the page; flattened measurements leave the markups list. Undo brings them back, "
-                 + "and nothing is written to the file until you save."
+        title: "Flatten markups and forms"
+        message: "They become part of the page, and once you save they can no longer be changed; flattened "
+                 + "measurements leave the markups list. "
+                 + "Until then, Undo brings them back."
         onOpened: { flatScope.currentIndex = 0; flatten.forceActiveFocus() }
         onClosed: backend.pageTools.cancel("flatten")
         function accept() { backend.pageTools.flatten(flatScope.everything); close() }

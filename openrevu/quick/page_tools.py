@@ -9,13 +9,13 @@ from PySide6.QtPrintSupport import QAbstractPrintDialog, QPrintDialog, QPrinter
 from openrevu import page_clip, printing
 from openrevu.filesafety import PasswordRequired
 
-from . import page_ops
+from . import clip, page_ops
 from .print_job import PrintRun
 
 COMMANDS = {"cutPages", "copyPages", "pastePages", "deletePages", "insertBlank", "insertPdf", "pageLabels",
             "flatten", "grayscale", "print"}
 # what Copy, Delete and Select All mean while the page list has the keys
-FOCUSED = {"copy": "copyPages", "delete": "deletePages", "selectAll": "selectAll"}
+FOCUSED = {"cut": "cutPages", "copy": "copyPages", "paste": "pastePages", "delete": "deletePages", "selectAll": "selectAll"}
 
 
 def _pages(count) -> str:
@@ -102,6 +102,8 @@ class PageTools(QObject):
 
     # --- commands ---
     def takes(self, command) -> bool:
+        if command == "paste" and clip.latest == "markups":     # copied on the drawing, then this list was clicked
+            return False
         return command in COMMANDS or (self._focused and command in FOCUSED)
 
     def run(self, command):
@@ -160,6 +162,7 @@ class PageTools(QObject):
         except Exception as error:
             self.b.message.emit(f"Could not copy: {error}")
             return
+        clip.latest = "pages"
         self.b.message.emit(f"Copied {_pages(count)}.")
 
     @Slot()
@@ -169,6 +172,7 @@ class PageTools(QObject):
         pages = self.pages()
         count = self.b.edit_pages(lambda document: page_ops.cut_pages(document, pages))
         if count:
+            clip.latest = "pages"
             self._land(pages[0], ())
             self.b.message.emit(f"Cut {_pages(count)}.")
 
@@ -372,7 +376,10 @@ class PageTools(QObject):
         done = self.b.edit_pages(lambda document: page_ops.flatten(document, None if everything else pages))
         if done:
             count, locked = done["markups"], done["locked"]
-            said = f"Flattened {count} markup{'' if count == 1 else 's'}."
+            fields = done["fields"]
+            parts = [f"{count} markup{'' if count == 1 else 's'}"] if count or not fields else []
+            parts += [f"{fields} form field{'' if fields == 1 else 's'}"] if fields else []
+            said = f"Flattened {' and '.join(parts)}."
             if locked:
                 said += f" {locked} locked markup{' was' if locked == 1 else 's were'} left alone."
             self.b.message.emit(said)

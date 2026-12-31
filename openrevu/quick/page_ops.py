@@ -175,8 +175,8 @@ def clear_labels(doc, pnos) -> int:
 
 
 def flatten(doc, pnos=None) -> dict:
-    """Make the markups of the pages (all if None) part of the page. See flattening.flatten for what it returns."""
-    return flattening.flatten(doc, pnos)
+    """Make the markups and form fields of the pages (all if None) part of the page. See flattening.flatten for what it returns."""
+    return flattening.flatten(doc, pnos, widgets=True)
 
 
 def grayscale(doc, pnos=None, include_markups: bool = True) -> int:

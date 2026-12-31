@@ -30,6 +30,7 @@ QtObject {
     readonly property color paperSoft: "#66666b"
     readonly property color paperEdge: "#24000000"
     readonly property color marquee: "#1a0a6cff"
+    readonly property color formField: "#210a6cff"          // where a form can be filled in
     readonly property color textSelection: "#520a6cff"
     // the zoom box lies on the drawing, which is white in both appearances
     readonly property color zoomFill: dark ? "#333f7fd8" : "#241394bf"    // faint: the drawing shows through

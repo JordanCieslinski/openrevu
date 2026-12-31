@@ -19,6 +19,7 @@ WORDS = "Verify every dimension on site before any material is ordered"
 def add_text(b, rect=(100, 100, 260, 180), words=WORDS):
     b.setTool("text")
     Hand(b).drag(rect[:2], rect[2:])
+    b._text["filling"] = False                  # 12 pt, as a box placed with a click has
     b.commitText(words)
     b.setTool("select")
     Hand(b).click((rect[0] + 10, rect[1] + 8))
@@ -242,7 +243,7 @@ def test_set_as_default_is_per_type_and_keeps_across_sessions(opened, tmp_path, 
     assert list(m.annot.colors["fill"]) == [1, 0, 0] and m.annot.border["width"] == 4
     assert m.annot.opacity == pytest.approx(.5)
     opened.setTool("text")
-    hand.drag((300, 100), (420, 140))
+    hand.click((300, 100))
     assert opened.textEdit["size"] == 18 and opened.textEdit["color"] == "#0000ff"
     assert opened.textEdit["fill"] == "#ffff00"
     opened.commitText("new one")
@@ -344,7 +345,7 @@ def test_without_settings_nothing_is_written(monkeypatch):
 def test_the_editor_and_the_font_size_field(window):
     w, b = window, window.backend
     b.setTool("text")
-    w.hand.drag((100, 100), (260, 140))
+    w.hand.click((100, 100))
     w.settle()
     editor_ = next(w.items(lambda i: i.property("placeholderText") == "Type, then click outside"))
     assert editor_.property("font").pixelSize() == 96
@@ -410,7 +411,7 @@ def test_editing_keeps_the_fit(opened):
     add_text(opened, (60, 60, 360, 330), "Hello")
     drawn = edit(opened, "Hello there, everyone")
     m = box(opened)
-    assert snug(m) and len(lines(m)) == 1 and drawn == pytest.approx([m.rect.width, m.rect.height], abs=1)
+    assert snug(m) and len(lines(m)) == 1 and drawn[:2] == pytest.approx([m.rect.width, m.rect.height], abs=1)
     edit(opened, WORDS * 3)                                  # a long text wraps, inside the page
     m = box(opened)
     assert len(lines(m)) > 2 and fits(m) and m.rect.x1 <= opened.document.doc[0].rect.x1
@@ -461,3 +462,61 @@ def test_a_small_box_can_be_moved_and_still_resized(opened, words):
     opened.pointerMoved(x + 47, y + 47)
     opened.release(x + 47, y + 47)
     assert size(box(opened)) > 12
+
+
+@pages
+@pytest.mark.parametrize("words", ["Hello", "Hello\nthere", WORDS])
+def test_dragged_text_fills_the_area(opened, words):
+    opened.setTool("text")
+    Hand(opened).drag((60, 60), (360, 200))
+    opened.setDraftText(words)
+    drawn = opened.draftSize
+    opened.commitText(words)
+    m = box(opened)
+    r = m.rect
+    assert (r.x0, r.y0) == pytest.approx((60, 60), abs=.5) and fits(m) and size(m) == drawn[2]
+    assert 200 < r.width <= 300.5 or 90 < r.height <= 140.5
+    assert r.width <= 300.5 and r.height <= 140.5
+    font_size, pad, font = textbox.style(m)
+    bigger = textbox.snug(words, font, font_size + 1, pad, 299)
+    assert bigger[0] > 299 or bigger[1] > 140                # as large as it can be
+    assert drawn[:2] == pytest.approx([r.width, r.height], abs=1)
+    drag_handle_from = fitz.Rect(r)
+    drag_handle(opened, 4, (-r.width / 2, -r.height / 2))    # and it can be resized afterwards
+    assert size(box(opened)) == pytest.approx(font_size / 2, abs=1.5) and box(opened).rect.width < drag_handle_from.width
+
+
+def test_a_click_gives_ordinary_letters_and_a_small_area_readable_ones(opened):
+    opened.setTool("text")
+    Hand(opened).click((60, 60))
+    opened.commitText("Hello")
+    assert size(box(opened)) == 12
+    opened.run("undo")
+    opened.setTool("text")
+    Hand(opened).drag((60, 60), (110, 80))
+    opened.commitText(WORDS)
+    assert size(box(opened)) == textbox.SMALL and fits(box(opened))
+
+
+def test_the_letters_change_size_while_typing(window):
+    from PySide6.QtTest import QTest
+    w, b = window, window.backend
+    b.setTool("text")
+    w.hand.drag((60, 60), (360, 160))
+    w.settle()
+    typed = next(w.items(lambda i: i.property("placeholderText") == "Type, then click outside"))
+    sizes = []
+    for letter in "Hello there everyone":
+        QTest.keyClick(w.root, letter)
+        w.settle(1)
+        sizes.append(b.draftSize[2])
+        assert typed.property("contentHeight") * typed.scale() / b.view.zoom <= 100
+    assert sizes[0] > 60 and sizes[-1] < sizes[0] and typed.property("text") == "Hello there everyone"
+    shown = typed.width() * typed.scale() / b.view.zoom
+    w.key(Qt.Key_Return)
+    m = box(b)
+    assert size(m) == sizes[-1] and m.rect.width == pytest.approx(shown, abs=1)
+    w.settle()
+    undone = b.document
+    b.run("undo")
+    assert not undone.markups()

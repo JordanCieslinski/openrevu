@@ -16,10 +16,11 @@ from openrevu.core import Scale, parse_length
 from openrevu.filesafety import FileChangedError, PasswordRequired, same_file
 from openrevu.scale_setup import PRESETS
 
-from . import editor, grab, images, snapping, textbox
+from . import clip, editor, grab, images, snapping, textbox
 from .claude import Claude
 from .commands import COMMANDS, NEEDS_DOCUMENT
 from .edgeslide import EdgeSlide
+from .fillin import Forms
 from .models import Rows
 from .page_ops import PAGE_SIZES
 from .page_tools import PageTools
@@ -130,6 +131,7 @@ class Backend(QObject):
         self._queue: list = []          # files waiting to be opened
         self._opening = False
         self._saving_as = None          # the tab the Save As dialog is for
+        self._pasted = None             # (where markups were last pasted, how often there)
         self._copying = None            # and the tab the Save a Copy dialog is for
         self.tabs = Rows(["key", "name", "modified", "path"], self)
         self.stateChanged.connect(self._refresh_tabs)
@@ -171,6 +173,7 @@ class Backend(QObject):
         self._markups_open = False
         self.scales = ScaleFlow(self)
         self.page_tools = PageTools(self)
+        self.form_fields = Forms(self)
         self._build_overlay()
 
     # --- properties ---
@@ -187,6 +190,7 @@ class Backend(QObject):
     searchResults = Property(QObject, lambda self: self.results, constant=True)
     markupRows = Property(QObject, lambda self: self.marks, constant=True)
     markupTotals = Property(QObject, lambda self: self.totals, constant=True)
+    forms = Property(QObject, lambda self: self.form_fields, constant=True)
     pageTools = Property(QObject, lambda self: self.page_tools, constant=True)
     tileModel = Property(QObject, lambda self: self.view.tiles, constant=True)
     sheetModel = Property(QObject, lambda self: self.view.sheets, constant=True)
@@ -751,6 +755,10 @@ class Backend(QObject):
             self.duplicate()
         elif command == "copy":
             self.copy()
+        elif command == "cut":
+            self.copyMarkups(cut=True)
+        elif command in ("paste", "pasteInPlace"):
+            self.paste(command == "pasteInPlace")
         elif command == "selectAll" and self._tool == "textSelect":
             self._select_all_text()
         elif command == "selectAll":
@@ -828,10 +836,15 @@ class Backend(QObject):
     def escape(self):
         if self._text.get("active"):
             self.cancelText()
+        elif self.form_fields.typing:
+            self.form_fields.cancel()
         elif self._zoom_box:
             self.closeZoomBox()
         elif self._drag:
             self._cancel_drag()
+            self.form_fields.unpick()
+        elif self.form_fields.chosen:
+            self.form_fields.unpick()
         elif self.page_tools.selected:
             self.page_tools.clear()
         elif self._draft:
@@ -870,10 +883,15 @@ class Backend(QObject):
         """Space the lines of the text editor as they will be on the page; TextArea has no property for it."""
         text = document.textDocument()
         cursor = QTextCursor(text)
+        join = text.isUndoAvailable()               # undone together with the letter that changed the size
+        if join:
+            cursor.joinPreviousEditBlock()
         cursor.select(QTextCursor.SelectionType.Document)
         spacing = QTextBlockFormat()
         spacing.setLineHeight(height, QTextBlockFormat.LineHeightTypes.FixedHeight.value)
         cursor.mergeBlockFormat(spacing)
+        if join:
+            cursor.endEditBlock()
 
     @Slot()
     def setAsDefault(self):
@@ -1036,6 +1054,7 @@ class Backend(QObject):
             self.closeZoomBox()
             self._clicks, self._drag = [], None
             return
+        self.form_fields.commit()                        # this click may be on the next field
         shift = bool(modifiers & Qt.ShiftModifier.value)
         self._hover = (x, y, modifiers)
         if self._tool != "pan":
@@ -1146,7 +1165,7 @@ class Backend(QObject):
                 self._selection = []
                 self._update_selection()
             self._drag = {"kind": "marquee", "page": pno, "from": point, "to": point, "screen": (x, y),
-                          "moved": False, "keep": list(self._selection)}
+                          "moved": False, "keep": list(self._selection), "click": not shift}
             return
         group = editor.with_group(self.document, pno, xref)
         if shift:
@@ -1179,7 +1198,9 @@ class Backend(QObject):
             self.movableChanged.emit()
 
     def _click(self, x, y, shift):
-        """A click of the Pan tool that did not drag: it picks the markup under it."""
+        """A click of the Pan tool that did not drag: it fills in a form field or picks the markup under it."""
+        if not shift and self.form_fields.click(x, y):
+            return
         where = self._point(x, y)
         xref = where and editor.hit(self.document, where[0], where[1], self._tol())
         if xref is None:
@@ -1362,6 +1383,8 @@ class Backend(QObject):
         text = self.selectedText
         if text:
             QGuiApplication.clipboard().setText(text)
+        else:
+            self.copyMarkups()
 
     @Slot(str)
     def markText(self, kind):
@@ -1396,6 +1419,9 @@ class Backend(QObject):
 
     def _press_tool(self, x, y, modifiers=0):
         tool = self._tool
+        if tool in editor.FIELD_TOOLS:
+            self.form_fields.press(x, y)
+            return
         pno = self._draft[0] if self._draft else None
         where = self._point(x, y, pno)
         if where is None:
@@ -1459,6 +1485,10 @@ class Backend(QObject):
                 self._lift(drag["page"])
             elif drag["kind"] == "textbox" and drag["handle"] in textbox.CORNERS:
                 self.view.set_floating(drag["page"], {drag["xref"]})       # stretched as the corner is pulled
+        self.form_fields.moved_over(x, y)
+        if drag and drag["kind"] == "field":
+            self.form_fields.dragged(x, y)
+            return
         self.slide.pointer(x, y)                    # after the drag above is known to be one
         if drag and drag["kind"] == "pan":
             self.view.scroll_by(drag["last"][0] - x, drag["last"][1] - y)
@@ -1536,6 +1566,8 @@ class Backend(QObject):
         if drag["kind"] == "pan":
             if not drag["moved"]:
                 self._click(x, y, drag["shift"])
+        elif drag["kind"] == "field":
+            self.form_fields.dropped(drag)
         elif drag["kind"] == "zoom":
             if not drag["moved"]:
                 self._open_zoom_box(drag["world"])
@@ -1557,9 +1589,10 @@ class Backend(QObject):
                 self._edit_text(pno, tuple(box), "", create="callout", tip=points[0])
             elif tool == "text":
                 box = fitz.Rect(points[0], points[-1]).normalize()
-                if box.width < 24 or box.height < 14:
+                dragged = box.width >= 24 and box.height >= 14
+                if not dragged:
                     box = fitz.Rect(points[0][0], points[0][1], points[0][0] + 160, points[0][1] + 36)
-                self._edit_text(pno, tuple(box), "", create="text")
+                self._edit_text(pno, tuple(box), "", create="text", fill=dragged)
             elif editor.enough(tool, points):
                 self._finish()
             elif tool not in editor.TWO_POINT:          # a stray click; a two-point tool waits for the second
@@ -1571,6 +1604,8 @@ class Backend(QObject):
                 found = editor.inside(self.document, pno, rect)
                 self._selection = drag["keep"] + [s for s in found if s not in drag["keep"]]
                 self._update_selection()
+            elif drag.get("click"):
+                self.form_fields.click(x, y)
         elif drag["moved"]:
             self._commit_drag(drag)
         elif drag.get("click"):
@@ -1632,6 +1667,8 @@ class Backend(QObject):
     def doubleClick(self, x, y, modifiers=0):
         if not self.document:
             return
+        if self._tool in ("pan", "select") and self.form_fields.over(x, y):
+            return                                          # two clicks on a tick box: letting go is the second
         if self._tool == "pan":
             self._press_zoom(x, y)
             return
@@ -1746,9 +1783,10 @@ class Backend(QObject):
             self._create(tool, pno, points, text)
         self._build_overlay()
 
-    def _create(self, tool, pno, points, text=""):
+    def _create(self, tool, pno, points, text="", size=None):
+        look = {**self._defaults(tool), **({"fontsize": size} if size else {})}
         try:
-            xref, areas = editor.create(self.document, tool, pno, points, text, self._defaults(tool))
+            xref, areas = editor.create(self.document, tool, pno, points, text, look)
         except Exception as error:
             self.message.emit(str(error))
             return
@@ -1773,11 +1811,12 @@ class Backend(QObject):
         self._after_create("stamp", pno, xref, {pno: [rect]})
 
     # --- text in place ---
-    def _edit_text(self, pno, box, text, *, create="", tip=None, xref=0):
+    def _edit_text(self, pno, box, text, *, create="", tip=None, xref=0, fill=False):
+        """`fill`: the letters are as large as the box allows, whatever is typed."""
         x, y = self.view.page_to_world(pno, box[:2])
         self._text = {"active": True, "text": text, "px": x, "py": y, "pw": box[2] - box[0], "ph": box[3] - box[1],
                       "page": pno, "box": list(box), "create": create, "tip": list(tip or ()), "xref": xref,
-                      **self._text_look(pno, create, xref)}
+                      "filling": fill, **self._text_look(pno, create, xref)}
         self._text["limit"], self._text["font"] = self._text_limit(pno, box, create, xref)
         self.draftSizeChanged.emit()
         self.textChanged.emit()
@@ -1792,13 +1831,17 @@ class Backend(QObject):
         return textbox.limit(m), textbox.style(m)[2]
 
     def _draft_size(self):
-        """Width and height (points) of the box being typed in: as big as its text will need on the page."""
+        """Width and height (points) of the box being typed in, as big as its text will need on the page, and the
+        size of its letters."""
         t = self._text
         if not t.get("active"):
-            return [0.0, 0.0]
+            return [0.0, 0.0, 12.0]
         if not t.get("limit"):
-            return [float(t["pw"]), float(t["ph"])]
-        return [float(v) for v in textbox.snug(t["text"] or TYPE_HERE, t["font"], t["size"], t["pad"], t["limit"])]
+            return [float(t["pw"]), float(t["ph"]), t["size"]]
+        text, size = t["text"].strip() and t["text"] or TYPE_HERE, t["size"]
+        if t["filling"]:
+            size = textbox.filling(text, t["font"], t["pad"], t["pw"], t["ph"])
+        return [float(v) for v in (*textbox.snug(text, t["font"], size, t["pad"], t["limit"]), size)]
 
     def _text_look(self, pno, create, xref):
         """Size, colours and padding (points) the text will have once it is on the page."""
@@ -1825,12 +1868,13 @@ class Backend(QObject):
 
     @Slot(str)
     def setDraftText(self, text):
-        if self._text.get("active"):
+        if self._text.get("active") and text != self._text["text"]:
             self._text["text"] = text
             self.draftSizeChanged.emit()
 
     @Slot(str)
     def commitText(self, text):
+        self.form_fields.commit()                        # a form field being filled in
         state = self._text
         if not state.get("active"):
             return
@@ -1846,7 +1890,8 @@ class Backend(QObject):
                     points = [box[:2]]
                 elif state["create"] == "callout":
                     points = [state["tip"], box[:2], box[2:]]
-                self._create(state["create"], pno, points, text)
+                size = textbox.filling(text, state["font"], state["pad"], state["pw"], state["ph"]) if state["filling"] else None
+                self._create(state["create"], pno, points, text, size)
         elif editor.find(self.document, pno, state["xref"]):
             self._apply([(pno, state["xref"])], "comment", text)
         self._build_overlay()
@@ -1885,6 +1930,9 @@ class Backend(QObject):
 
     @Slot()
     def deleteSelection(self):
+        if self.form_fields.chosen and not self._drag:
+            self.form_fields.remove()
+            return
         if not self._selection:
             return
         try:
@@ -1895,20 +1943,72 @@ class Backend(QObject):
         self._selection = []
         self._after_edit(areas)
 
+    # --- copy and paste of markups ---
+    def _take(self):
+        """A description of the selected markups, or None. Says what cannot be copied."""
+        taken = clip.take(self.document, self._selection)
+        if taken[2]:
+            self.message.emit("One markup cannot be copied." if taken[2] == 1 else f"{taken[2]} markups cannot be copied.")
+        return taken
+
+    def _paste(self, held, page, offset, label="paste"):
+        try:
+            made, areas = clip.paste(self.document, held, page, offset, label)
+        except Exception as error:
+            self.message.emit(f"Could not paste: {error}")
+            self._after_edit(None)
+            return
+        if self._tool not in ("pan", "select"):
+            self.setTool("pan")
+        self._selection, self._placed = made, list(made)
+        self._after_edit(areas)
+
     @Slot()
     def duplicate(self):
-        if not self._selection:
+        if self.form_fields.chosen and not self._drag:
+            self.form_fields.duplicate()
             return
-        try:
-            made, areas, skipped = editor.duplicate(self.document, self._selection)
-        except Exception as error:
-            self.message.emit(str(error))
+        if not self._selection or self._drag:
             return
-        if made:
-            self._selection = made
-        self._after_edit(areas)
-        if skipped:
-            self.message.emit("Stamps, and some measurements, cannot be duplicated yet.")
+        held = self._take()[0]
+        if held:
+            self._paste(held, held["first"], (editor.NUDGE, editor.NUDGE), "duplicate")
+
+    def copyMarkups(self, cut=False):
+        if not self._selection or self._drag:
+            return
+        held, taken, left = self._take()
+        if not held:
+            return
+        clip.clipboard, clip.latest, self._pasted = held, "markups", None
+        if cut:
+            self._selection = taken
+            self.deleteSelection()
+        if not left:
+            count = len(held["items"])
+            self.message.emit(f"{'Cut' if cut else 'Copied'} {count} markup{'' if count == 1 else 's'}.")
+
+    def paste(self, in_place=False):
+        """The copied markups under the pointer; where they were, if it is not over a page or `in_place`."""
+        held = clip.clipboard
+        if self._drag:
+            return
+        if not held:
+            self.message.emit("Copy a markup first.")
+            return
+        self.commitText(self._text.get("text", ""))
+        page, offset = self.view.currentPage, (0.0, 0.0)
+        where = None if in_place or not self._hover else self._point(*self._hover[:2])
+        if where:
+            page, (x, y) = where
+            x0, y0, x1, y1 = held["rect"]
+            offset = x - (x0 + x1) / 2, y - (y0 + y1) / 2
+        spot = (self._current.id, page, tuple(round(v) for v in offset))
+        again = self._pasted[1] + 1 if self._pasted and self._pasted[0] == spot else 0
+        self._pasted = spot, again
+        step = 0 if in_place else again * editor.NUDGE      # pasted twice without moving: beside, not on top
+        offset = clip.placed(held, self.view.pages[page][2:], (offset[0] + step, offset[1] + step))
+        self._paste(held, page, offset)
 
     def _apply(self, selection, name, value):
         try:

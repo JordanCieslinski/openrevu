@@ -22,9 +22,10 @@ DRAG_TOOLS = {"pen", "rectangle", "ellipse", "line", "arrow", "cloud", "highligh
 CLICK_TOOLS = {"polygon", "area", "perimeter"}            # a point per click
 TWO_POINT = {"line", "arrow", "length", "calibrate"}
 POINTING = {"pan", "select", "textSelect"}                # tools that draw nothing
-TOOLS = {"note", "callout", "count", "stamp"} | POINTING | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT
-# placed once, then back to Pan. Count stays (many clicks are one job); calibrate has its own way back.
-ONCE = TOOLS - POINTING - {"count", "calibrate"}
+FIELD_TOOLS = {"textField": "text", "checkField": "checkbox", "listField": "combo"}     # what each one places
+TOOLS = {"note", "callout", "count", "stamp"} | POINTING | DRAG_TOOLS | CLICK_TOOLS | TWO_POINT | set(FIELD_TOOLS)
+# placed once, then back to Pan. Count and the form tools stay (many clicks are one job); calibrate has its own way back.
+ONCE = TOOLS - POINTING - set(FIELD_TOOLS) - {"count", "calibrate"}
 # tools whose points snap to the drawing (the callout's only for its tip)
 SNAPPING = {"rectangle", "ellipse", "line", "arrow", "cloud", "polygon", "callout", "length", "area", "perimeter",
             "count", "calibrate", "scaleWindow"}
@@ -449,60 +450,11 @@ def delete(doc, selection):
     return before
 
 
-def duplicate(doc, selection):
-    """Copies placed a little down and right. Returns (new selection, areas, how many could not be copied)."""
-    made, skipped, groups, changed = [], 0, {}, []
-    with undo_step(doc, label="duplicate"):
-        for m in selected(doc, selection):
-            pno, group = m.page_no, group_id(m)
-            before = {x.xref for x in doc.markups(page_no=pno, include_children=True)}
-            measured = m.measurement()
-            colour = tuple(m.annot.colors.get("stroke") or (0, 0.4, 1))
-            if m.can_copy:
-                xref = doc.add_from_dict(pno, m.to_dict(), (NUDGE, NUDGE)).xref
-            elif measured and measured[0] in ("length", "area", "perimeter") and not m.cutouts():
-                pts = [(p[0] + NUDGE, p[1] + NUDGE) for p in m.points()]
-                add = getattr(doc, "add_" + measured[0])
-                xref = add(pno, pts, color=colour, subject=m.subject)[0].xref
-                _copy_looks(m, find(doc, pno, xref))
-            elif measured and measured[0] == "count":
-                centre = (m.rect.tl + m.rect.br) / 2
-                xref = doc.add_count(pno, (centre.x + NUDGE, centre.y + NUDGE), colour, m.subject).xref
-            else:
-                skipped += 1
-                continue
-            if group:
-                groups.setdefault(group, []).append(xref)
-            made.append((pno, xref))
-            changed.append((pno, before))
-        for xrefs in groups.values():
-            markup_shapes._new_group(doc.doc, xrefs)
-    out: dict = {}
-    for pno, before in changed:
-        out.setdefault(pno, []).extend(tuple(m.rect) for m in doc.markups(page_no=pno, include_children=True)
-                                       if m.xref not in before)
-    return made, out, skipped
-
-
 def extend(doc, pno, xref, distance):
     """Pull a length's line away from its points, as one undo step. Returns areas to redraw."""
     before = areas([find(doc, pno, xref)])
     measure_extend.set_extension(find(doc, pno, xref), distance)
     return merge(before, areas([find(doc, pno, xref)]))
-
-
-def _copy_looks(source, copy):
-    """What was chosen for a measurement, onto a copy of it."""
-    for key in (measure_style.KEY, measure_label.KEY):
-        value = _xget(source.d.doc, source.xref, key)
-        if value:
-            copy.d.doc.xref_set_key(copy.xref, key, f"({value})")
-    if measure_extend.extension(source):
-        measure_extend.put(copy, measure_extend.extension(source))
-    copy.set_width(source.annot.border.get("width", 1))
-    copy.set_opacity(source.annot.opacity if 0 <= source.annot.opacity <= 1 else 1.0)
-    copy.set_colors(fill=tuple(source.annot.colors.get("fill") or ()))
-    copy._relabel(copy.measurement()[0])
 
 
 def _colour_of(m):
@@ -760,7 +712,7 @@ def markup_matches(doc, query, limit=40):
 
 # --- copies --------------------------------------------------------------------------------------------------------
 def save_copy(doc, path, *, flatten=False, force=False):
-    """Write a copy (optionally with the markups flattened into the pages) and leave the open document as it is."""
+    """Write a copy (optionally with the markups and form fields flattened into the pages) and leave the open document as it is."""
     import os
     import tempfile
 
@@ -775,7 +727,7 @@ def save_copy(doc, path, *, flatten=False, force=False):
         copy = Document(source, credential)
         try:
             if flatten:
-                flattening.flatten(copy)
+                flattening.flatten(copy, widgets=True)
             copy.save(path, force=force)
         finally:
             copy.clear_history()

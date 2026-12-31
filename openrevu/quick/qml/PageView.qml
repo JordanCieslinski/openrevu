@@ -140,6 +140,19 @@ Item {
                 }
             }
         }
+        Shape {
+            z: 7
+            visible: backend.forms.boxes.length > 0
+            ShapePath {
+                strokeColor: "transparent"
+                fillColor: Theme.formField
+                fillRule: ShapePath.WindingFill
+                PathMultiline {
+                    paths: backend.forms.boxes.map(r => [Qt.point(r[0], r[1]), Qt.point(r[0] + r[2], r[1]),
+                        Qt.point(r[0] + r[2], r[1] + r[3]), Qt.point(r[0], r[1] + r[3]), Qt.point(r[0], r[1])])
+                }
+            }
+        }
         Rectangle {
             z: 11
             visible: root.over.marquee.length === 4
@@ -216,6 +229,9 @@ Item {
         property real lastY: 0
         cursorShape: boxing ? Qt.CrossCursor : zooming ? Qt.SizeVerCursor : panning || (backend.tool === "pan" && pressed) ? Qt.ClosedHandCursor
                      : backend.movable && !root.spaceHeld ? Qt.SizeAllCursor
+                     : !root.spaceHeld && backend.forms.hover === "text" ? Qt.IBeamCursor
+                     : !root.spaceHeld && backend.forms.hover === "press" ? Qt.PointingHandCursor
+                     : !root.spaceHeld && backend.forms.hover === "move" ? Qt.SizeAllCursor
                      : root.spaceHeld || backend.tool === "pan" ? Qt.OpenHandCursor
                      : backend.tool === "textSelect" ? Qt.IBeamCursor
                      : backend.tool === "select" ? Qt.ArrowCursor : Qt.CrossCursor
@@ -413,13 +429,25 @@ Item {
         }
     }
 
+    FormLayer {
+        anchors.fill: parent
+        pages: root
+        view: root.view
+        topSpace: root.topSpace
+        leftSpace: root.leftSpace
+        rightSpace: root.rightSpace
+    }
+
     // Text is typed where it will appear, at the size, in the colour and with the wrapping it will have. It is
     // laid out large and scaled down, because a font size on screen can only be a whole number.
     Loader {
         active: root.edit.active
         sourceComponent: TextArea {
             id: typed
-            readonly property real fine: 8          // screen units per point before scaling
+            readonly property real letters: backend.draftSize[2]
+            readonly property real fine: Math.min(8, 800 / letters)        // screen units per point before scaling
+            readonly property real em: letters * fine
+            onEmChanged: backend.setLineHeight(textDocument, 1.2 * em)
             x: root.edit.px * root.view.zoom - root.view.sx
             y: root.edit.py * root.view.zoom - root.view.sy
             width: backend.draftSize[0] * fine
@@ -428,7 +456,7 @@ Item {
             transformOrigin: Item.TopLeft
             text: root.edit.text || ""
             font.family: Qt.platform.os === "osx" ? "Helvetica" : "Arial"
-            font.pixelSize: Math.round(root.edit.size * fine)
+            font.pixelSize: Math.round(em)
             font.kerning: false
             font.hintingPreference: Font.PreferNoHinting
             wrapMode: TextEdit.Wrap
@@ -436,7 +464,7 @@ Item {
             rightPadding: root.edit.pad * fine
             bottomPadding: root.edit.pad * fine
             // the page's first line sits higher than the screen font's at this line spacing
-            topPadding: (root.edit.pad - 0.125 * root.edit.size) * fine
+            topPadding: root.edit.pad * fine - 0.125 * em
             color: root.edit.color || Theme.paperInk
             selectionColor: Theme.accent
             selectedTextColor: Theme.accentInk
@@ -450,7 +478,7 @@ Item {
             }
             onTextChanged: backend.setDraftText(text)
             Component.onCompleted: {
-                backend.setLineHeight(textDocument, 1.2 * root.edit.size * fine)
+                backend.setLineHeight(textDocument, 1.2 * em)
                 forceActiveFocus()
                 cursorPosition = length
             }

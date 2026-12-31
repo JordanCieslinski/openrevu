@@ -39,7 +39,9 @@ Open/save/save as, several documents in tabs, pictures opened as PDFs (saving ne
 - Walkthrough (`qml/Tour.qml`) on the first start, on `quick/sample.pdf`; again with Help > Take the Tour. Not shown to someone who has opened a file with an earlier version.
 - Claude and ChatGPT connection (File > Allow AI to Connect; ChatGPT not yet tried with its own app): `mcp_tools.Tools` serves both apps through a host (`ClassicHost`, `quick/claude.py` QuickHost). 35 tools, listed in `docs/mcp.md`. Print only opens the sheet; nothing is saved until the owner saves. Shared Qt code imports from `openrevu/_qt.py`.
 - Select (V). Select Text (Shift+T): words and lines like an editor, copy, highlight, underline, strikeout; the page's characters come from the helper process.
-- Text boxes and callouts: a corner handle scales box and text together, a side rewraps; the box fits its text as it is typed (`textbox.hug`) until it is made larger by hand; font size in the inspector; Set as Default per markup type, kept in QSettings under `quick/` (memory only with `OPENREVU_NO_SETTINGS`).
+- Text boxes and callouts: text typed into a dragged area grows to fill it (`textbox.filling`), a click gives 12 pt; a corner handle scales box and text together, a side rewraps; the box fits its text as it is typed (`textbox.hug`) until it is made larger by hand; font size in the inspector; Set as Default per markup type, kept in QSettings under `quick/` (memory only with `OPENREVU_NO_SETTINGS`).
+- Cut, copy and paste of markups between pages and open files (`quick/clip.py`), under the pointer or with Ctrl/Cmd+Shift+V in the same place; Duplicate goes the same way, so stamps can be duplicated.
+- Forms (`quick/fillin.py`, `qml/FormLayer.qml`, on top of `forms.py`): with Pan or Select a click fills in a field, Tab goes to the next; the form button places text fields, check boxes and drop-down lists, which can be moved, resized, renamed and deleted. Flatten and Save a Flattened Copy take the fields too. Fields with one name are filled in together.
 Pages are drawn without markups in a helper process (`worker.py`, `render.py`); markups are drawn over them from the live document (`compose.py`). The interface thread never waits for a page.
 
 The first Mac build ran on the owner's M3 Pro, built there with `bash packaging/build-quick-mac.sh` (no GitHub needed). A second build was checked there on 30 December (see known gaps).
@@ -53,7 +55,7 @@ The first Mac build ran on the owner's M3 Pro, built there with `bash packaging/
 - After more than three crashes of the helper process, pages stop being drawn until the app is restarted (`render.py`, `_restart`).
 - Snapping: curves only at their ends; pen, text boxes, notes, highlights and moving a whole markup do not snap. The first pointer move after an edit takes 17-54 ms with 300 markups.
 - Markups made before a page is turned turn with it, so their text reads sideways. A turned page is blank for a moment until it is drawn again. Turning a page of a 400-page file holds the interface about 0.6 s (the undo snapshot).
-- Duplicate skips stamps and some other types. Turned markups cannot be resized.
+- Turned markups cannot be resized. Form fields: option buttons, lists that stay open and signature fields cannot be placed, nothing can be signed, and form scripts do not run.
 - Never tried: printing on a real printer.
 - Grayscale holds the window while it works. Extension lines are as thick as the line. Labels made by the classic app keep their white box. A slow network stamp folder can stall the stamp list.
 - `arrange.py` imports `toolchest.py` -> `tool_look.py` -> PyQt5, so the new interface cannot use it yet. Never load PyQt5 and PySide6 in one process.
@@ -67,7 +69,7 @@ The first Mac build ran on the owner's M3 Pro, built there with `bash packaging/
 ## Next steps
 1. The owner tries the new build on the Mac (quit the old app first; the build script waits for that).
 2. Shorten the drop/undo pause on dense drawings.
-3. After the owner approves the feel, move features over in batches: forms, split view and windows, compare, takeoff tools and legends, tool chest, batch, signatures, settings. `docs/revu-parity.md` lists them all.
+3. After the owner approves the feel, move features over in batches: split view and windows, compare, takeoff tools and legends, tool chest, batch, signatures, settings. `docs/revu-parity.md` lists them all.
 
 ## Not planned
 Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint/ProjectWise, forms that run scripts. Not built: camera or scanner pictures.

@@ -86,6 +86,8 @@ class QuickHost:
         if write:
             if b._text.get("active"):
                 return "the user is typing the text of a markup"
+            if b.form_fields.typing:
+                return "the user is filling in a form field"
             if b._draft:
                 return "the user is drawing a markup"
             return shown

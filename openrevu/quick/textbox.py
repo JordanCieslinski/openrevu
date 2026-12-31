@@ -12,6 +12,7 @@ from openrevu.selection import group_id
 
 SIZES = (8, 9, 10, 11, 12, 14, 16, 18, 24, 36, 48, 72)
 SMALLEST, LARGEST = 4, 288
+SMALL = 8                     # text that is made to fill an area gets no smaller; the box grows instead
 LINE = 1.2                    # line height, in font sizes, as markup_shapes draws it
 LINE_WIDTH = 30               # font sizes, about 60 letters: where a line that is typed on starts to wrap
 CORNERS = (0, 2, 4, 6)        # of editor.HANDLES
@@ -92,6 +93,19 @@ def snug(text, font, size, pad, limit):
     """(width, height) of the box that just holds the text, its lines wrapped at `limit`."""
     widest = max((markup_shapes._measure(line.rstrip(), font, size) for line in paragraphs(text)), default=0)
     return needed(text, font, size, pad, min(limit, math.ceil(widest + 2 * pad + 0.5)))
+
+
+def filling(text, font, pad, width, height):
+    """The largest font size at which the text fits an area; SMALL if even that is too large."""
+    low, high = SMALL, LARGEST
+    while low < high:
+        size = (low + high + 1) // 2
+        across, down = snug(text, font, size, pad, width - 1)      # a little room: the screen's letters may be wider
+        if across <= width - 1 and down <= height:
+            low = size
+        else:
+            high = size - 1
+    return low
 
 
 def limit(m, new_size=None):

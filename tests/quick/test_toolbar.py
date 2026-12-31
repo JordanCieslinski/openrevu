@@ -10,7 +10,7 @@ GROUPS = {
     "Pen and highlight": {"Pen": "pen", "Highlight": "highlight"},
     "Shapes": {"Rectangle": "rectangle", "Ellipse": "ellipse", "Line": "line", "Arrow": "arrow", "Cloud": "cloud",
                "Polygon": "polygon"},
-    "Text": {"Text box": "text", "Callout": "callout", "Note": "note"},
+    "Text and form": {"Text box": "text", "Callout": "callout", "Note": "note"},
     "Measure": {"Length": "length", "Area": "area", "Perimeter": "perimeter", "Count": "count",
                 "Calibrate scale": "calibrate"},
 }
@@ -91,6 +91,19 @@ def test_every_tool_is_one_click_away_on_a_wide_window(window):
     assert named(w, "detailText") is not None
 
 
+@pytest.mark.parametrize("width", [800, 1440])
+def test_the_form_tools_are_in_a_list(window, width):
+    w = window
+    resize(w, width)
+    for name, tool in (("Form text field", "textField"), ("Form check box", "checkField"),
+                       ("Form drop-down list", "listField")):
+        w.click(w.centre(named(w, "formButton") or buttons(w, "Text and form tools")[0]))
+        w.settle(5)
+        w.click(w.centre(next(w.items(lambda i: i.property("text") == name and "MenuRow" in i.metaObject().className()))))
+        w.settle(5)
+        assert w.backend.tool == tool
+
+
 @pytest.mark.parametrize("sidebar", [True, False], ids=["sidebar", "no-sidebar"])
 @pytest.mark.parametrize("width", WIDTHS)
 def test_every_tool_is_reachable_and_nothing_overlaps(window, width, sidebar):
@@ -125,7 +138,7 @@ def test_groups_fold_in_order_and_the_same_width_gives_the_same_bar(window, mac)
         assert folds == sorted(folds, reverse=True) and folds[-1] == 0
     resize(w, 800)
     assert bar.property("folds") == 4
-    order = ["Shapes", "Text", "Pen and highlight", "Measure"]
+    order = ["Shapes", "Text and form", "Pen and highlight", "Measure"]
     for width in range(800, 1400, 24):
         w.root.setWidth(width)
         w.settle(2)
@@ -174,7 +187,7 @@ def test_the_keyboard_reaches_every_button(window):
         item = w.root.activeFocusItem()
         seen.append(item.property("label") if item else None)
     for label in ("Pan", "Select", "Select Text", "Pen", "Pen and highlight tools", "Rectangle", "Shapes tools",
-                  "Text box", "Text tools", "Length", "Measure tools", "Snap to drawing", "More"):
+                  "Text box", "Text and form tools", "Length", "Measure tools", "Snap to drawing", "More"):
         assert label in seen, (label, seen)
 
 
