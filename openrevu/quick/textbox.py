@@ -13,6 +13,7 @@ from openrevu.selection import group_id
 SIZES = (8, 9, 10, 11, 12, 14, 16, 18, 24, 36, 48, 72)
 SMALLEST, LARGEST = 4, 288
 LINE = 1.2                    # line height, in font sizes, as markup_shapes draws it
+LINE_WIDTH = 30               # font sizes, about 60 letters: where a line that is typed on starts to wrap
 CORNERS = (0, 2, 4, 6)        # of editor.HANDLES
 
 
@@ -81,6 +82,40 @@ def needed(text, font, size, pad, width):
     width = max(width, math.ceil(widest + 2 * pad + 0.5))
     lines = len(markup_shapes._wrap(text, font, size, max(width - 2 * pad, 1)))
     return width, 2 * pad + lines * LINE * size
+
+
+def paragraphs(text):
+    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
+def snug(text, font, size, pad, limit):
+    """(width, height) of the box that just holds the text, its lines wrapped at `limit`."""
+    widest = max((markup_shapes._measure(line.rstrip(), font, size) for line in paragraphs(text)), default=0)
+    return needed(text, font, size, pad, min(limit, math.ceil(widest + 2 * pad + 0.5)))
+
+
+def limit(m, new_size=None):
+    """How wide the box may grow when its words or their size change. None if it does not sit snugly round its text:
+    it was given its size by hand, or by another program, and keeps it."""
+    size, pad, font = style(m)
+    turned = sideways(m)
+    across, down = (m.rect.height, m.rect.width) if turned else (m.rect.width, m.rect.height)
+    width, height = snug(m.comment, font, size, pad, across)
+    if across - width > 2 + size / 4 or abs(down - height) > 1.5:
+        return None
+    if len(markup_shapes._wrap(m.comment, font, size, max(across - 2 * pad, 1))) > len(paragraphs(m.comment)):
+        return across                                   # it wraps: that width was chosen
+    page = m.d.doc[m.page_no].rect
+    return max(across, min(LINE_WIDTH * (new_size or size), page.y1 - m.rect.y0 if turned else page.x1 - m.rect.x0))
+
+
+def hug(m, limit):
+    """Make the box just as big as its text, its upper left corner staying."""
+    size, pad, font = style(m)
+    across, down = snug(m.comment, font, size, pad, limit)
+    rect = placed(tuple(m.rect), *((down, across) if sideways(m) else (across, down)), 1, 1)
+    if any(abs(a - b) > 0.01 for a, b in zip(rect, m.rect)):
+        m.resize(rect)
 
 
 def placed(rect, width, height, hx, hy):

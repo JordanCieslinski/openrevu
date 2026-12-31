@@ -63,7 +63,7 @@ def test_edit_text_in_place(opened):
     hand.drag((100, 120), (260, 170))
     opened.commitText("first")
     opened.setTool("select")
-    opened.doubleClick(*hand.at((150, 140)))
+    opened.doubleClick(*hand.at((110, 128)))
     assert opened.textEdit["text"] == "first"
     opened.commitText("second")
     assert markup(opened).comment == "second"

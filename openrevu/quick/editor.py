@@ -264,7 +264,8 @@ def create(doc, tool, pno, pts, text="", defaults=None):
         if tool in MEASURES:
             _dress(find(doc, pno, xref), defaults or {})
         if tool in ("text", "callout"):
-            textbox.fit(find(doc, pno, xref))              # grown if what was typed does not fit
+            box = find(doc, pno, xref)                     # what was dragged says where its lines wrap
+            textbox.hug(box, box.rect.height if textbox.sideways(box) else box.rect.width)
             if leader:
                 textbox.attach(find(doc, pno, xref), find(doc, pno, leader.xref))
     new = [m for m in doc.markups(page_no=pno, include_children=True) if m.xref not in before]
@@ -518,7 +519,7 @@ def _fill_of(m):
 
 def set_property(doc, selection, name, value):
     """Change one property of everything selected, as one undo step. Returns areas to redraw, or None if the
-    value was already there. A change to the text or its size makes a box larger when it needs to be."""
+    value was already there. A change to the text or its size keeps a box snug, or makes it larger where it must."""
     items = selected(doc, selection)
     callout = textbox.one_box(items)
     if callout and name in ("subject", "comment", "author"):
@@ -533,22 +534,26 @@ def set_property(doc, selection, name, value):
     if not items or all(_same(_current(m, name), value) for m in items):
         return None
     wanted = [(m.page_no, m.xref) for m in items]
-    refit = []                                              # (page, box, leader)
+    refit = []                                              # (page, box, leader, how wide it may grow)
     if name in ("comment", "fontsize"):
         for m in items:
             if textbox.is_box(m):
                 leader = next((x for p, x in with_group(doc, m.page_no, m.xref)
                                if x != m.xref and textbox.is_leader(find(doc, p, x), m)), 0)
-                refit.append((m.page_no, m.xref, leader))
-    changed = wanted + [(p, leader) for p, _, leader in refit if leader]
+                refit.append((m.page_no, m.xref, leader, textbox.limit(m, value if name == "fontsize" else None)))
+    changed = wanted + [(p, leader) for p, _, leader, _ in refit if leader]
     before = areas(selected(doc, changed))
     with undo_step(doc, label=f"set_{name}"):
-        for pno, xref, _ in refit:
+        for pno, xref, *_ in refit:
             textbox.adopt(find(doc, pno, xref))
         for m in selected(doc, wanted):
             _set(m, name, value)
-        for pno, xref, leader in refit:
-            textbox.fit(find(doc, pno, xref))
+        for pno, xref, leader, limit in refit:
+            box = find(doc, pno, xref)
+            if limit:
+                textbox.hug(box, limit)
+            else:
+                textbox.fit(box)
             if leader:
                 textbox.attach(find(doc, pno, xref), find(doc, pno, leader))
     return merge(before, areas(selected(doc, changed)))

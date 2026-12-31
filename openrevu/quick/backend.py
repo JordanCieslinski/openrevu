@@ -32,6 +32,8 @@ from .view import PageView
 
 SLOP = 4          # screen pixels before a press becomes a drag
 GRAB = 8          # screen pixels around a handle or point
+HANDLES_OUT, SMALL_BOX = 7, 44      # screen pixels, also in PageView.qml
+TYPE_HERE = "Type, then click outside"
 ZOOM_DRAG = 100   # screen pixels up or down that double or halve the zoom
 ZOOM_STEP = 1.25  # one click of + or - on the zoom box
 SNAP = 9          # screen pixels within which a corner or a crossing takes the pointer
@@ -89,6 +91,7 @@ class Backend(QObject):
     selectionChanged = Signal()
     overlayChanged = Signal()
     textChanged = Signal()
+    draftSizeChanged = Signal()
     zoomBoxChanged = Signal()
     movableChanged = Signal()
     cueChanged = Signal()
@@ -213,6 +216,7 @@ class Backend(QObject):
     selection = Property("QVariantMap", lambda self: self._info, notify=selectionChanged)
     overlay = Property("QVariantMap", lambda self: self._overlay, notify=overlayChanged)
     textEdit = Property("QVariantMap", lambda self: self._text, notify=textChanged)
+    draftSize = Property("QVariantList", lambda self: self._draft_size(), notify=draftSizeChanged)
 
     @Property(str, notify=stateChanged)
     def title(self):
@@ -1055,10 +1059,40 @@ class Backend(QObject):
             self._press_tool(x, y, modifiers)
         self._build_overlay()
 
+    @Slot(float, float, int, result=bool)
+    def pressRight(self, x, y, modifiers=0):
+        """The right button with Pan or Select: dragging it draws a box that picks the markups it touches."""
+        if not self.document or self._tool not in ("pan", "select") or self._drag:
+            return False
+        self.page_tools.clear()
+        if self._text.get("active") or self._zoom_box:
+            self.commitText(self._text.get("text", ""))
+            self.closeZoomBox()
+        where = self.view.page_at(*self.view.to_world(x, y), nearest=True)      # it may start beside the page
+        if where is None:
+            return False
+        pno, point = self._point(x, y, where[0])
+        self._clicks = []
+        self._drag = {"kind": "marquee", "page": pno, "from": point, "to": point, "screen": (x, y), "moved": False,
+                      "keep": list(self._selection) if modifiers & Qt.ShiftModifier.value else []}
+        return True
+
+    def _handles_out(self):
+        """How far (screen pixels) the handles stand off a small text box, so that its words can be read and it can
+        be taken hold of to move it. PageView draws them by the same rule."""
+        if self._handle_kind != "textbox":
+            return 0
+        (x0, y0), (x1, y1) = self._handles[0], self._handles[4]
+        return HANDLES_OUT if min(x1 - x0, y1 - y0) * self.view.zoom < SMALL_BOX else 0
+
     def _press_handle(self, x, y):
         """Start dragging the handle under the pointer. False if there is none."""
+        out = self._handles_out()
         for i, (hx, hy) in enumerate(self._handles):
             sx, sy = self.view.to_screen(hx, hy)
+            if out:
+                fx, fy = editor.HANDLES[i]
+                sx, sy = sx + (2 * fx - 1) * out, sy + (2 * fy - 1) * out
             if abs(sx - x) <= GRAB and abs(sy - y) <= GRAB:
                 if self._handle_kind == "textbox":
                     self._press_box_handle(x, y, i)
@@ -1744,7 +1778,27 @@ class Backend(QObject):
         self._text = {"active": True, "text": text, "px": x, "py": y, "pw": box[2] - box[0], "ph": box[3] - box[1],
                       "page": pno, "box": list(box), "create": create, "tip": list(tip or ()), "xref": xref,
                       **self._text_look(pno, create, xref)}
+        self._text["limit"], self._text["font"] = self._text_limit(pno, box, create, xref)
+        self.draftSizeChanged.emit()
         self.textChanged.emit()
+
+    def _text_limit(self, pno, box, create, xref):
+        """(how wide the box being typed in may grow, font). None if it keeps the size it has."""
+        if create:
+            return (box[2] - box[0] if create != "note" else None), None
+        m = editor.find(self.document, pno, xref)
+        if m is None or not textbox.is_box(m) or textbox.sideways(m):
+            return None, None
+        return textbox.limit(m), textbox.style(m)[2]
+
+    def _draft_size(self):
+        """Width and height (points) of the box being typed in: as big as its text will need on the page."""
+        t = self._text
+        if not t.get("active"):
+            return [0.0, 0.0]
+        if not t.get("limit"):
+            return [float(t["pw"]), float(t["ph"])]
+        return [float(v) for v in textbox.snug(t["text"] or TYPE_HERE, t["font"], t["size"], t["pad"], t["limit"])]
 
     def _text_look(self, pno, create, xref):
         """Size, colours and padding (points) the text will have once it is on the page."""
@@ -1773,6 +1827,7 @@ class Backend(QObject):
     def setDraftText(self, text):
         if self._text.get("active"):
             self._text["text"] = text
+            self.draftSizeChanged.emit()
 
     @Slot(str)
     def commitText(self, text):
@@ -2020,6 +2075,8 @@ class Backend(QObject):
         if highlights and not (drag and drag["kind"] == "text"):
             bar = [min(h[0] for h in highlights), min(h[1] for h in highlights),
                    max(h[0] + h[2] for h in highlights), max(h[1] + h[3] for h in highlights)]
+        if self._handle_kind == "textbox":
+            handles = [[*h, 2 * fx - 1, 2 * fy - 1] for h, (fx, fy) in zip(handles, editor.HANDLES)]
         self._overlay = {"outlines": outlines, "handles": handles, "preview": preview, "label": label,
                          "labelX": label_x, "labelY": label_y, "marquee": marquee, "dx": offset[0], "dy": offset[1],
                          "highlights": highlights, "textBar": bar}

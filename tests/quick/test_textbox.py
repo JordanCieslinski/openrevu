@@ -43,6 +43,13 @@ def fits(m):
     return least_w <= w + .01 and least_h <= h + .01
 
 
+def snug(m):
+    font_size, pad, font = textbox.style(m)
+    r = m.rect
+    w, h = (r.height, r.width) if textbox.sideways(m) else (r.width, r.height)
+    return (w, h) == pytest.approx(textbox.snug(m.comment, font, font_size, pad, w), abs=1)
+
+
 def lines(m):
     font_size, pad, font = textbox.style(m)
     return markup_shapes._wrap(m.comment, font, font_size, m.rect.width - 2 * pad)
@@ -117,9 +124,12 @@ def test_font_size_from_the_inspector_grows_the_box(opened):
     assert size(m) == 36 and fits(m) and len(opened.document._undo) == steps + 1
     opened.setSelectionProperty("fontsize", 36)
     assert len(opened.document._undo) == steps + 1
-    tall = m.rect.height
     opened.setSelectionProperty("fontsize", 8)
-    assert box(opened).rect.height == pytest.approx(tall)                # a box is never shrunk for you
+    assert snug(box(opened))
+    drag_handle(opened, 5, (0, 100))                                     # made taller by hand: it stays so
+    tall = box(opened).rect.height
+    opened.setSelectionProperty("fontsize", 6)
+    assert box(opened).rect.height == pytest.approx(tall)
 
 
 def test_font_size_of_several(opened):
@@ -339,7 +349,7 @@ def test_the_editor_and_the_font_size_field(window):
     editor_ = next(w.items(lambda i: i.property("placeholderText") == "Type, then click outside"))
     assert editor_.property("font").pixelSize() == 96
     assert editor_.scale() == pytest.approx(b.view.zoom / 8)
-    assert editor_.width() / 8 == pytest.approx(160, abs=1)
+    assert 100 < editor_.width() / 8 < 160 and editor_.height() / 8 < 25       # one line, for the hint
     for letter in "hello":
         from PySide6.QtTest import QTest
         QTest.keyClick(w.root, letter)
@@ -352,7 +362,10 @@ def test_the_editor_and_the_font_size_field(window):
     assert editor_.property("contentHeight") == pytest.approx(2 * 1.2 * 12 * 8, abs=2)
     w.key(Qt.Key_Backspace)
     w.key(Qt.Key_Backspace)
+    shown = editor_.width() / 8, editor_.height() / 8
+    assert shown[0] < 40 and shown[1] < 25                  # it follows what is typed
     w.key(Qt.Key_Return)
+    assert (box(b).rect.width, box(b).rect.height) == pytest.approx(shown, abs=1.5)
     b.setTool("select")
     w.hand.click((110, 108))
     w.settle(30)
@@ -368,3 +381,83 @@ def test_the_editor_and_the_font_size_field(window):
     w.click(w.centre(next(w.items(
         lambda i: i.property("text") == "Set as Default"))))
     assert b.settings.get("default/text")["fontsize"] == 24
+
+
+@pages
+@pytest.mark.parametrize("words, count", [("Hello", 1), ("Hello\nthere", 2), (WORDS, 2)])
+def test_a_new_box_fits_its_text(opened, words, count):
+    m = add_text(opened, (60, 60, 360, 330), words)          # dragged far too large
+    r = m.rect
+    assert (r.x0, r.y0) == pytest.approx((60, 60), abs=.5) and snug(m) and len(lines(m)) == count
+    assert r.height < 20 * count and (r.width < 40 if "ello" in words else r.width <= 300.5)
+    opened.run("undo")
+    assert not opened.document.markups()
+
+
+def edit(b, words):
+    r = box(b).rect
+    b.setTool("select")
+    b.doubleClick(*Hand(b).at((r.x0 + 6, r.y0 + 6)))
+    assert b.textEdit["active"]
+    b.setDraftText(words)
+    drawn = b.draftSize
+    b.commitText(words)
+    return drawn
+
+
+@pages
+def test_editing_keeps_the_fit(opened):
+    add_text(opened, (60, 60, 360, 330), "Hello")
+    drawn = edit(opened, "Hello there, everyone")
+    m = box(opened)
+    assert snug(m) and len(lines(m)) == 1 and drawn == pytest.approx([m.rect.width, m.rect.height], abs=1)
+    edit(opened, WORDS * 3)                                  # a long text wraps, inside the page
+    m = box(opened)
+    assert len(lines(m)) > 2 and fits(m) and m.rect.x1 <= opened.document.doc[0].rect.x1
+    edit(opened, "Ok")
+    assert snug(box(opened)) and box(opened).rect.width < 30
+
+
+def test_a_box_made_larger_by_hand_keeps_its_size(opened):
+    add_text(opened, (60, 60, 360, 330), "Hello")
+    drag_handle(opened, 3, (100, 0))
+    drag_handle(opened, 5, (0, 60))
+    r = fitz.Rect(box(opened).rect)
+    edit(opened, "Hi")
+    assert tuple(box(opened).rect) == pytest.approx(tuple(r), abs=.5)
+
+
+def test_larger_letters_do_not_break_a_line(opened):
+    add_text(opened, (60, 60, 360, 330), "Hello there")
+    opened.setSelectionProperty("fontsize", 36)
+    m = box(opened)
+    assert snug(m) and len(lines(m)) == 1
+
+
+def test_a_callout_fits_its_text(opened):
+    hand = Hand(opened)
+    opened.setTool("callout")
+    hand.click((400, 300))
+    hand.drag((60, 60), (300, 200))
+    opened.commitText("See 4")
+    m = box(opened)
+    assert snug(m) and m.rect.width < 45
+    leader = next(x for x in opened.document.markups() if x.kind == "Line")
+    assert leader.points()[0] == pytest.approx(textbox.anchor(m, (400, 300)), abs=.6)
+
+
+@pytest.mark.parametrize("words", ["Hello", "A"])
+def test_a_small_box_can_be_moved_and_still_resized(opened, words):
+    add_text(opened, (60, 60, 360, 330), words)
+    opened.setTool("pan")
+    hand, r = Hand(opened), fitz.Rect(box(opened).rect)
+    middle = ((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+    hand.drag(middle, (middle[0] + 50, middle[1] + 40))      # by its words, not by a handle
+    m = box(opened)
+    assert size(m) == 12 and (m.rect.x0, m.rect.y0) == pytest.approx((r.x0 + 50, r.y0 + 40), abs=1)
+    assert m.rect.width == pytest.approx(r.width, abs=.5)
+    x, y = opened.view.page_to_screen(0, (m.rect.x1, m.rect.y1))
+    opened.press(x + 7, y + 7, 0)                            # the corner handle, just off the box
+    opened.pointerMoved(x + 47, y + 47)
+    opened.release(x + 47, y + 47)
+    assert size(box(opened)) > 12

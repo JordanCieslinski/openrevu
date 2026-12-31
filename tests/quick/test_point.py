@@ -123,12 +123,12 @@ def test_double_click_on_a_text_markup_opens_the_box_and_picks_nothing(opened):
     opened.commitText("note")
     opened.clearSelection()
     zoom = opened.view.zoom
-    double(opened, *hand.at((150, 140)))
+    double(opened, *hand.at((110, 128)))
     assert opened.zoomBox["active"] and opened.view.zoom == zoom
     assert not opened.textEdit["active"] and not opened.selection
     opened.setTool("select")
     assert not opened.zoomBox["active"]
-    opened.doubleClick(*hand.at((150, 140)))
+    opened.doubleClick(*hand.at((110, 128)))
     assert opened.textEdit["text"] == "note"
 
 

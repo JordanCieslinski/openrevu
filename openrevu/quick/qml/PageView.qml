@@ -152,6 +152,11 @@ Item {
             border.width: 1 / root.view.zoom
         }
         Repeater {
+            id: handles
+            // off a small text box, so that its words can be read (backend._handles_out has the same rule)
+            readonly property var at: root.over.handles
+            readonly property real out: at.length === 8 && at[0].length === 4
+                && Math.min(at[4][0] - at[0][0], at[4][1] - at[0][1]) * root.view.zoom < 44 ? 7 / root.view.zoom : 0
             model: root.over.handles
             delegate: Rectangle {
                 required property var modelData
@@ -159,8 +164,8 @@ Item {
                 width: Theme.handleSize / root.view.zoom
                 height: width
                 radius: width / 4
-                x: modelData[0] - width / 2
-                y: modelData[1] - height / 2
+                x: modelData[0] - width / 2 + (handles.out ? modelData[2] * handles.out : 0)
+                y: modelData[1] - height / 2 + (handles.out ? modelData[3] * handles.out : 0)
                 color: Theme.paper
                 border.color: Theme.accent
                 border.width: 1.5 / root.view.zoom
@@ -202,20 +207,26 @@ Item {
     MouseArea {
         id: mouse
         anchors.fill: parent
-        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         hoverEnabled: true
         property bool panning: false
+        property bool boxing: false       // the right button is drawing a box round markups
         property bool zooming: false      // the second click of a double-click is held
         property real lastX: 0
         property real lastY: 0
-        cursorShape: zooming ? Qt.SizeVerCursor : panning || (backend.tool === "pan" && pressed) ? Qt.ClosedHandCursor
+        cursorShape: boxing ? Qt.CrossCursor : zooming ? Qt.SizeVerCursor : panning || (backend.tool === "pan" && pressed) ? Qt.ClosedHandCursor
                      : backend.movable && !root.spaceHeld ? Qt.SizeAllCursor
                      : root.spaceHeld || backend.tool === "pan" ? Qt.OpenHandCursor
                      : backend.tool === "textSelect" ? Qt.IBeamCursor
                      : backend.tool === "select" ? Qt.ArrowCursor : Qt.CrossCursor
         onPressed: (e) => {
             root.forceActiveFocus()
-            if (e.button === Qt.MiddleButton || root.spaceHeld) {
+            if (e.button === Qt.RightButton) {
+                if (e.buttons === Qt.RightButton && !root.spaceHeld)
+                    boxing = backend.pressRight(e.x, e.y, e.modifiers)
+            } else if (boxing) {
+                return
+            } else if (e.button === Qt.MiddleButton || root.spaceHeld) {
                 panning = true
                 backend.edgeSlide.stop()
                 lastX = e.x
@@ -235,21 +246,25 @@ Item {
         }
         onExited: backend.pointerLeft()
         onReleased: (e) => {
-            zooming = false
+            if (boxing !== (e.button === Qt.RightButton))      // the other button, pressed meanwhile
+                return
+            zooming = boxing = false
             if (panning)
                 panning = false
             else
                 backend.release(e.x, e.y)
         }
         onDoubleClicked: (e) => {
-            if (e.button === Qt.MiddleButton)
+            if (e.button === Qt.RightButton)
+                boxing = !root.spaceHeld && backend.pressRight(e.x, e.y, e.modifiers)
+            else if (e.button === Qt.MiddleButton)
                 backend.middleDoubleClick(e.x, e.y)
             else if (!root.spaceHeld) {
                 zooming = backend.tool === "pan"
                 backend.doubleClick(e.x, e.y, e.modifiers)
             }
         }
-        onCanceled: { zooming = panning = false }
+        onCanceled: { zooming = panning = boxing = false }
     }
     WheelHandler {
         target: null
@@ -407,8 +422,8 @@ Item {
             readonly property real fine: 8          // screen units per point before scaling
             x: root.edit.px * root.view.zoom - root.view.sx
             y: root.edit.py * root.view.zoom - root.view.sy
-            width: root.edit.pw * fine
-            height: Math.max(implicitHeight, root.edit.ph * fine)
+            width: backend.draftSize[0] * fine
+            height: Math.max(contentHeight + topPadding + bottomPadding, backend.draftSize[1] * fine)
             scale: root.view.zoom / fine
             transformOrigin: Item.TopLeft
             text: root.edit.text || ""

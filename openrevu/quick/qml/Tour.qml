@@ -16,7 +16,7 @@ Popup {
         { target: "sidebar", title: "Pages",
           text: "Click a page to go to it. Right-click one to rotate, copy, delete or flatten it, or to add pages." },
         { target: "bottomBar", title: "Moving around",
-          text: "Drag the drawing to move it. Zoom here, with a pinch, or double-click the drawing for the zoom box." },
+          text: "Drag the drawing to move it; drag with the right button to select several markups. Zoom here, with a pinch, or double-click the drawing for the zoom box." },
         { target: "markup", title: "Mark up",
           text: "Pens, shapes, clouds, text and notes. Pick a tool, then draw. Double-click a tool to keep it for several in a row." },
         { target: "measure", title: "Measure",
