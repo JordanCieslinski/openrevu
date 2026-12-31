@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 from openrevu.core import Document
 from openrevu.quick.render import KEEP
 
-from conftest import Hand, make_pdf, pump
+from conftest import CONTROL, Hand, make_pdf, pump
 
 
 def draw(b, at=(100, 100)):
@@ -233,11 +233,11 @@ def test_shortcuts_click_and_close_button(window):
     b.openFile(window.second)
     w.settle()
     assert b.tabIndex == 1
-    w.key(Qt.Key_Tab, Qt.ControlModifier)
+    w.key(Qt.Key_Tab, CONTROL)
     assert b.tabIndex == 0
-    w.key(Qt.Key_Tab, Qt.ControlModifier)
+    w.key(Qt.Key_Tab, CONTROL)
     assert b.tabIndex == 1
-    w.key(Qt.Key_Backtab, Qt.ControlModifier | Qt.ShiftModifier)
+    w.key(Qt.Key_Backtab, CONTROL | Qt.ShiftModifier)
     assert b.tabIndex == 0
     second = next(w.items(lambda i: i.property("name") == "other" and i.property("path")))
     w.click(w.centre(second))
@@ -264,9 +264,9 @@ def test_a_half_typed_name_is_kept_when_the_keys_change_tab(window):
     from PySide6.QtTest import QTest
     for letter in "door":
         QTest.keyClick(w.root, letter)
-    w.key(Qt.Key_Tab, Qt.ControlModifier)
+    w.key(Qt.Key_Tab, CONTROL)
     assert b.title == "plan" and not w.hand.markups()
-    w.key(Qt.Key_Tab, Qt.ControlModifier)
+    w.key(Qt.Key_Tab, CONTROL)
     assert [m.subject for m in w.hand.markups()] == ["door"]
 
 

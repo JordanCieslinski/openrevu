@@ -118,9 +118,11 @@ def opened(backend, tmp_path, request):
     return backend
 
 
+CONTROL = None
 LEFT, MIDDLE, NONE, RIGHT = 1, 4, 0, 2        # filled in below, when PySide6 is there
 if find_spec("PySide6"):
     from PySide6.QtCore import Qt
+    CONTROL = Qt.MetaModifier if sys.platform == "darwin" else Qt.ControlModifier   # the Control key itself
     LEFT, MIDDLE, NONE, RIGHT = Qt.LeftButton, Qt.MiddleButton, Qt.NoModifier, Qt.RightButton
 
 

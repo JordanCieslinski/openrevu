@@ -112,9 +112,10 @@ def _server_program(command, pump):
 def _run(tmp, picture, steps, held):
     import pymupdf as fitz
     from PySide6.QtCore import QCoreApplication, qInstallMessageHandler
-    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtGui import QColor, QGuiApplication, QImage
     from PySide6.QtWidgets import QApplication
 
+    from . import mactitle
     from .app import create
 
     app = QApplication.instance() or QApplication([sys.argv[0]])
@@ -160,6 +161,8 @@ def _run(tmp, picture, steps, held):
         pump()
         if sys.platform == "darwin":
             assert root.property("menuBar") is not None, "the window has no menu bar"
+            if QGuiApplication.platformName() == "cocoa":
+                assert mactitle.hidden(root), "the title is drawn over the tabs"
         steps.append("window")
 
         path = os.path.join(tmp, "t.pdf")

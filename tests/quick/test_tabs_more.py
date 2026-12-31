@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QImage
 
 from openrevu.core import Document
 
-from conftest import Hand, make_pdf, pump
+from conftest import CONTROL, Hand, make_pdf, pump
 from test_images import write
 from test_tabs import draw, names, two  # noqa: F401  (two is a fixture)
 
@@ -222,7 +222,7 @@ def test_changing_tab_closes_the_search_field(window):
     w.settle()
     w.key(Qt.Key_K, Qt.ControlModifier)
     assert w.root.property("searchShown")
-    w.key(Qt.Key_Tab, Qt.ControlModifier)
+    w.key(Qt.Key_Tab, CONTROL)
     assert b.tabIndex == 0 and not w.root.property("searchShown")
 
 

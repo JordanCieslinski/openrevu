@@ -40,17 +40,19 @@ Open/save/save as, several documents in tabs, pictures opened as PDFs (saving ne
 - Text boxes and callouts: a corner handle scales box and text together, a side rewraps; font size in the inspector; Set as Default per markup type, kept in QSettings under `quick/` (memory only with `OPENREVU_NO_SETTINGS`).
 Pages are drawn without markups in a helper process (`worker.py`, `render.py`); markups are drawn over them from the live document (`compose.py`). The interface thread never waits for a page.
 
-The first Mac build ran on the owner's M3 Pro, built there with `bash packaging/build-quick-mac.sh` (no GitHub needed). The changes made after that trial have not been seen on a Mac.
+The first Mac build ran on the owner's M3 Pro, built there with `bash packaging/build-quick-mac.sh` (no GitHub needed). A second build was checked there on 30 December (see known gaps).
 
 ### New interface: known gaps
-- **Unchecked on a Mac**: everything added in the fifth build (measuring, pages, print, stamps, Claude), the icon, the zoom box, snapping, Option to bypass it, right-click on thumbnails, tabs beside the traffic lights, menu bar shortcuts, the new tools with a trackpad, opening pictures from Finder. Tests force the Mac layout on Windows with drawn stand-ins for the lights.
+- **Checked on the owner's Mac on 30 December** (sample files, real mouse and keys): icon, tabs beside the traffic lights, menu bar shortcuts, zoom box, snapping and Option, right-click on thumbnails, blank page, a stamp, Open and Save As dialogs, the print dialog (cancelled), opening files through macOS, and measuring over the Claude connection from the packaged app.
+- **Still unchecked on a Mac**: the feel of a trackpad (pinch too), printing on paper, a double-click in Finder itself, and cut/paste/delete pages, flatten, grayscale, labels and inserting from a PDF.
+- Area labels are drawn over the room's name when it stands in the middle of the room. Room fill read 295.6 for a true 300 sq ft (1.5% low) with 1.5 pt walls at 1/4" = 1'.
 - Text selection stays on one page. Only the first frame of a GIF opens. Rich-text boxes from other programs resize as plain boxes and their text does not scale.
 - Text columns that the PDF stores row by row are selected across, not down. On slanted text the selection shows as an upright box.
 - After more than three crashes of the helper process, pages stop being drawn until the app is restarted (`render.py`, `_restart`).
 - Snapping: curves only at their ends; pen, text boxes, notes, highlights and moving a whole markup do not snap. The first pointer move after an edit takes 17-54 ms with 300 markups.
 - Markups made before a page is turned turn with it, so their text reads sideways. A turned page is blank for a moment until it is drawn again. Turning a page of a 400-page file holds the interface about 0.6 s (the undo snapshot).
 - Duplicate skips stamps and some other types. Turned markups cannot be resized.
-- Never tried: a real printer or the real print dialog, native file dialogs, and the Claude connection from the packaged Mac app (the build script checks that the server answers).
+- Never tried: printing on a real printer.
 - Grayscale holds the window while it works. Extension lines are as thick as the line. Labels made by the classic app keep their white box. A slow network stamp folder can stall the stamp list.
 - `arrange.py` imports `toolchest.py` -> `tool_look.py` -> PyQt5, so the new interface cannot use it yet. Never load PyQt5 and PySide6 in one process.
 
@@ -79,7 +81,7 @@ Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint
 ## Environment on this PC
 - Classic: `~/.venvs/openrevu` (Python 3.12, PyQt5 5.15, PyMuPDF 1.26.5). New: `~/.venvs/openrevu-quick` (PySide6-Essentials 6.12.1, no PyQt5).
 - Classic tests: `QT_QPA_PLATFORM=offscreen OPENREVU_NO_SETTINGS=1 python -m pytest tests --ignore=tests/quick`. Split into four parts, two at a time (4-core PC). Last result: Windows 1,781 passed, 25 skipped (30 December); Mac 1,776; Linux 1,786; none failed.
-- New tests: `python -m pytest tests/quick` with the second environment: 599 passed (two processes at a time, 6-8 minutes; three at once ran this PC out of memory).
+- New tests: `python -m pytest tests/quick` with the second environment: 599 passed (two processes at a time, 6-8 minutes; three at once ran this PC out of memory). On the Mac (30 December): 599 passed in four parts at once, under 5 minutes.
 - `../notes/checks/` holds one-off check scripts (paths inside point to an old temporary folder) and `heavy.pdf`; `../notes/screenshots/` shows the new screen.
 - MuPDF caches decoded pictures: compare pixels from a freshly reopened copy. Offscreen text widths need `QT_QPA_FONTDIR=C:/Windows/Fonts`.
 - Undo goes through `_util.undo_step`/`mutates`; annotation xrefs change on save.
@@ -87,7 +89,7 @@ Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint
 ## Working on the Mac
 The owner plans to continue with Claude Code on the Mac. Work in one place at a time: pull before starting and push when a batch is finished.
 - Build, check and open the app: `bash packaging/build-quick-mac.sh`. It makes `build/mac-tools/venv` (Python 3.12, no PyQt5); add pytest there with `build/mac-tools/uv pip install --python build/mac-tools/venv/bin/python pytest`.
-- First job there: check what is listed under "Unchecked on a Mac" on the real screen.
+- macOS draws the window title over the tabs unless told not to; `quick/mactitle.py` does that, and the self-test checks it.
 
 ## GitHub
 - **The account's GitHub Actions minutes ran out on 29 December. Do not push casually**: every push starts runs. To push a finished batch without starting any, end the title of the last commit with `[skip ci]`.

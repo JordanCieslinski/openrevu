@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
+from . import mactitle
 from .backend import Backend
 from .view import Pictures
 
@@ -83,6 +84,7 @@ def create(backend=None):
     if not engine.rootObjects():
         backend.shutdown()
         raise RuntimeError("the interface could not be loaded:\n" + "\n".join(warnings))
+    mactitle.hide(engine.rootObjects()[0])             # the tabs are where it would be drawn
     return engine, backend, warnings
 
 
