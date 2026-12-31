@@ -387,6 +387,8 @@ def test_choosing_in_the_sheet_and_enter_in_each_control(window):
     w, b = window, window.backend
     def item(name):
         return w.root.findChild(QObject, name)
+    if w.root.property("menuBar") is not None:              # without a screen it is drawn in the window, over the button
+        w.root.property("menuBar").setProperty("visible", False)
     open_sheet(w, lambda: w.click(w.centre(w.button("New blank PDF"))))
     w.click(w.centre(item("landscape")))
     field = item("pageTotal")

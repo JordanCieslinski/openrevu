@@ -164,12 +164,14 @@ def test_a_password_is_asked_for_each_locked_file_in_turn(backend, tmp_path):
     assert asked == [("first.pdf", False)] and not backend.hasDocument
     backend.openWithPassword("wrong")
     backend.openWithPassword("first")
+    backend.answerUnlock(False)
     assert asked == [("first.pdf", False), ("first.pdf", True), ("second.pdf", False)]
     assert names(backend) == ["first", "plain"] and backend.title == "plain"
     backend.cancelPassword()
     assert names(backend) == ["first", "plain"]
     backend.openFile(locked[1])
     backend.openWithPassword("second")
+    backend.answerUnlock(False)
     assert names(backend) == ["first", "plain", "second"]
     for tab in (0, 2, 1, 0):
         backend.selectTab(tab)

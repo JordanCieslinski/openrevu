@@ -5,9 +5,10 @@ import "."
 
 Item {
     id: dialogs
-    readonly property bool busy: unsaved.visible || replace.visible || password.visible || scale.visible || update.visible || blank.visible || claude.visible || pageSheets.busy
+    readonly property bool busy: unsaved.visible || replace.visible || password.visible || unlock.visible || tour.visible || scale.visible || update.visible || blank.visible || claude.visible || pageSheets.busy
 
     function claudeConnection() { claude.open() }
+    property alias tour: tour
     function open() { openFile.open() }
     function newBlank() { blank.open() }
     function saveAs() {
@@ -91,6 +92,16 @@ Item {
             TextButton { text: "Open"; primary: true; onClicked: password.accept() }
         ]
     }
+    Sheet {
+        id: unlock
+        objectName: "unlockSheet"
+        closePolicy: Popup.NoAutoClose
+        function answer(yes) { close(); backend.answerUnlock(yes) }
+        buttons: [
+            TextButton { objectName: "keepLocked"; text: "Keep Locked"; onClicked: unlock.answer(false) },
+            TextButton { objectName: "unlock"; text: "Unlock"; primary: true; focus: true; onClicked: unlock.answer(true) }
+        ]
+    }
     ScaleSheet { id: scale }
     Sheet {
         id: update
@@ -161,6 +172,7 @@ Item {
     }
 
     ClaudeSheet { id: claude }
+    Tour { id: tour }
     PageSheets { id: pageSheets }
 
     Connections {
@@ -168,6 +180,7 @@ Item {
         function onUnsavedQuestion(name) { unsaved.title = "Save changes to " + name + "?"; unsaved.open() }
         function onReplaceQuestion(text) { replace.message = text; replace.open() }
         function onPasswordNeeded(name, wrong) { password.title = "Password for " + name; password.wrong = wrong; password.open() }
+        function onUnlockQuestion(name, text) { unlock.title = "Unlock " + name + "?"; unlock.message = text; unlock.open() }
         function onScaleRequested(measured) { scale.start(measured) }
         function onAboutToSwitch() { scale.close(); update.close() }
     }

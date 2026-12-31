@@ -18,6 +18,7 @@ a = Analysis(
     datas=[
         (os.path.join(root, "openrevu", "quick", "qml"), os.path.join("openrevu", "quick", "qml")),
         (os.path.join(root, "openrevu", "quick", "icon.png"), os.path.join("openrevu", "quick")),
+        (os.path.join(root, "openrevu", "quick", "sample.pdf"), os.path.join("openrevu", "quick")),
         (os.path.join(root, "LICENSE"), "."),
         (os.path.join(root, "THIRD_PARTY_NOTICES.md"), "."),
     ],

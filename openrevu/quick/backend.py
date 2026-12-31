@@ -97,6 +97,7 @@ class Backend(QObject):
     markupsChanged = Signal()
     message = Signal(str)
     passwordNeeded = Signal(str, bool)          # path, the last try was wrong
+    unlockQuestion = Signal(str, str)           # name, what it is protected against
     unsavedQuestion = Signal(str)
     replaceQuestion = Signal(str)
     scaleRequested = Signal(str)                # what was measured for calibration, or ""
@@ -155,9 +156,11 @@ class Backend(QObject):
         self.slide = EdgeSlide(self)
         saved = self.settings.get("appearance")
         self._appearance = saved if saved in ("system", "light", "dark") else "system"
+        self._used_before = self.settings.get("folder") is not None      # as it was when the app started
         self._pending = None            # (tab, then, discard) while the unsaved-changes question is open
         self._replace = None            # (error, callable taking `force`)
         self._password_path = ""
+        self._locked_tab = None         # the tab the question about unlocking is for, not shown yet
         self._calibration = None        # (page, p1, p2)
         self._search_id = 0
         self._search_query = ""
@@ -285,6 +288,35 @@ class Backend(QObject):
         self._activate(tab)
         self.stateChanged.emit()
 
+    # --- the walkthrough ---
+    @Slot()
+    def offerTour(self):
+        """Show the walkthrough to someone new. Whoever has opened a file with an earlier version is not."""
+        if self.settings.get("tourSeen") or self._used_before:
+            return
+        self.uiRequest.emit("tour")
+
+    @Slot()
+    def tourDone(self):
+        self.settings.set("tourSeen", True)
+
+    @Slot()
+    def openSample(self):
+        """A floor plan to look at and practise on, when nothing is open. It is in no file: saving asks where."""
+        if self._tabs or self._blocked():
+            return
+        try:
+            document = self._from_bytes((Path(__file__).parent / "sample.pdf").read_bytes())
+            document.default_scale, document.page_scales = document._load_scales()
+        except Exception as error:
+            self.message.emit(f"Could not open the sample plan: {error}")
+            return
+        self._next_tab += 1
+        tab = Tab(self._next_tab, document, untitled="Sample plan", folder=self._start_folder())
+        self._tabs.append(tab)
+        self._activate(tab)
+        self.stateChanged.emit()
+
     @staticmethod
     def _from_bytes(data):
         """A document that is in no file yet."""
@@ -390,7 +422,8 @@ class Backend(QObject):
     # --- files ---
     def _blocked(self):
         """True while a question is open: the tab it is about must stay."""
-        return bool(self._pending or self._replace or self._password_path or self._opening or self.page_tools.waiting)
+        return bool(self._pending or self._replace or self._password_path or self._locked_tab or self._opening
+                    or self.page_tools.waiting)
 
     def _guard(self, tab, then, discard=None):
         """Run `then` now, or after the person has answered about the unsaved changes of `tab`."""
@@ -460,11 +493,14 @@ class Backend(QObject):
         self._opening = True
         shown, locked = None, ""
         try:
-            while self._queue and not locked:
+            while self._queue and not locked and not self._locked_tab:
                 path = self._queue.pop(0)
+                known = len(self._tabs)
                 result = self._load(path, None)
                 if result == "password":
                     locked = path
+                elif result and len(self._tabs) > known and result.document.lock():
+                    self._locked_tab = result
                 elif result:
                     shown = result
             if shown:
@@ -475,6 +511,30 @@ class Backend(QObject):
         if locked:
             self._password_path = locked
             self.passwordNeeded.emit(os.path.basename(locked), False)
+        elif self._locked_tab:
+            self._ask_unlock()
+
+    def _ask_unlock(self):
+        tab = self._locked_tab
+        text = f"It is protected against {tab.document.lock()}. The file itself changes only when you save."
+        if tab.document.signed:
+            text += " Its digital signature will no longer be valid."
+        self.unlockQuestion.emit(tab.name, text)
+
+    @Slot(bool)
+    def answerUnlock(self, yes):
+        tab, self._locked_tab = self._locked_tab, None
+        if tab is None:
+            return
+        if yes:
+            try:
+                tab.document.unlock()
+                tab.password = None
+            except Exception as error:
+                self.message.emit(f"Could not unlock {tab.name}: {error}")
+        self._activate(tab)
+        self.stateChanged.emit()
+        self._drain()
 
     @Slot(str)
     def openWithPassword(self, password):
@@ -486,6 +546,10 @@ class Backend(QObject):
             self.passwordNeeded.emit(os.path.basename(path), True)
             return
         self._password_path = ""
+        if result and result.document.lock():
+            self._locked_tab = result
+            self._ask_unlock()
+            return
         if result:
             self._activate(result)
         self._drain()

@@ -69,7 +69,7 @@ Windows, in PowerShell:
 & "$env:LOCALAPPDATA\OpenRevuSetup\venv\Scripts\python.exe" packaging\connect_ai.py check
 ```
 
-**5. Hand over.** OpenRevu is now open. Ask the person to do these three things, which you cannot do for them:
+**5. Hand over.** OpenRevu is now open and offers a new user a one-minute tour, which they can take or skip. Then ask the person to do these three things, which you cannot do for them:
 
 1. In OpenRevu, choose **File > Allow AI to Connect**, then **Done**. OpenRevu remembers it.
 2. Quit the assistant completely and open it again (Mac: Cmd+Q. Windows: right-click its icon near the clock and

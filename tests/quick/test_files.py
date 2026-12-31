@@ -82,6 +82,7 @@ def test_password_protected_file(backend, tmp_path):
     backend.openWithPassword("no")
     assert asked == [False, True]
     backend.openWithPassword("open-me")
+    backend.answerUnlock(False)
     assert backend.hasDocument
     draw(backend)
     backend.save()

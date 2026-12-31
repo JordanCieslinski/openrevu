@@ -104,6 +104,7 @@ def main(argv=None):
     backend.claude.restore()                             # on again if it was left on
     files = [a for a in app.arguments()[1:] if not a.startswith("-") and os.path.isfile(a)]
     backend.openFiles([os.path.abspath(f) for f in files])
+    QTimer.singleShot(600, backend.offerTour)            # after the files that Finder hands over
     try:
         return app.exec()
     finally:

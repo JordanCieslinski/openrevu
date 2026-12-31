@@ -24,6 +24,7 @@ QtObject {
     readonly property color danger: dark ? "#ff8079" : "#c4281f"
     readonly property color shadow: dark ? "#66000000" : "#1a000000"
     readonly property color scrim: "#33000000"
+    readonly property color dimmed: "#73000000"          // around the part the walkthrough points at
     readonly property color paper: "#ffffff"
     readonly property color paperInk: "#000000"
     readonly property color paperSoft: "#66666b"

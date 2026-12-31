@@ -29,4 +29,4 @@ packages = ["openrevu", "openrevu.quick"]
 
 [tool.setuptools.package-data]
 openrevu = ["icons_svg/*.svg", "icons_svg/LICENSE*"]
-"openrevu.quick" = ["icon.png", "qml/*.qml", "qml/qmldir"]
+"openrevu.quick" = ["icon.png", "sample.pdf", "qml/*.qml", "qml/qmldir"]

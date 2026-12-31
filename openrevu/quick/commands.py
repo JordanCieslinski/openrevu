@@ -72,6 +72,7 @@ COMMANDS = [
     ("tool:count", "Count", "K", "Tools"),
     ("tool:calibrate", "Calibrate Scale…", "S", "Tools"),
     ("scale", "Set Scale…", "", "Tools"),
+    ("tour", "Take the Tour", "", "Help"),
 ]
-NEEDS_DOCUMENT = {c[0] for c in COMMANDS} - {"new", "open", "claude", "search", "sidebar", "snap", "appearanceSystem",
+NEEDS_DOCUMENT = {c[0] for c in COMMANDS} - {"new", "open", "claude", "search", "sidebar", "snap", "tour", "appearanceSystem",
                                              "appearanceLight", "appearanceDark"}

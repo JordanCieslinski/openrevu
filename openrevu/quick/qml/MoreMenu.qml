@@ -15,7 +15,8 @@ Popup {
                   "flatten", "grayscale", "rotateLeft", "rotateRight", "rotateHalf", "rotateAllLeft",
                   "rotateAllRight", "scale"]],
         ["View", ["fitWidth", "fitPage", "actualSize", "zoomIn", "zoomOut"]],
-        ["Appearance", ["appearanceSystem", "appearanceLight", "appearanceDark"]]
+        ["Appearance", ["appearanceSystem", "appearanceLight", "appearanceDark"]],
+        ["Help", ["tour"]]
     ]
     readonly property var shown: {
         const rows = []

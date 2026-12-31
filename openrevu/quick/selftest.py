@@ -165,6 +165,14 @@ def _run(tmp, picture, steps, held):
                 assert mactitle.hidden(root), "the title is drawn over the tabs"
         steps.append("window")
 
+        backend.openSample()
+        assert backend.hasDocument, "the sample plan did not open: " + "; ".join(held["said"])
+        page_arrives()
+        backend.closeTab(0)
+        pump()
+        arrived.clear()
+        steps.append("sample plan")
+
         path = os.path.join(tmp, "t.pdf")
         doc = fitz.open()
         page = doc.new_page(width=600, height=400)

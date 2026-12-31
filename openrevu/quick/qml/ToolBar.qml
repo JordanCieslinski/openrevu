@@ -64,6 +64,16 @@ Panel {
         function onToolChanged() { bar.remember() }
     }
 
+    // Where some groups are in the window, as [x, y, width, height]. It reads what moves them, so bindings follow.
+    function part(ids) {
+        if (!visible)
+            return null
+        const shown = Array.from({ length: groupRow.count }, (_, i) => groupRow.itemAt(i))
+                           .filter(g => g && ids.indexOf(g.modelData.id) >= 0)
+        const left = Math.min(...shown.map(g => g.x)), right = Math.max(...shown.map(g => g.x + g.width))
+        return [x + row.x + left + ruleWidth(folds), y, right - left - ruleWidth(folds), height]
+    }
+    function morePart() { return visible ? [x + row.x + more.x, y, more.width, height] : null }
     function openStamps() { stampList.open() }
     function pointing(tool) { return groups[0].tools.some(t => t[0] === tool) }
     function choose(tool) {
@@ -135,6 +145,7 @@ Panel {
         x: bar.pad
         anchors.verticalCenter: parent.verticalCenter
         Repeater {
+            id: groupRow
             model: bar.groups
             delegate: Row {
                 id: group

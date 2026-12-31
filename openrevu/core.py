@@ -919,6 +919,38 @@ class Document(markup_shapes.ShapeOps, SheetOps, PageOps):
         self._store_scales()
         return self._dump()
 
+    def lock(self) -> str:
+        """What the PDF is protected against, in words ("changes and printing"), or "" if nothing is."""
+        if self._permissions is None:
+            return ""
+        names = [name for bit, name in ((fitz.PDF_PERM_MODIFY, "changes"), (fitz.PDF_PERM_ANNOTATE, "comments"),
+                                        (fitz.PDF_PERM_PRINT, "printing"), (fitz.PDF_PERM_COPY, "copying"))
+                 if not self._permissions & bit]
+        if self._password:
+            names.append("opening without the password")
+        rest = fitz.PDF_PERM_FORM | fitz.PDF_PERM_ASSEMBLE | fitz.PDF_PERM_PRINT_HQ
+        if not names and self._permissions & rest != rest:
+            names = ["some changes"]
+        return " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) if names else ""
+
+    def unlock(self):
+        """Take the password and the restrictions off the open document. The file keeps them until it is saved."""
+        if self._permissions is None:
+            return
+        # the old document is dropped: a plain export leaves it with a cipher that does not match its trailer
+        data = self.doc.tobytes(encryption=fitz.PDF_ENCRYPT_NONE)
+        plain = fitz.open("pdf", data)
+        if plain.needs_pass or plain.xref_get_key(-1, "Encrypt")[0] != "null" or plain.page_count != self.doc.page_count:
+            plain.close()
+            raise ValueError("the protection could not be taken off")
+        self._invalidate_pages()
+        self.doc.close()
+        self.doc = plain
+        self.clear_history()                # its steps are locked copies
+        self._password = self._owner_pw = self._permissions = None
+        self._owner_only, self._encrypt, self.credential_notice = False, ("null", "null"), ""
+        self.modified = True
+
     def _encryption_kwargs(self, *, same_document=False) -> dict:
         """Keep the original encryption dictionary when possible. A separately built PDF
         cannot inherit unknown credentials: generate those independently, never derive

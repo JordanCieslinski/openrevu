@@ -136,6 +136,7 @@ ApplicationWindow {
             else if (name === "markups") window.listShown = !window.listShown
             else if (name === "search") window.openSearch()
             else if (name === "claudeOn") dialogs.claudeConnection()
+            else if (name === "tour") window.tourWanted = true
             else if (name === "stamps") toolbar.openStamps()
             else if (name === "close") { window.closing = true; Qt.callLater(window.close) }
         }
@@ -465,6 +466,38 @@ ApplicationWindow {
     }
 
     Dialogs { id: dialogs }
+
+    // --- the walkthrough --- it waits for a question that is open, such as a password
+    property bool tourWanted: false
+    readonly property bool tourReady: tourWanted && !dialogs.busy
+    onTourReadyChanged: if (tourReady) Qt.callLater(window.startTour)
+    function startTour() {
+        if (!tourReady)
+            return
+        tourWanted = false
+        searchShown = false
+        moreMenu.close()
+        dialogs.tour.begin()
+    }
+    function place(item) { return item.visible ? [item.x, item.y, item.width, item.height] : null }
+    Binding {
+        target: dialogs.tour
+        property: "targets"
+        value: ({
+            "sidebar": () => window.place(sidebar), "bottomBar": () => window.place(bottomBar),
+            "rightGroup": () => window.place(rightGroup), "history": () => window.place(history),
+            "markup": () => toolbar.part(["draw", "shapes", "text"]), "measure": () => toolbar.part(["measure"]),
+            "ai": () => window.mac ? (claudeBadge.visible ? window.place(claudeBadge) : null) : toolbar.morePart()
+        })
+    }
+    Connections {
+        target: dialogs.tour
+        function onStarted() {
+            window.sidebarShown = true
+            window.listShown = false
+            backend.openSample()
+        }
+    }
 
     // --- the page slides when the pointer rests near its edge; not under anything that floats over it ---
     readonly property var floating: [strip, sidebar, toolbar, rightGroup, history, bottomBar, claudeBadge, marks, inspector, search]
