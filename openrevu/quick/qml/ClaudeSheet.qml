@@ -7,8 +7,9 @@ Sheet {
     objectName: "claudeSheet"
     width: 520
     title: "Claude can connect"
-    message: "Set this up once: paste this line into Terminal and press Return. After that, Claude can work on the "
-             + "drawing that is open here, while the connection is on."
+    message: "Set this up once: paste this line into Terminal and press Return, then start a new Claude chat. Claude "
+             + "can work on the drawing that is open here while the connection is on. It replaces the line of an older "
+             + "OpenRevu; if there was none, a message that nothing was found is fine."
     onOpened: copy.copied = false
     Rectangle {
         width: parent.width

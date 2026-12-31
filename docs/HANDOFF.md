@@ -78,8 +78,8 @@ Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint
 
 ## Environment on this PC
 - Classic: `~/.venvs/openrevu` (Python 3.12, PyQt5 5.15, PyMuPDF 1.26.5). New: `~/.venvs/openrevu-quick` (PySide6-Essentials 6.12.1, no PyQt5).
-- Classic tests: `QT_QPA_PLATFORM=offscreen OPENREVU_NO_SETTINGS=1 python -m pytest tests --ignore=tests/quick`. Split into four parts, two at a time (4-core PC). Last result: Windows 1,778 passed, 24 skipped; Mac 1,776; Linux 1,786; none failed.
-- New tests: `python -m pytest tests/quick` with the second environment: 406 passed (run as three parts at once, about 2.5 minutes).
+- Classic tests: `QT_QPA_PLATFORM=offscreen OPENREVU_NO_SETTINGS=1 python -m pytest tests --ignore=tests/quick`. Split into four parts, two at a time (4-core PC). Last result: Windows 1,781 passed, 25 skipped (30 December); Mac 1,776; Linux 1,786; none failed.
+- New tests: `python -m pytest tests/quick` with the second environment: 599 passed (two processes at a time, 6-8 minutes; three at once ran this PC out of memory).
 - `../notes/checks/` holds one-off check scripts (paths inside point to an old temporary folder) and `heavy.pdf`; `../notes/screenshots/` shows the new screen.
 - MuPDF caches decoded pictures: compare pixels from a freshly reopened copy. Offscreen text widths need `QT_QPA_FONTDIR=C:/Windows/Fonts`.
 - Undo goes through `_util.undo_step`/`mutates`; annotation xrefs change on save.
@@ -95,7 +95,7 @@ The owner plans to continue with Claude Code on the Mac. Work in one place at a 
 - No pull request unless asked. Do not push `v*` tags: they publish a release.
 - `ci.yml` tests on three systems. Mac build: `gh workflow run release.yml -R JordanCieslinski/openrevu --ref main`. In its `OpenRevu-macOS` artifact use `OpenRevu-1.0.0-macOS-arm64-app.zip`, not the other zip. Mac runners are often unavailable ("not acquired by Runner"): rerun the failed job.
 - Latest classic build: https://github.com/JordanCieslinski/openrevu/actions/runs/52535409257
-- Claude connection on the Mac: `claude mcp add openrevu -- "/Applications/OpenRevu.app/Contents/MacOS/OpenRevuMCP"`, then File > Allow Claude to connect.
+- Claude connection on the Mac: the line in the new app's File > Allow Claude to Connect sheet. It replaces the classic app's entry, whose server does not offer the new tools.
 
 ## License
 AGPL-3.0, required by PyMuPDF and the original project.

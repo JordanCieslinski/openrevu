@@ -69,9 +69,10 @@ def mcp_command() -> list[str]:
 
 
 def add_command() -> str:
-    """The line that tells Claude Code about this install."""
+    """The line that tells Claude Code about this install, from any folder. An entry of another install (the classic app
+    beside the new one) is replaced: it would offer that version's tools. Without one, remove only says so."""
     parts = (f'"{c}"' if i == 0 or " " in c else c for i, c in enumerate(mcp_command()))
-    return "claude mcp add openrevu -- " + " ".join(parts)
+    return "claude mcp remove openrevu; claude mcp add --scope user openrevu -- " + " ".join(parts)
 
 
 class AppError(Exception):

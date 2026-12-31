@@ -21,7 +21,7 @@ Where the server program is:
 Claude Code:
 
 ```sh
-claude mcp add openrevu -- "C:\path\to\OpenRevu\OpenRevuMCP.exe"
+claude mcp add --scope user openrevu -- "C:\path\to\OpenRevu\OpenRevuMCP.exe"
 ```
 
 Claude Desktop: add this to `claude_desktop_config.json` (Settings, Developer, Edit config) and restart it. In JSON,
@@ -70,13 +70,13 @@ Choose File > Allow Claude to Connect (also in the More menu). The first time, a
 shows the line to run, with a Copy button:
 
 ```sh
-claude mcp add openrevu -- "/Applications/OpenRevu Quick.app/Contents/MacOS/OpenRevuMCP"
+claude mcp remove openrevu; claude mcp add --scope user openrevu -- "/Applications/OpenRevu Quick.app/Contents/MacOS/OpenRevuMCP"
 ```
 
 Unlike the classic app it remembers the choice: it is on again at the next start until you turn it off. While it is
 on, "Claude can connect" shows at the bottom left. Both interfaces use the same connection file and protocol, so
-only one of them can have it on at a time, and either server program works with either app. If `claude` says
-`openrevu` already exists, the classic line is already set up and works with Quick too.
+only one of them can have it on at a time. The list of tools comes from the server program, so use the new app's: the
+classic app's older one connects but does not offer the page, print and stamp tools.
 
 While you are drawing, dragging, typing a comment or a form value, or a dialog or menu is open, Claude's changes are refused with a
 "busy" message and it can try again.

@@ -857,7 +857,7 @@ def test_how_to_connect_shows_the_command_and_copies_it(win, monkeypatch):
     w = win
     dlg = w.claude_help_dialog()
     field, copy = dlg.fields[0]
-    assert field.toPlainText().startswith("claude mcp add openrevu -- ")
+    assert field.toPlainText().startswith("claude mcp remove openrevu; claude mcp add --scope user openrevu -- ")
     assert "openrevu-mcp" in field.toPlainText() or "openrevu.mcp_server" in field.toPlainText()
     copy.click()
     assert W.QApplication.clipboard().text() == field.toPlainText()

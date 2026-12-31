@@ -265,7 +265,14 @@ def _run(tmp, picture, steps, held):
         from PySide6.QtPrintSupport import QPrinter, QPrinterInfo
         assert QPrinter().pageLayout().isValid(), "print support did not load"
         QPrinterInfo.availablePrinterNames()
-        steps.append("print support")
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+        printer.setOutputFileName(os.path.join(tmp, "printed.pdf"))
+        backend.page_tools.start_print(printer, [0])         # a helper process renders it
+        pump(lambda: not backend.page_tools.printing, seconds=60, what="a page to be printed")
+        with fitz.open(os.path.join(tmp, "printed.pdf")) as paper:
+            assert len(paper) == 1 and min(paper[0].get_pixmap().samples) < 220, "the printed page is empty"
+        steps.append("print")
 
         if picture:
             shot = []

@@ -142,7 +142,7 @@ def test_the_switch_is_off_until_turned_on_and_is_remembered(app, tmp_path):
     assert app.claude.on and info["pid"] == os.getpid() and app.settings.get("claude") is True
     pump(lambda: sheet(app).property("opened"))
     assert named(app, "claudeCommand").property("text") == app.claude.command
-    assert app.claude.command.startswith('claude mcp add openrevu -- "')
+    assert app.claude.command.startswith('claude mcp remove openrevu; claude mcp add --scope user openrevu -- "')
     app.claude.copyCommand()
     assert QGuiApplication.clipboard().text() == app.claude.command
     close_sheets(app)

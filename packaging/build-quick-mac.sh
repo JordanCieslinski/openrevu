@@ -31,8 +31,9 @@ echo "3/4  Testing it (a window opens and closes by itself)"
 QT_QPA_PLATFORM=offscreen "$app/Contents/MacOS/OpenRevu Quick" --selftest
 "$app/Contents/MacOS/OpenRevu Quick" --selftest "$PWD/dist/selftest.png"
 # It answers Claude's first message
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"build","version":"1"}}}' \
-  | "$app/Contents/MacOS/OpenRevuMCP" | grep -q '"serverInfo"'
+answer="$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"build","version":"1"}}}' \
+  | "$app/Contents/MacOS/OpenRevuMCP")"
+[[ "$answer" == *'"serverInfo"'* ]]
 
 echo "4/4  Putting it in your Applications folder"
 target="$HOME/Applications/OpenRevu Quick.app"
@@ -47,5 +48,5 @@ rm -rf "$target"                       # only an earlier build of this same app
 ditto "$app" "$target"
 open "$target"
 echo "Done: $target"
-echo "To connect Claude Code, run this once, then choose File > Allow Claude to Connect:"
-echo "  claude mcp add openrevu -- \"$target/Contents/MacOS/OpenRevuMCP\""
+echo "To connect Claude Code, run this once (also if you connected the older app), then choose File > Allow Claude to Connect:"
+echo "  claude mcp remove openrevu; claude mcp add --scope user openrevu -- \"$target/Contents/MacOS/OpenRevuMCP\""
