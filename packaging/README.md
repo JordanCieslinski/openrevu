@@ -49,6 +49,13 @@ refuse existing version folders and shortcuts. To uninstall or retry a failed
 install, inspect and remove only that version's files and shortcut. Do not
 bypass platform warnings or protections for unsigned builds.
 
+## Setup by an AI assistant (Mac and Windows)
+
+`python3 packaging/make-setup-zip.py` makes `dist/OpenRevu Setup.zip`. Someone drops it into Claude Code or Codex on
+their own computer, and the assistant follows `docs/AI_README.md`: `setup-mac.sh` or `setup-windows.cmd` builds, tests
+and installs the new interface, and `connect_ai.py` adds the MCP server to Claude, ChatGPT or both. Make the ZIP again
+after each change. The Windows script has not been run on Windows yet (31 December 2026).
+
 ## Qt Quick interface (macOS)
 
 The new interface is built separately, beside the classic app: **OpenRevu Quick.app**

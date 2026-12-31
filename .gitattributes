@@ -1,1 +1,2 @@
 *.sh text eol=lf
+packaging/setup-windows.cmd text eol=crlf

@@ -16,7 +16,7 @@ if [ ! -x "$tools/uv" ]; then
   UV_UNMANAGED_INSTALL="$tools" sh "$tools/uv-install.sh"
 fi
 "$tools/uv" venv --clear --python 3.12 "$tools/venv"
-"$tools/uv" pip install --python "$tools/venv/bin/python" \
+"$tools/uv" pip install --python "$tools/venv/bin/python" --exclude-newer 2026-12-31 --only-binary :all: \
   pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy scipy "cryptography>=42" "mcp>=2.4,<3" pyinstaller
 
 echo "2/4  Building the app"
@@ -48,5 +48,6 @@ rm -rf "$target"                       # only an earlier build of this same app
 ditto "$app" "$target"
 open "$target"
 echo "Done: $target"
+[ -z "${OPENREVU_SETUP:-}" ] || exit 0        # setup-mac.sh connects the assistant itself
 echo "To connect Claude Code, run this once (also if you connected the older app), then choose File > Allow AI to Connect:"
 echo "  claude mcp remove openrevu; claude mcp add --scope user openrevu -- \"$target/Contents/MacOS/OpenRevuMCP\""
