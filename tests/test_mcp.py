@@ -390,6 +390,31 @@ def test_rotated_page(win, bridge, tmp_path):
     assert call("list_markups")["markups"][0]["rect"][0] == pytest.approx(250, abs=3)
 
 
+@pytest.mark.parametrize("rotation, corner", [
+    (0, lambda x, y: (x, y)), (90, lambda x, y: (300 - y, x)),
+    (180, lambda x, y: (400 - x, 300 - y)), (270, lambda x, y: (y, 400 - x))])
+def test_slanted_box_on_a_turned_page(win, bridge, tmp_path, rotation, corner):
+    """PyMuPDF reports a slanted four-sided shape as a Quad, whose corners are not named like a Rect's."""
+    path = tmp_path / "slanted.pdf"
+    d = fitz.open()
+    p = d.new_page(width=400, height=300)
+    p.draw_quad(fitz.Quad((100, 60), (180, 90), (80, 120), (160, 150)), width=1)
+    p.draw_rect((250, 200, 300, 240), width=1)
+    p.set_rotation(rotation)
+    d.save(path)
+    assert {i[0] for x in fitz.open(path)[0].get_drawings() for i in x["items"]} == {"qu", "re"}
+    call("open_document", path=str(path))
+    around = [corner(*c) for c in ((100, 60), (180, 90), (160, 150), (80, 120))]
+    wanted = around + [corner(*c) for c in ((250, 200), (300, 200), (300, 240), (250, 240))]
+    snapped = call("snap_points", page=1, points=[[x + 1, y - 1] for x, y in wanted])["points"]
+    assert [q["snapped"] for q in snapped] == ["endpoint"] * 8
+    assert [q["point"] for q in snapped] == [pytest.approx(c, abs=.01) for c in wanted]
+    width, height = (300, 400) if rotation % 180 else (400, 300)
+    vectors = call("get_vectors", page=1, clip=[0, 0, width, height])
+    sides = {frozenset(((round(s[0]), round(s[1])), (round(s[2]), round(s[3])))) for s in vectors["lines"]}
+    assert sides == {frozenset(s) for s in zip(around, around[1:] + around[:1])} and len(vectors["rects"]) == 1
+
+
 def test_lights_are_found_and_counted(win, bridge, plan):
     found = call("find_symbols", page=3, box=[119, 240, 169, 264])
     centres = sorted((round(m["point"][0]), round(m["point"][1])) for m in found["matches"])

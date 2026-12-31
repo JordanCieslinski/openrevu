@@ -95,6 +95,26 @@ def test_what_is_found_and_in_which_order():
     assert SnapIndex(page).nearest((151, 103), 9) == ((151, 103), None)
 
 
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_a_slanted_box_is_followed_side_by_side(rotation):
+    doc = fitz.open()
+    page = doc.new_page(width=600, height=400)
+    page.draw_quad(fitz.Quad((100, 60), (180, 90), (80, 120), (160, 150)))
+    page.set_rotation(rotation)
+    assert page.get_drawings()[0]["items"][0][0] == "qu"
+    index = snapping.PageSnap(snapping.pack(page))
+
+    def found(x, y):
+        hit = index.nearest(tuple(fitz.Point(x, y) * page.rotation_matrix), 5, 5)
+        return hit and (pytest.approx(tuple(fitz.Point(hit[0]) * page.derotation_matrix), abs=.01), hit[1])
+
+    for corner in ((100, 60), (180, 90), (160, 150), (80, 120)):
+        assert found(*corner) == (corner, "end")
+    for middle in ((140, 75), (170, 120), (120, 135), (90, 90)):
+        assert found(*middle) == (middle, "mid")
+    assert found(130, 105) is None                                          # no line across the box
+
+
 def test_a_dense_and_a_blank_page():
     doc = fitz.open()
     page = doc.new_page(width=600, height=400)

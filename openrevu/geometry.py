@@ -137,8 +137,8 @@ class SnapIndex:
             first = last = None
             for op, *args in path['items']:
                 if op in ('re', 'qu'):
-                    r = args[0]
-                    for a, b in zip((r.tl, r.tr, r.br, r.bl), (r.tr, r.br, r.bl, r.tl)):
+                    q = args[0].quad if op == 're' else args[0]      # a Quad names its corners differently
+                    for a, b in ((q.ul, q.ur), (q.ur, q.lr), (q.lr, q.ll), (q.ll, q.ul)):
                         add(a, b)
                     first = last = None
                 elif op in ('l', 'c'):
