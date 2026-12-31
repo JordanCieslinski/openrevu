@@ -100,7 +100,8 @@ class Stamps(QObject):
                     stat = os.stat(path)
                 except OSError:
                     continue
-                add("file:" + path, os.path.splitext(os.path.basename(path))[0], (stat.st_mtime_ns, stat.st_size))
+                add("file:" + path, os.path.splitext(os.path.basename(path))[0],
+                    (stat.st_mtime_ns, stat.st_size, date.today()))         # today's date may be in the picture
         heading("Built in")
         for name in stamp_art.BUILT_IN:
             add("builtin:" + name, name, date.today())       # {date} is in the picture
@@ -177,12 +178,11 @@ class Stamps(QObject):
         self.backend.setTool("stamp")
         return True
 
-    def rect(self, pno, start, end=None):
+    def rect(self, pno, start, end=None, size=None):
         """Where the chosen stamp goes, in page coordinates: centred on `start` at its natural size, or with `end`
-        fitted into the box dragged from `start`, proportions kept."""
-        known = self._known.get(self.chosen)
+        fitted into the box dragged from `start`, proportions kept. `size`: of the artwork, if not its picture's."""
         bounds = fitz.Rect(self.backend.document._page(pno).rect)
-        width, height = known[2], known[3]
+        width, height = size or self._known[self.chosen][2:4]
         if end and abs(end[0] - start[0]) > 3 and abs(end[1] - start[1]) > 3:
             scale = min(abs(end[0] - start[0]) / width, abs(end[1] - start[1]) / height)
             x = start[0] if end[0] > start[0] else start[0] - width * scale
@@ -193,9 +193,10 @@ class Stamps(QObject):
     def place(self, pno, start, end=None):
         """One undo step. Returns (xref, rectangle)."""
         document = self.backend.document
-        where = self.rect(pno, start, end)
         made, text = stamp_art.art(self.chosen, document, pno)
         with made:
+            # the time in it may be longer now than in its picture
+            where = self.rect(pno, start, end, (made[0].rect.width, made[0].rect.height))
             annot = stamp_library.place_art(document, made, pno, tuple(where), content=text)
         return annot.xref, tuple(where)
 

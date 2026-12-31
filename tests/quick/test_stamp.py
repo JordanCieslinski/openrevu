@@ -338,3 +338,47 @@ def test_the_button_list_and_ghost_in_the_window(window, folder):
     window.key(Qt.Key_Escape)
     pump(lambda: not panel.property("visible"))
     assert not b.document.markups()
+
+
+# --- a small stamp on a whole sheet of paper, as Bluebeam keeps them ---
+def sheet(path, where=(72, 72, 360, 144), paper=False, rotation=0):
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+    if paper:
+        page.draw_rect(page.rect, color=(1, 1, 1), fill=(1, 1, 1))
+    if where:
+        annot = page.add_rect_annot(where)               # Bluebeam's artwork is markups, not page content
+        annot.set_border(width=0)
+        annot.set_colors(stroke=(1, 0, 0), fill=(1, 0, 0))
+        annot.update()
+    page.set_rotation(rotation)
+    doc.save(str(path))
+    return str(path)
+
+
+@pytest.mark.parametrize("paper", (False, True))
+@pytest.mark.parametrize("rotation", (0, 90))
+def test_a_pdf_stamp_is_cut_down_to_what_is_drawn(tmp_path, paper, rotation):
+    made = stamp_art.load_art(sheet(tmp_path / "small.pdf", paper=paper, rotation=rotation))
+    width, height = (288, 72) if rotation == 0 else (72, 288)
+    assert (made[0].rect.width, made[0].rect.height) == pytest.approx((width, height), abs=3)
+    pix = made[0].get_pixmap()
+    assert pix.pixel(pix.width // 2, pix.height // 2) == RED
+
+
+def test_an_empty_page_and_a_full_one_are_left_as_they_are(tmp_path):
+    for where in (None, (0, 0, 612, 792)):
+        assert stamp_art.load_art(sheet(tmp_path / "whole.pdf", where))[0].rect == fitz.Rect(0, 0, 612, 792)
+
+
+def test_the_cut_down_stamp_is_what_gets_placed(backend, tmp_path):
+    root = tmp_path / "stamps"
+    root.mkdir()
+    sheet(root / "Small.pdf", (72, 72, 172, 122))
+    open_plan(backend, tmp_path)
+    use(backend, root)
+    choose(backend, "Small")
+    Hand(backend).click((300, 250))
+    placed, = stamps(backend)
+    assert (placed.rect.width, placed.rect.height) == pytest.approx((100, 50), abs=2)
+    assert tuple(page_picture(backend.document, 0, 1)[250, 300]) == RED

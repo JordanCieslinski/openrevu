@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 import pymupdf as fitz
 
 from openrevu import stamp_library as library
 
+from . import stamp_fields
+
 PICTURE = 240            # pixels on the long side of a preview
 MOST = 300               # files listed
+LOOK = 1600              # pixels on the long side of the page searched for the stamp
+PAPER = 245              # as light as this, or lighter, is paper
 GREEN, BLUE, ORANGE, RED = (0.0, 0.45, 0.2), (0.05, 0.3, 0.7), (0.8, 0.4, 0.0), (0.8, 0.05, 0.05)
 
 
@@ -49,8 +54,8 @@ def listing(folder):
     return out
 
 
-def load_art(path) -> fitz.Document:
-    """The file as a one page PDF. ValueError if it cannot be a stamp."""
+def load_art(path, doc=None) -> fitz.Document:
+    """The file as a one page PDF, its date, time and name filled in. ValueError if it cannot be a stamp."""
     ext = library.TYPES.get(os.path.splitext(path)[1].lower())
     if not ext:
         raise ValueError("Choose a PNG, JPG, SVG or PDF file.")
@@ -59,8 +64,30 @@ def load_art(path) -> fitz.Document:
     except OSError:
         raise ValueError("The file cannot be read.") from None
     if ext == "pdf":
-        data = library._flat_page(data, 0)              # its first page, as it looks
-    return library._art_from_data(data, ext)
+        data = library._flat_page(stamp_fields.fill(data, doc), 0)              # its first page, as it looks
+    made = library._art_from_data(data, ext)
+    return _trimmed(made) if ext == "pdf" else made
+
+
+def _trimmed(made) -> fitz.Document:
+    """The page cut down to what is drawn on it: Bluebeam keeps a stamp in the corner of a whole sheet of paper."""
+    page = made[0]
+    size = page.rect
+    zoom = LOOK / max(size.width, size.height)
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), colorspace=fitz.csGRAY, alpha=False)
+    ink = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width] < PAPER
+    across, down = np.flatnonzero(ink.any(axis=0)), np.flatnonzero(ink.any(axis=1))
+    if not len(across):
+        return made                                     # nothing but white: leave it as it is
+    # one pixel to spare, so that no edge is shaved
+    box = fitz.Rect(across[0] - 1, down[0] - 1, across[-1] + 2, down[-1] + 2) / zoom & size
+    if box.width < 1 or box.height < 1 or (box.width > size.width * .98 and box.height > size.height * .98):
+        return made
+    out = fitz.open()
+    out.new_page(width=box.width, height=box.height).show_pdf_page(
+        fitz.Rect(0, 0, box.width, box.height), made, 0, clip=box)
+    made.close()
+    return out
 
 
 def art(key, doc=None, pno=0):
@@ -68,7 +95,7 @@ def art(key, doc=None, pno=0):
     kind, _, rest = key.partition(":")
     if kind == "builtin":
         return library._text_art(BUILT_IN[rest], doc, pno)
-    return load_art(rest), os.path.splitext(os.path.basename(rest))[0]
+    return load_art(rest, doc), os.path.splitext(os.path.basename(rest))[0]
 
 
 def picture(key):
