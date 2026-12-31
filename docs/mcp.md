@@ -95,16 +95,22 @@ Pages are numbered from 1. Positions are page points (1/72 inch of paper) as the
 | `get_page_info` | Size, rotation, scale, detail viewports, sheet number |
 | `render_page` | Picture of a page or a region, with or without markups |
 | `get_page_text`, `get_vectors`, `snap_points` | Words, line work, exact corners |
-| `get_scale`, `set_scale` | Read or set the scale: preset, ratio, or two points and a known length |
+| `get_scale`, `set_scale` | Read or set the scale of a page, all pages or a detail window (preset, ratio, or two points and a known length); list, change and delete windows; `preview` counts the measurements a change would reach |
 | `measure_length`, `measure_perimeter`, `measure_area`, `fill_area` | Measurements (area with cutouts; depth gives volume; height gives wall area, slope the true size) |
 | `set_measurement`, `set_units` | Depth, slope, rise and drop, wall sides and openings, totalled quantity, display units |
 | `place_counts` | Count markers (symbol and size) |
 | `find_symbols`, `place_symbol_counts` | Search for a repeated symbol, then count the matches |
 | `add_markup` | Rectangle, cloud, text, callout, highlight, note |
-| `list_markups`, `update_markup`, `delete_markups` | Review and change markups |
+| `list_markups`, `update_markup`, `delete_markups` | Review and change markups: text, status, colour, line width, fill, move; how a measurement is written and labelled, and how far its line is pulled out |
+| `list_stamps`, `place_stamp` | Place a stamp from your stamp folder or a built-in one (new interface only; no other files) |
+| `edit_pages` | Page labels, copy / cut / paste between open documents, delete, move, rotate, blank pages, pages from a PDF, flatten, grayscale (new interface only). Each is one undo step and stays unsaved until you save |
+| `print_document` | Opens the print sheet for you to confirm; it never prints by itself (new interface only) |
 | `takeoff_summary`, `list_assemblies`, `set_assembly` | Totals and costs |
 | `export_takeoff`, `save_copy` | New `.xlsx` / `.csv` / `.pdf` files |
 | `undo` | Undo Claude's last step (your own only with `force`) |
+
+The `measure_` tools take the same look options (`format`, `label`, `line_width`, `fill`, and `extension` for a
+length). In the new interface Claude's measurements are written and labelled like the ones you draw.
 
 A call with several items is one undo step: all of them are added, or none. Measuring needs a calibrated page;
 counting does not. Markups made through the connection have the author `Claude`.

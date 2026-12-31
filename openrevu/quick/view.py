@@ -778,7 +778,8 @@ class PageView(QObject):
     # --- thumbnails ---
     @Slot(int)
     def want_thumb(self, pno):
-        if 0 <= pno < len(self.pages) and not self.sheets.rows[pno]["thumb"]:
+        # a tab whose pages were changed while it was behind has its old rows until renew()
+        if 0 <= pno < min(len(self.pages), self.document.page_count) and not self.sheets.rows[pno]["thumb"]:
             if ("m", pno) in self._raw:
                 self._make_thumb(pno)
             else:

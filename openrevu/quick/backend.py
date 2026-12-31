@@ -318,7 +318,9 @@ class Backend(QObject):
         self._search_query, self._hits = "", {}
         self.results.reset([])
         self.view.set_document(self.document, tab.password if tab else None, tab.id if tab else 0)
+        before = self.page_tools.snapshot() if tab else None    # the pages as they were when it was left
         if tab and self.view.renew():               # its pages were changed while another tab was shown
+            self.page_tools.follow(before)
             self._pages_changed()
             tab.text = None
         self._tsel = tab.text if tab and self._tool == "textSelect" else None
