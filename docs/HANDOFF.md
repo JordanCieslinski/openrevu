@@ -25,10 +25,17 @@ The approved design is in `docs/design/` (three pictures and `mockup.html`).
 ### New interface: what works
 Open/save/save as, several documents in tabs, pictures opened as PDFs (saving never writes over the picture), continuous scroll and zoom, thumbnails, selecting and editing, undo, an inspector that appears only on selection, markups list, Ctrl+K search, share, light/dark/follow system (remembered).
 - Every tool is on the bar, one click each; groups fold into a list only when the window is too narrow. A double-click on a tool keeps it. Undo and redo are at the bottom left.
-- After placing text, a callout, a note, a highlight or a shape the tool goes back to Pan and the new markup is selected with working handles. Pen, Count and the measure tools stay chosen (chosen by Claude; the owner has been told).
+- Every tool goes back to Pan once its markup is placed, with the markup selected. Only Count stays, until Enter or Esc; a double-click on a tool keeps it on.
 - Pan (Shift+V, the starting tool and the last stop of Esc): drag pans, a click picks a markup, a double-click opens the zoom box the owner drew from Bluebeam (drag up or down in it, + and -, closes on a click outside or Esc); holding the second press and dragging zooms at once; middle double-click fits the page.
 - Snapping (F8 or the magnet, on by default, Alt/Option bypasses): ends, crossings, midpoints, then lines, of the drawing and of markups. The lines are read by a second helper process (`snapping.py`), so scans, which have none, do not snap.
 - New blank PDF (Ctrl+N) and rotating one or all pages (sidebar buttons, right-click on a thumbnail, Page menu). `view.renew()` must follow anything that changes the pages themselves.
+- In Pan, dragging a selected markup moves it. With a tool in hand and the page zoomed in, resting the pointer near the edge slides the page (`edgeslide.py`).
+- Measurements: each has its own format (feet and inches by default for new ones), label font, size, colour and box (`measure_style.py`, `measure_label.py`); a length's line can be pulled away from its points (`measure_extend.py`, PDF /LL). Fill can be None everywhere.
+- Set Scale on the bar: this page, all pages or a detail window, which can be changed or deleted (`scale_ops.py`, `quick/scaleflow.py`).
+- Bottom bar: pages, slider, zoom. Sidebar: several pages (Shift, Ctrl/Cmd), right-click for cut, copy, paste, delete, insert blank, insert from a PDF, rotate, flatten, grayscale, labels, print; PDFs and pictures dropped on it are added after a chosen page (`quick/page_ops.py` has no Qt, `quick/page_tools.py`).
+- Flatten is Ctrl/Cmd+Shift+M; the markups list moved to Ctrl+Alt+L. Print (Ctrl/Cmd+P) renders in a helper process (`print_job.py`, `print_worker.py`).
+- Stamps are read from an ordinary folder the owner picks, plus five built-in ones (`quick/stamps.py`, `quick/stamp_art.py`).
+- Claude connection (File > Allow Claude to Connect): `mcp_tools.Tools` serves both apps through a host (`ClassicHost`, `quick/claude.py` QuickHost). 35 tools, listed in `docs/mcp.md`. Print only opens the sheet; nothing is saved until the owner saves. Shared Qt code imports from `openrevu/_qt.py`.
 - Select (V). Select Text (Shift+T): words and lines like an editor, copy, highlight, underline, strikeout; the page's characters come from the helper process.
 - Text boxes and callouts: a corner handle scales box and text together, a side rewraps; font size in the inspector; Set as Default per markup type, kept in QSettings under `quick/` (memory only with `OPENREVU_NO_SETTINGS`).
 Pages are drawn without markups in a helper process (`worker.py`, `render.py`); markups are drawn over them from the live document (`compose.py`). The interface thread never waits for a page.
@@ -36,15 +43,15 @@ Pages are drawn without markups in a helper process (`worker.py`, `render.py`); 
 The first Mac build ran on the owner's M3 Pro, built there with `bash packaging/build-quick-mac.sh` (no GitHub needed). The changes made after that trial have not been seen on a Mac.
 
 ### New interface: known gaps
-- **Unchecked on a Mac**: the icon, the zoom box, snapping, Option to bypass it, right-click on thumbnails, tabs beside the traffic lights, menu bar shortcuts, the new tools with a trackpad, opening pictures from Finder. Tests force the Mac layout on Windows with drawn stand-ins for the lights.
+- **Unchecked on a Mac**: everything added in the fifth build (measuring, pages, print, stamps, Claude), the icon, the zoom box, snapping, Option to bypass it, right-click on thumbnails, tabs beside the traffic lights, menu bar shortcuts, the new tools with a trackpad, opening pictures from Finder. Tests force the Mac layout on Windows with drawn stand-ins for the lights.
 - Text selection stays on one page. Only the first frame of a GIF opens. Rich-text boxes from other programs resize as plain boxes and their text does not scale.
 - Text columns that the PDF stores row by row are selected across, not down. On slanted text the selection shows as an upright box.
 - After more than three crashes of the helper process, pages stop being drawn until the app is restarted (`render.py`, `_restart`).
 - Snapping: curves only at their ends; pen, text boxes, notes, highlights and moving a whole markup do not snap. The first pointer move after an edit takes 17-54 ms with 300 markups.
 - Markups made before a page is turned turn with it, so their text reads sideways. A turned page is blank for a moment until it is drawn again. Turning a page of a 400-page file holds the interface about 0.6 s (the undo snapshot).
 - Duplicate skips stamps and some other types. Turned markups cannot be resized.
-- The measurement label has a white box that overlaps the drawing's text and leaves its text off centre. It comes from the engine (`core.py` labels), so it also affects the classic app.
-- Lengths show as decimal feet; the design shows feet and inches and "sq ft".
+- Never tried: a real printer or the real print dialog, native file dialogs, and the Claude connection from the packaged Mac app (the build script checks that the server answers).
+- Grayscale holds the window while it works. Extension lines are as thick as the line. Labels made by the classic app keep their white box. A slow network stamp folder can stall the stamp list.
 - `arrange.py` imports `toolchest.py` -> `tool_look.py` -> PyQt5, so the new interface cannot use it yet. Never load PyQt5 and PySide6 in one process.
 
 ### New interface: speed on a very dense 36x24 in file (measured by the coder)
@@ -55,8 +62,8 @@ The first Mac build ran on the owner's M3 Pro, built there with `bash packaging/
 
 ## Next steps
 1. The owner tries the new build on the Mac (quit the old app first; the build script waits for that).
-2. Fix the measurement label box, feet and inches and the drop/undo pause.
-3. After the owner approves the feel, move features over in batches: pages, stamps, forms, split view and windows, compare, takeoff tools and legends, tool chest, batch, signatures, printing, settings, MCP. `docs/revu-parity.md` lists them all.
+2. Shorten the drop/undo pause on dense drawings.
+3. After the owner approves the feel, move features over in batches: forms, split view and windows, compare, takeoff tools and legends, tool chest, batch, signatures, settings. `docs/revu-parity.md` lists them all.
 
 ## Not planned
 Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint/ProjectWise, forms that run scripts. Not built: camera or scanner pictures.
