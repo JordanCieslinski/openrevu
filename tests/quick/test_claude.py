@@ -6,6 +6,7 @@ import csv
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import threading
 import time
@@ -13,7 +14,7 @@ import time
 import numpy as np
 import pymupdf as fitz
 import pytest
-from PySide6.QtCore import QCoreApplication, QObject
+from PySide6.QtCore import QCoreApplication, QMetaObject, QObject
 from PySide6.QtGui import QGuiApplication
 
 from openrevu import mcp_server
@@ -134,7 +135,7 @@ def plan(on, tmp_path):
 # ---------- the switch ----------
 def test_the_switch_is_off_until_turned_on_and_is_remembered(app, tmp_path):
     assert not app.claude.on and not os.path.exists(mcp_server.connection_file())
-    refused("status", "turn on Claude connection")
+    refused("status", "turn on the AI connection")
     app.claude.restore()                                   # never chosen: stays off
     assert not app.claude.on
     app.run("claude")                                      # no document is needed
@@ -143,11 +144,13 @@ def test_the_switch_is_off_until_turned_on_and_is_remembered(app, tmp_path):
     pump(lambda: sheet(app).property("opened"))
     assert named(app, "claudeCommand").property("text") == app.claude.command
     assert app.claude.command.startswith('claude mcp remove openrevu; claude mcp add --scope user openrevu -- "')
-    app.claude.copyCommand()
+    QMetaObject.invokeMethod(named(app, "claudeCopy"), "clicked")
     assert QGuiApplication.clipboard().text() == app.claude.command
     close_sheets(app)
-    assert named(app, "claudeBadge").property("visible")
-    assert call("status")["connected"] and app.claude.used
+    badge = named(app, "claudeBadge")
+    assert badge.property("visible") and badge.property("label") == "AI Can Connect"
+    assert call("status")["connected"] and app.claude.used and app.claude.client == "Claude"
+    assert badge.property("label") == "AI Connected"
     app.claude.shutdown()                                  # closing the app keeps the choice
     assert not os.path.exists(mcp_server.connection_file()) and app.settings.get("claude") is True
     app.claude.restore()
@@ -155,6 +158,35 @@ def test_the_switch_is_off_until_turned_on_and_is_remembered(app, tmp_path):
     app.run("claude")
     assert not app.claude.on and app.settings.get("claude") is False
     assert not os.path.exists(mcp_server.connection_file())
+
+
+def test_the_sheet_explains_chatgpt_too(app):
+    app.run("claude")
+    pump(lambda: sheet(app).property("opened"))
+    assert not sheet(app).property("chatgpt") and "Terminal" in named(app, "claudeSteps").property("text")
+    QMetaObject.invokeMethod(named(app, "chooseChatgpt"), "clicked")
+    assert "Add server" in named(app, "claudeSteps").property("text")
+    line = named(app, "claudeCommand").property("text")
+    assert line == app.claude.chatgptCommand == " ".join(mcp_server.mcp_command()) and "claude mcp" not in line
+    QMetaObject.invokeMethod(named(app, "claudeCopy"), "clicked")
+    assert QGuiApplication.clipboard().text() == line
+
+
+@pytest.mark.parametrize("client, who", [
+    (None, "Claude"), ("claude-code", "Claude"), ("claude-ai", "Claude"), ("local-agent-mode-openrevu", "Claude"),
+    ("codex-mcp-client", "ChatGPT"), ("ChatGPT", "ChatGPT"), ("openai-mcp", "ChatGPT"), ("something", "AI"),
+    (["x"], "Claude")])
+def test_who_a_client_is(client, who):
+    assert mcp_server.client_name(client) == who
+
+
+def test_the_work_of_each_is_signed(plan, on):
+    def place(client):
+        threaded(lambda: mcp_server.call_app("place_counts", dict(page=1, points=[[10, 10]], group="x"), client=client))
+    for client in ("codex-mcp-client", "claude-code", "codex-mcp-client"):
+        place(client)
+    assert [m.author for m in on.document.markups()] == ["ChatGPT", "Claude", "ChatGPT"]
+    assert on.claude.client == "ChatGPT" and on.document.author not in ("Claude", "ChatGPT")
 
 
 def test_another_openrevu_has_it_on(app):
@@ -456,3 +488,29 @@ def test_end_to_end_over_stdio(app, tmp_path):
     image, areas, found = threaded(lambda: asyncio.run(session(takeoff)))
     assert image.type == "image" and sum(r["value"] for r in areas["results"]) == 676 and found["count"] == 18
     assert len(app.document.markups()) == 3 and app.tabRows.rows[0]["modified"]
+
+
+def test_the_server_says_who_started_it(plan, on):
+    """As the ChatGPT desktop app starts it: by its command, with its own name in the first message."""
+    messages = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                    "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": {"name": "codex-mcp-client", "title": "Codex", "version": "1"}}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                    "name": "place_counts", "arguments": {"page": 1, "points": [[10, 10]], "group": "x"}}}]
+
+    def talk():
+        server = subprocess.Popen([sys.executable, "-m", "openrevu.mcp_server"], cwd=ROOT, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True)
+        try:
+            for message in messages:
+                server.stdin.write(json.dumps(message) + "\n")
+            server.stdin.flush()
+            return [json.loads(server.stdout.readline()) for _ in range(2)]
+        finally:
+            server.kill()
+            server.communicate()
+
+    first, second = threaded(talk)
+    assert first["result"]["serverInfo"]["name"] == "openrevu" and not second["result"].get("isError")
+    assert [m.author for m in on.document.markups()] == ["ChatGPT"] and on.claude.client == "ChatGPT"

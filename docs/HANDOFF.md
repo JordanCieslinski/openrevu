@@ -35,7 +35,7 @@ Open/save/save as, several documents in tabs, pictures opened as PDFs (saving ne
 - Bottom bar: pages, slider, zoom. Sidebar: several pages (Shift, Ctrl/Cmd), right-click for cut, copy, paste, delete, insert blank, insert from a PDF, rotate, flatten, grayscale, labels, print; PDFs and pictures dropped on it are added after a chosen page (`quick/page_ops.py` has no Qt, `quick/page_tools.py`).
 - Flatten is Ctrl/Cmd+Shift+M; the markups list moved to Ctrl+Alt+L. Print (Ctrl/Cmd+P) renders in a helper process (`print_job.py`, `print_worker.py`).
 - Stamps are read from an ordinary folder the owner picks, plus five built-in ones (`quick/stamps.py`, `quick/stamp_art.py`).
-- Claude connection (File > Allow Claude to Connect): `mcp_tools.Tools` serves both apps through a host (`ClassicHost`, `quick/claude.py` QuickHost). 35 tools, listed in `docs/mcp.md`. Print only opens the sheet; nothing is saved until the owner saves. Shared Qt code imports from `openrevu/_qt.py`.
+- Claude and ChatGPT connection (File > Allow AI to Connect; ChatGPT not yet tried with its own app): `mcp_tools.Tools` serves both apps through a host (`ClassicHost`, `quick/claude.py` QuickHost). 35 tools, listed in `docs/mcp.md`. Print only opens the sheet; nothing is saved until the owner saves. Shared Qt code imports from `openrevu/_qt.py`.
 - Select (V). Select Text (Shift+T): words and lines like an editor, copy, highlight, underline, strikeout; the page's characters come from the helper process.
 - Text boxes and callouts: a corner handle scales box and text together, a side rewraps; font size in the inspector; Set as Default per markup type, kept in QSettings under `quick/` (memory only with `OPENREVU_NO_SETTINGS`).
 Pages are drawn without markups in a helper process (`worker.py`, `render.py`); markups are drawn over them from the live document (`compose.py`). The interface thread never waits for a page.
@@ -97,7 +97,7 @@ The owner plans to continue with Claude Code on the Mac. Work in one place at a 
 - No pull request unless asked. Do not push `v*` tags: they publish a release.
 - `ci.yml` tests on three systems. Mac build: `gh workflow run release.yml -R JordanCieslinski/openrevu --ref main`. In its `OpenRevu-macOS` artifact use `OpenRevu-1.0.0-macOS-arm64-app.zip`, not the other zip. Mac runners are often unavailable ("not acquired by Runner"): rerun the failed job.
 - Latest classic build: https://github.com/JordanCieslinski/openrevu/actions/runs/52535409257
-- Claude connection on the Mac: the line in the new app's File > Allow Claude to Connect sheet. It replaces the classic app's entry, whose server does not offer the new tools.
+- Claude connection on the Mac: the line in the new app's File > Allow AI to Connect sheet. It replaces the classic app's entry, whose server does not offer the new tools.
 
 ## License
 AGPL-3.0, required by PyMuPDF and the original project.

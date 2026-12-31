@@ -103,11 +103,11 @@ def test_start_stop_and_second_instance(win, bridge):
     assert mcp_server.read_connection() == info
     bridge.stop()
     assert not os.path.exists(mcp_server.connection_file()) and not bridge.running
-    refused("status", "turn on Claude connection")
+    refused("status", "turn on the AI connection")
     # a stale file (the app crashed) is replaced
     os.makedirs(mcp_server.state_dir(), exist_ok=True)
     pathlib.Path(mcp_server.connection_file()).write_text(json.dumps({"port": 9, "token": "old", "pid": 2 ** 30}))
-    refused("status", "turn on Claude connection")
+    refused("status", "turn on the AI connection")
     assert bridge.start() and call("status")["connected"]
 
 
@@ -523,7 +523,7 @@ def test_end_to_end_over_stdio(win, tmp_path):
         return tools, result, client.instructions
 
     tools, result, instructions = pump(lambda: asyncio.run(session(closed)))
-    assert result.is_error and "Open OpenRevu and turn on Claude connection" in result.content[0].text
+    assert result.is_error and "Open OpenRevu and turn on the AI connection" in result.content[0].text
     assert "never" in instructions and "set_scale" in instructions
     assert tools["render_page"].annotations.read_only_hint and tools["delete_markups"].annotations.destructive_hint
     assert not tools["measure_area"].annotations.destructive_hint

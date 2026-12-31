@@ -1,5 +1,5 @@
 """The bar under the drawing: pages and zoom."""
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QObject, QPointF, Qt
 from PySide6.QtTest import QTest
 
 from conftest import NONE, make_pdf, pump
@@ -91,3 +91,27 @@ def test_it_fits_beside_undo_and_redo_at_every_width(window, tmp_path):
                     assert not overlaps(mine, box(named(w, name))), (width, sidebar, listed, name)
                 assert mine[2] <= width, (width, sidebar, listed, mine)
                 assert named(w, "pageNumber") is not None
+
+
+def test_the_ai_badge_keeps_to_the_right_corner(window, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENREVU_MCP_DIR", str(tmp_path / "mcp"))       # never the person's own connection file
+    w = window
+    w.backend.claude.toggle()
+    w.settle(3)
+    w.root.findChild(QObject, "claudeSheet").setProperty("visible", False)
+    try:
+        for opened in (False, True):
+            if opened:
+                twelve(w, tmp_path)
+            for sidebar in (True, False):
+                for width in (800, 900, 1000, 1200, 1440, 1920):
+                    resize(w, width, sidebar)
+                    badge, where = named(w, "claudeBadge"), (opened, sidebar, width)
+                    mine = box(badge)
+                    assert width - 24 <= mine[2] <= width and w.root.height() - 24 <= mine[3] <= w.root.height(), where
+                    assert not (width >= 1200 and badge.property("compact")), where
+                    if opened:
+                        bar = box(named(w, "bottomBar"))
+                        assert not overlaps(mine, bar) and not overlaps(bar, box(named(w, "history"))), where
+    finally:
+        w.backend.claude.toggle()

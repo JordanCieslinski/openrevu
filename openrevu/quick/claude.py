@@ -1,4 +1,4 @@
-"""Claude in the Qt Quick interface: the switch (File and More menus) and what mcp_tools needs from this window.
+"""Claude and ChatGPT in the Qt Quick interface: the switch (File and More menus) and what mcp_tools needs from this window.
 
 The operations are mcp_tools.Tools and the listener is mcp_bridge.McpBridge, both shared with the classic
 application. Off until the person turns it on; the choice is remembered."""
@@ -172,30 +172,32 @@ class Claude(QObject):
         super().__init__(backend)
         self.backend = backend
         self.bridge = None                                    # made when first wanted: it loads the engine tools
-        self._used = False
+        self._client = ""                                     # who asked last: "Claude", "ChatGPT" or "AI"
 
     on = Property(bool, lambda self: bool(self.bridge and self.bridge.running), notify=changed)
-    used = Property(bool, lambda self: self._used, notify=changed)        # Claude has asked for something
-    command = Property(str, lambda self: mcp_server.add_command(), constant=True)
+    used = Property(bool, lambda self: bool(self._client), notify=changed)        # it has asked for something
+    client = Property(str, lambda self: self._client, notify=changed)
+    command = Property(str, lambda self: mcp_server.add_command(), constant=True)              # for Terminal
+    chatgptCommand = Property(str, lambda self: mcp_server.command_line(), constant=True)      # for its settings
 
     def _start(self) -> bool:
         if self.bridge is None:
             from openrevu.mcp_bridge import McpBridge
             self.bridge = McpBridge(self.backend, QuickHost(self.backend))
             self.bridge.state_changed.connect(self._state)
-            self.bridge.activity.connect(self._activity)
+            self.bridge.served.connect(self._served)
         if self.bridge.start():
             return True
         self.backend.message.emit(self.bridge.error)
         return False
 
     def _state(self, on):
-        self._used = False
+        self._client = ""
         self.changed.emit()
 
-    def _activity(self, text):
-        if text.startswith("Claude:") and not self._used:
-            self._used = True
+    def _served(self, who):
+        if who != self._client:
+            self._client = who
             self.changed.emit()
 
     @Slot()
@@ -205,7 +207,7 @@ class Claude(QObject):
             self.backend.settings.set("claude", False)
         elif self._start():
             self.backend.settings.set("claude", True)
-            self.backend.uiRequest.emit("claudeOn")           # how to tell Claude about this app
+            self.backend.uiRequest.emit("claudeOn")           # how to tell the AI about this app
 
     @Slot()
     def restore(self):
@@ -213,9 +215,9 @@ class Claude(QObject):
         if self.backend.settings.get("claude") is True:
             self._start()
 
-    @Slot()
-    def copyCommand(self):
-        QGuiApplication.clipboard().setText(self.command)
+    @Slot(str)
+    def copy(self, text):
+        QGuiApplication.clipboard().setText(text)
 
     def shutdown(self):
         """The app is closing. The choice stays."""

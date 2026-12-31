@@ -13,7 +13,7 @@ import tempfile
 
 from ._qt import QtCore, QtNetwork, QtWidgets as W, Signal
 from ._util import replace_file
-from .mcp_server import MAX_REPLY, MAX_REQUEST, connection_file, read_connection
+from .mcp_server import MAX_REPLY, MAX_REQUEST, client_name, connection_file, read_connection
 from .mcp_tools import Pending, Refused, Tools
 from .recovery import pid_alive
 
@@ -89,9 +89,10 @@ class _Connection(QtCore.QObject):
 
 class McpBridge(QtCore.QObject):
     """McpBridge(window, host=None): start(), stop(), running. state_changed(bool) follows start/stop (also emitted with False
-    when start fails); activity(str) is a short line for the status bar."""
+    when start fails); activity(str) is a short line for the status bar; served(str) names who was just answered."""
     state_changed = Signal(bool)
     activity = Signal(str)
+    served = Signal(str)
 
     def __init__(self, window, host=None):
         super().__init__(window)
@@ -117,7 +118,7 @@ class McpBridge(QtCore.QObject):
         self.error = ""
         path = connection_file()
         if self._in_use():
-            return self._fail("Another OpenRevu window already has the Claude connection on. Turn it off there "
+            return self._fail("Another OpenRevu window already has the AI connection on. Turn it off there "
                               "first.")
         server = QtNetwork.QTcpServer(self)
         if not server.listen(QtNetwork.QHostAddress(QtNetwork.QHostAddress.LocalHost), 0):
@@ -139,7 +140,7 @@ class McpBridge(QtCore.QObject):
             return self._fail(f"Cannot write the connection file: {e}")
         self._server, self._token, self._file = server, token, path
         server.newConnection.connect(self._accept)
-        self.activity.emit("Claude connection is on.")
+        self.activity.emit("AI connection is on.")
         self.state_changed.emit(True)
         return True
 
@@ -160,7 +161,7 @@ class McpBridge(QtCore.QObject):
             except OSError:
                 pass
         self._token = self._file = None
-        self.activity.emit("Claude connection is off.")
+        self.activity.emit("AI connection is off.")
         self.state_changed.emit(False)
 
     def _fail(self, message) -> bool:
@@ -192,26 +193,30 @@ class McpBridge(QtCore.QObject):
 
     def _handle(self, conn, line):
         """One authorized request. Nothing may escape: the app's excepthook would open a dialog."""
-        method = None
+        method, who = None, "AI"
         try:
             try:
                 request = json.loads(line.decode("utf-8"), parse_constant=_no_constant)
                 method, params = request["method"], request.get("params", {})
+                who = client_name(request.get("client"))
             except (ValueError, KeyError, TypeError, RecursionError):
                 raise Refused("malformed request") from None
+            self.tools.author = who
             result = self.tools.call(method, params)
             if isinstance(result, Pending):
                 conn.pending = result
 
                 def done(ok, value):
-                    self.activity.emit(f"Claude: {method}" + ("" if ok else " failed"))
+                    self.activity.emit(f"{who}: {method}" + ("" if ok else " failed"))
                     conn.reply(ok, value)
 
                 result.done = done
-                self.activity.emit("Claude: searching for symbols…")
+                self.activity.emit(f"{who}: searching for symbols…")
+                self.served.emit(who)
                 return
             conn.reply(True, result)
-            self.activity.emit(f"Claude: {method}")
+            self.activity.emit(f"{who}: {method}")
+            self.served.emit(who)
         except Refused as e:
             conn.reply(False, str(e))
         except Exception as e:  # noqa: BLE001 - every failure is an error reply, never a dialog

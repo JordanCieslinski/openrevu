@@ -356,6 +356,7 @@ class Main(ChestOps, SplitView, Detached, DocumentOps, FormOps, MarkupEdit, List
         self.shortcuts = shortcuts.install(self)
         self.mcp.state_changed.connect(self._claude_state)
         self.mcp.activity.connect(self._claude_activity)
+        self.mcp.served.connect(self._claude_served)
         self.setAcceptDrops(True)
         g, s = self.prefs.get("geometry"), self.prefs.get("state")
         if g and s:
@@ -1956,9 +1957,10 @@ class Main(ChestOps, SplitView, Detached, DocumentOps, FormOps, MarkupEdit, List
         self.lbl_claude.setVisible(on)
 
     def _claude_activity(self, text):
-        if text.startswith("Claude:"):
-            self.lbl_claude.setText("Claude connected")
         self.statusBar().showMessage(text)
+
+    def _claude_served(self, who):
+        self.lbl_claude.setText(f"{who} connected")
 
     def claude_help_dialog(self):
         command = mcp_command()

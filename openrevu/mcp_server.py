@@ -19,8 +19,8 @@ MAX_REQUEST = 4 * 1024 * 1024
 MAX_REPLY = 32 * 1024 * 1024
 TIMEOUT = 330          # seconds; longer than the app's own limit for a symbol search
 
-NOT_RUNNING = ("OpenRevu is not reachable. Open OpenRevu and turn on Claude connection "
-               "(in the app), then try again.")
+NOT_RUNNING = ("OpenRevu is not reachable. Open OpenRevu and turn on the AI connection "
+               "(in the File menu), then try again.")
 
 
 def state_dir() -> str:
@@ -75,17 +75,34 @@ def add_command() -> str:
     return "claude mcp remove openrevu; claude mcp add --scope user openrevu -- " + " ".join(parts)
 
 
+def command_line() -> str:
+    """The command for the ChatGPT desktop app's Settings > MCP servers. That field takes a path with spaces as it is;
+    only an install run from source has arguments."""
+    return " ".join(mcp_command())
+
+
+def client_name(client) -> str:
+    """Whose work it is, from the name an MCP client gives itself: "claude-code", "codex-mcp-client" (also the ChatGPT
+    desktop app). A server program from before this sent none: only Claude was offered then."""
+    if not isinstance(client, str) or not client:
+        return "Claude"
+    client = client.lower()
+    if any(n in client for n in ("codex", "chatgpt", "openai")):
+        return "ChatGPT"
+    return "Claude" if "claude" in client or client.startswith("local-agent-mode") else "AI"
+
+
 class AppError(Exception):
     """A failure to report to Claude as it is."""
 
 
-def call_app(method: str, params: dict, timeout: float = TIMEOUT):
+def call_app(method: str, params: dict, timeout: float = TIMEOUT, client: str | None = None):
     """Send one request to the app. Reads the connection file every time, so restarting the app just works."""
     info = read_connection()
     if info is None or not pid_alive(info["pid"]):
         raise AppError(NOT_RUNNING)
     try:
-        request = json.dumps({"method": method, "params": params}, allow_nan=False).encode("utf-8")
+        request = json.dumps({"method": method, "params": params, "client": client}, allow_nan=False).encode("utf-8")
     except ValueError:
         raise AppError("Numbers must be finite.") from None
     if len(request) >= MAX_REQUEST:
@@ -153,8 +170,15 @@ def build_server():
     from mcp.types import ToolAnnotations
     from pydantic import BaseModel, ConfigDict, Field
 
+    caller = [None]            # the name of the program that started this one; there is one for each server
+
+    async def remember_client(ctx, call_next):
+        info = getattr(getattr(ctx.session, "client_params", None), "client_info", None)
+        caller[0] = getattr(info, "name", None) or caller[0]
+        return await call_next(ctx)
+
     server = MCPServer("openrevu", title="OpenRevu", instructions=INSTRUCTIONS, version=__version__,
-                       log_level="WARNING")
+                       log_level="WARNING", middleware=[remember_client])
 
     Point = Annotated[list[float], Field(min_length=2, max_length=2, description="[x, y] in visual page points")]
     Box = Annotated[list[float], Field(min_length=4, max_length=4, description="[x0, y0, x1, y1] in page points")]
@@ -232,7 +256,7 @@ def build_server():
     def request(method, **params):
         params = {k: v for k, v in params.items() if v is not None}
         try:
-            return call_app(method, params)
+            return call_app(method, params, client=caller[0])
         except AppError as e:
             raise ToolError(str(e)) from None
 

@@ -382,17 +382,21 @@ ApplicationWindow {
 
     ClaudeBadge {
         id: claudeBadge
-        x: backend.hasDocument ? history.x : window.safeLeft + Theme.edge
-        y: window.height - height - Theme.edge - (backend.hasDocument ? history.height + Theme.gap : 0)   // the bar has the rest of the row
+        x: window.width - width - Theme.edge - window.safeRight
+        y: window.height - height - Theme.edge
+        // a narrow window needs the room for the pages and zoom
+        compact: backend.hasDocument && window.width - Theme.edge - window.safeRight
+                 - fullWidth - Theme.gap - bottomBar.least < bottomBar.fixed
         onClicked: dialogs.claudeConnection()
     }
-    // Pages and zoom: centred under the drawing, or as near as Undo and Redo allow.
+    // Pages and zoom: centred under the drawing, or as near as Undo, Redo and the AI badge allow.
     BottomBar {
         id: bottomBar
         objectName: "bottomBar"
         visible: backend.hasDocument
         readonly property real least: history.x + history.width + Theme.gap
         readonly property real most: window.width - Theme.edge - window.safeRight
+                                     - (claudeBadge.visible ? claudeBadge.width + Theme.gap : 0)
         room: most - least
         x: Math.round(Math.max(least, Math.min((window.width + (window.sidebarVisible ? history.x : 0)) / 2 - width / 2,
                                                most - width)))

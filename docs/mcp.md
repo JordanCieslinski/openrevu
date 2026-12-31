@@ -66,15 +66,25 @@ restart either one.
 
 ### The new interface (OpenRevu Quick)
 
-Choose File > Allow Claude to Connect (also in the More menu). The first time, and each time you turn it on, a sheet
-shows the line to run, with a Copy button:
+Choose File > Allow AI to Connect (also in the More menu). The first time, and each time you turn it on, a sheet shows
+how to set up Claude or ChatGPT, with a Copy button. For Claude Code, run its line in Terminal:
 
 ```sh
 claude mcp remove openrevu; claude mcp add --scope user openrevu -- "/Applications/OpenRevu Quick.app/Contents/MacOS/OpenRevuMCP"
 ```
 
+For the ChatGPT desktop app: Settings > MCP servers > Add server, name `openrevu`, type STDIO, and as the command the
+path that the sheet shows (on a Mac `/Applications/OpenRevu Quick.app/Contents/MacOS/OpenRevuMCP`). Save, then choose
+Restart. The Codex command line and editor extension share that setting (`~/.codex/config.toml`). ChatGPT on the web or
+a phone cannot start a program on your computer. It gives a tool 60 seconds by default; a symbol search on a heavy sheet
+can take longer, and `tool_timeout_sec = 330` in that file allows it. Steps from OpenAI's documentation, 31 December
+2026; not yet tried with the ChatGPT app itself.
+
+Markups are signed `Claude`, `ChatGPT`, or `AI` for another client, from the name the client gives itself.
+
 Unlike the classic app it remembers the choice: it is on again at the next start until you turn it off. While it is
-on, "Claude can connect" shows at the bottom left. Both interfaces use the same connection file and protocol, so
+on, "AI Can Connect" shows at the bottom right, and "AI Connected" once it has asked for something (only "AI" in a
+narrow window). Both interfaces use the same connection file and protocol, so
 only one of them can have it on at a time. The list of tools comes from the server program, so use the new app's: the
 classic app's older one connects but does not offer the page, print and stamp tools.
 
@@ -113,7 +123,7 @@ The `measure_` tools take the same look options (`format`, `label`, `line_width`
 length). In the new interface Claude's measurements are written and labelled like the ones you draw.
 
 A call with several items is one undo step: all of them are added, or none. Measuring needs a calibrated page;
-counting does not. Markups made through the connection have the author `Claude`.
+counting does not. Markups made through the connection have the author `Claude`, `ChatGPT` or `AI`.
 
 Markup ids stay valid through undo and saving for markups Claude made. An id of a markup you made stops working when
 the markup is moved or reshaped, or the file is saved; Claude then lists the markups again. A stale id is an error,

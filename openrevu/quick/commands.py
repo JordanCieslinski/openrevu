@@ -13,7 +13,7 @@ COMMANDS = [
     ("saveCopy", "Save a Copy…", "", "File"),
     ("flattenCopy", "Save a Flattened Copy…", "", "File"),
     ("print", "Print…", "Ctrl+P", "File"),
-    ("claude", "Allow Claude to Connect", "", "File"),
+    ("claude", "Allow AI to Connect", "", "File"),
     ("closeTab", "Close Tab", "Ctrl+W", "File"),
     ("nextTab", "Show Next Tab", CONTROL + "+Tab", "View"),
     ("previousTab", "Show Previous Tab", CONTROL + "+Shift+Tab", "View"),

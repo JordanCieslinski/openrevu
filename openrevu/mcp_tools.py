@@ -377,6 +377,7 @@ class Tools:
     def __init__(self, window, host=None):
         self.host = host or ClassicHost(window)
         self.pending = None
+        self.author = AUTHOR         # who asked; the bridge sets it for each request
         self.searches: dict = {}     # search_id -> {doc, revision, matches, rect}
 
     def call(self, method: str, params: dict):
@@ -400,7 +401,7 @@ class Tools:
             done, self.pending.done = self.pending.done, None
             self.pending.cancel()
             if done:
-                done(False, "the Claude connection was turned off")
+                done(False, "the AI connection was turned off")
         self.searches.clear()
 
     # ---------- the window ----------
@@ -439,7 +440,7 @@ class Tools:
         doc = cv.doc
         before, generation, author = doc.revision, doc.generation, doc.author
         layout = _layout(doc)
-        doc.author = AUTHOR
+        doc.author = self.author
         try:
             with undo_step(doc):
                 result = change()

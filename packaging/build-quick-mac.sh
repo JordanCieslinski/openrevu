@@ -48,5 +48,5 @@ rm -rf "$target"                       # only an earlier build of this same app
 ditto "$app" "$target"
 open "$target"
 echo "Done: $target"
-echo "To connect Claude Code, run this once (also if you connected the older app), then choose File > Allow Claude to Connect:"
+echo "To connect Claude Code, run this once (also if you connected the older app), then choose File > Allow AI to Connect:"
 echo "  claude mcp remove openrevu; claude mcp add --scope user openrevu -- \"$target/Contents/MacOS/OpenRevuMCP\""
