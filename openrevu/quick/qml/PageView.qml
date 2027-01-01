@@ -461,7 +461,8 @@ Item {
             font.hintingPreference: Font.PreferNoHinting
             wrapMode: TextEdit.Wrap
             leftPadding: root.edit.pad * fine
-            rightPadding: root.edit.pad * fine
+            // the last letter of a line may reach past its width (an f in Arial): without room for it the word wraps
+            rightPadding: root.edit.pad * fine - 0.04 * em
             bottomPadding: root.edit.pad * fine
             // the page's first line sits higher than the screen font's at this line spacing
             topPadding: root.edit.pad * fine - 0.125 * em

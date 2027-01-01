@@ -498,6 +498,20 @@ def test_a_click_gives_ordinary_letters_and_a_small_area_readable_ones(opened):
     assert size(box(opened)) == textbox.SMALL and fits(box(opened))
 
 
+def test_words_that_just_fit_stay_on_one_line(window):
+    """The last letter may reach past its own width, most of all an f in Arial, the font on Windows."""
+    from PySide6.QtTest import QTest
+    w, b = window, window.backend
+    b.setTool("text")
+    w.hand.drag((60, 60), (360, 160))
+    w.settle()
+    typed = next(w.items(lambda i: i.property("placeholderText") == "Type, then click outside"))
+    for text in ("fjord f", "Hello ther", "waffle f", "Off"):
+        typed.setProperty("text", text)
+        w.settle(1)
+        assert typed.property("lineCount") == 1, text
+
+
 def test_the_letters_change_size_while_typing(window):
     from PySide6.QtTest import QTest
     w, b = window, window.backend
