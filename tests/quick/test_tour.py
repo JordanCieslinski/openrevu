@@ -1,6 +1,7 @@
 """The walkthrough for a new user."""
 import pytest
 from PySide6.QtCore import QMetaObject, QObject
+from PySide6.QtGui import QGuiApplication
 
 from conftest import make_pdf, pump
 
@@ -15,6 +16,7 @@ def app():
     pump()
     yield backend
     assert not warnings
+    root.setProperty("visible", False)                    # a window outlives its test: its tour must not stay open
     backend.shutdown()
     engine.deleteLater()
     pump()
@@ -70,6 +72,10 @@ def test_the_sample_is_to_scale_and_saves_elsewhere(app, tmp_path):
     assert asked == ["saveAs"] and app.savePath.endswith("Sample plan.pdf")
     app.saveAs(str(tmp_path / "mine.pdf"))
     assert (tmp_path / "mine.pdf").exists() and not app.modified
+    for dialog in app.root.findChildren(QObject):          # left open, it would block the tests that follow
+        if dialog.inherits("QQuickAbstractDialog") and dialog.property("visible"):
+            QMetaObject.invokeMethod(dialog, "close")
+    pump(lambda: QGuiApplication.modalWindow() is None)
 
 
 def test_someone_who_has_used_it_is_left_alone(app):

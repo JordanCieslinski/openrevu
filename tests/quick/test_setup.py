@@ -188,4 +188,4 @@ def test_connections_follow_the_new_name(home, monkeypatch):
     assert tomllib.loads(codex.read_text())["mcp_servers"]["openrevu"]["command"] == str(now)
     codex.write_text(connect_ai.with_codex_entry("", pathlib.Path("/elsewhere/OpenRevuMCP")), encoding="utf-8")
     connect_ai.follow_rename(now)
-    assert "/elsewhere" in codex.read_text()
+    assert "elsewhere" in codex.read_text()

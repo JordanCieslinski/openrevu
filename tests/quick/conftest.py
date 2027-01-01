@@ -14,6 +14,8 @@ import pytest
 
 os.environ["OPENREVU_NO_SETTINGS"] = "1"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if sys.platform == "win32":                                # without a screen Qt finds no fonts there by itself
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 
 HERE = Path(__file__).parent
 

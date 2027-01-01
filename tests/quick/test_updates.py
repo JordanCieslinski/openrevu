@@ -108,6 +108,7 @@ def app(github, tmp_path, monkeypatch):
     pump()
     yield backend
     assert not warnings
+    backend.root.setProperty("visible", False)
     backend.shutdown()
     backend.updates.finish()
     engine.deleteLater()

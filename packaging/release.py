@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,9 +45,27 @@ def selftest(program: Path, **env):
 
 
 def build(version: str) -> Path:
-    run(sys.executable, "-m", "pytest", "-q", "tests/quick",
-        env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "OPENREVU_NO_SETTINGS": "1"})
+    run_tests()
     return pack(version)
+
+
+def run_tests():
+    """Each file in a process of its own, two at a time: GitHub's computers have little memory. All of them always run."""
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "OPENREVU_NO_SETTINGS": "1"}
+    # the largest first, so that no long one is left for the end
+    files = sorted((ROOT / "tests" / "quick").glob("test_*.py"), key=lambda f: -f.stat().st_size)
+
+    def one(file):
+        done = subprocess.run([sys.executable, "-m", "pytest", "-q", str(file)], cwd=ROOT, env=env, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+        lines = [line for line in done.stdout.splitlines() if "TypeError: Cannot" not in line]    # QML at closing time
+        result = next((line for line in reversed(lines) if re.search(r" in [\d.]+s", line)), "no result")
+        print("\n".join(lines) if done.returncode else f"{file.name}: {result}", flush=True)
+        return file.name if done.returncode else None
+    with ThreadPoolExecutor(2) as pool:
+        failed = [name for name in pool.map(one, files) if name]
+    if failed:
+        raise SystemExit("Tests failed in " + ", ".join(failed))
 
 
 def pack(version: str) -> Path:
