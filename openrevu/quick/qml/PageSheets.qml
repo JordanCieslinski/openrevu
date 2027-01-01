@@ -7,7 +7,7 @@ import "."
 Item {
     id: sheets
     readonly property bool busy: remove.visible || blank.visible || insertFiles.visible || secret.visible || labels.visible
-                                  || flat.visible || gray.visible || working.visible || notice.visible
+                                  || stampSheet.visible || flat.visible || gray.visible || working.visible || notice.visible
                                   || printSheet.visible || progress.visible
 
     function count(n, word) { return n + " " + word + (n === 1 ? "" : "s") }
@@ -329,6 +329,149 @@ Item {
         ]
     }
 
+    FolderDialog {
+        id: stampFolder
+        title: "Choose the folder your stamps are in"
+        currentFolder: backend.stamps.folderUrl
+        onAccepted: { stampSheet.forget(); backend.stamps.setFolder(selectedFolder) }
+    }
+
+    // Which stamp, and in which of nine places it goes on every page.
+    Sheet {
+        id: stampSheet
+        objectName: "stampSheet"
+        property var about: ({})
+        property string key: ""
+        property string source: ""
+        property int column: 2              // kept for the next time
+        property int row: 2
+        readonly property var places: [["Top left", "Top middle", "Top right"],
+                                       ["Middle left", "Center", "Middle right"],
+                                       ["Bottom left", "Bottom middle", "Bottom right"]]
+        function forget() { key = ""; source = "" }
+        function accept() {
+            if (key === "")
+                return
+            backend.pageTools.stamp(stampScope.everything, key, column, row)
+            close()
+        }
+        width: 580
+        title: "Apply stamp to pages"
+        message: "Pick a stamp, then where it goes. It goes in the same place on every page, and one Undo takes them all off."
+        onAboutToShow: { forget(); stampScope.currentIndex = 0; backend.stamps.refresh(); stampRows.positionViewAtBeginning() }
+        onOpened: stampRows.forceActiveFocus()
+        onClosed: backend.pageTools.cancel("stamp")
+        Scope { id: stampScope; objectName: "stampScope"; width: parent.width; about: stampSheet.about }
+        Row {
+            width: parent.width
+            spacing: 2 * Theme.gap
+            Rectangle {
+                width: parent.width - where.width - parent.spacing
+                height: 300
+                radius: Theme.rowRadius
+                color: Theme.field
+                border.color: Theme.line
+                StampList {
+                    id: stampRows
+                    objectName: "stampRows"
+                    rowPrefix: "pages:"
+                    anchors.fill: parent
+                    anchors.margins: Theme.half
+                    chosen: stampSheet.key
+                    onPicked: (key, source) => { stampSheet.key = key; stampSheet.source = source }
+                }
+            }
+            Item {
+                id: where
+                width: 230
+                height: 300
+                Text {
+                    id: placeName
+                    objectName: "stampPlace"
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: stampSheet.places[stampSheet.row][stampSheet.column]
+                    color: Theme.ink
+                    font.pixelSize: Theme.bodyText
+                    font.weight: Font.DemiBold
+                }
+                // a small page, as wide and high as the first of the pages
+                Rectangle {
+                    id: smallPage
+                    readonly property real most: where.height - placeName.height - Theme.gap
+                    // a very long page is drawn shorter: the squares have to be large enough to click
+                    readonly property real shape: Math.max(0.6, Math.min(1.7, (stampSheet.about.wide || 1) / (stampSheet.about.high || 1)))
+                    width: Math.min(where.width, most * shape)
+                    height: width / shape
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: placeName.height + Theme.gap + (most - height) / 2
+                    color: Theme.paper
+                    border.color: Theme.paperSoft
+                    Grid {
+                        anchors.fill: parent
+                        anchors.margins: Theme.half
+                        columns: 3
+                        spacing: Theme.half
+                        Repeater {
+                            model: 9
+                            AbstractButton {
+                                id: cell
+                                required property int index
+                                readonly property int column: index % 3
+                                readonly property int row: Math.floor(index / 3)
+                                readonly property bool on: stampSheet.column === column && stampSheet.row === row
+                                objectName: "stampAt" + index
+                                width: (parent.width - 2 * Theme.half) / 3
+                                height: (parent.height - 2 * Theme.half) / 3
+                                focusPolicy: Qt.TabFocus
+                                hoverEnabled: true
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.name: stampSheet.places[row][column]
+                                Accessible.checkable: true
+                                Accessible.checked: on
+                                Accessible.onPressAction: cell.clicked()
+                                Keys.onReturnPressed: cell.clicked()
+                                Keys.onEnterPressed: cell.clicked()
+                                onClicked: { stampSheet.column = column; stampSheet.row = row }
+                                background: Rectangle {
+                                    radius: Theme.half
+                                    color: cell.on ? Theme.marquee : cell.hovered ? Theme.formField : "transparent"
+                                    border.width: cell.on ? 2 : 1
+                                    border.color: cell.on ? Theme.accentFill : Theme.paperEdge
+                                    FocusRing { control: cell }
+                                }
+                                contentItem: Item {
+                                    Image {
+                                        visible: cell.on
+                                        anchors.fill: parent
+                                        anchors.margins: Theme.half
+                                        source: cell.on ? stampSheet.source : ""
+                                        fillMode: Image.PreserveAspectFit
+                                        horizontalAlignment: [Image.AlignLeft, Image.AlignHCenter, Image.AlignRight][cell.column]
+                                        verticalAlignment: [Image.AlignTop, Image.AlignVCenter, Image.AlignBottom][cell.row]
+                                        cache: false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        buttons: [
+            TextButton { text: "Choose folder…"; hint: "Use the stamps in another folder"; onClicked: stampFolder.open() },
+            TextButton { text: "Cancel"; onClicked: stampSheet.close() },
+            TextButton {
+                objectName: "applyStamp"
+                text: "Apply to " + sheets.count(stampScope.chosen, "page")
+                primary: true
+                enabled: stampSheet.key !== ""
+                opacity: enabled ? 1 : 0.4
+                onClicked: stampSheet.accept()
+            }
+        ]
+    }
+
     Sheet {
         id: flat
         objectName: "flattenSheet"
@@ -504,6 +647,7 @@ Item {
             if (sheet === "delete") { remove.about = about; remove.open() }
             else if (sheet === "blank") { blank.about = about; blank.open() }
             else if (sheet === "labels") { labels.about = about; labels.open() }
+            else if (sheet === "stamp") { stampSheet.about = about; stampSheet.open() }
             else if (sheet === "flatten") { flat.about = about; flat.open() }
             else if (sheet === "grayscale") { gray.about = about; gray.open() }
             else if (sheet === "working") { working.about = about; working.open() }

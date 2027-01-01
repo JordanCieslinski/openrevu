@@ -13,7 +13,7 @@ from . import clip, page_ops
 from .print_job import PrintRun
 
 COMMANDS = {"cutPages", "copyPages", "pastePages", "deletePages", "insertBlank", "insertPdf", "pageLabels",
-            "flatten", "grayscale", "print"}
+            "stampPages", "flatten", "grayscale", "print"}
 # what Copy, Delete and Select All mean while the page list has the keys
 FOCUSED = {"cut": "cutPages", "copy": "copyPages", "paste": "pastePages", "delete": "deletePages", "selectAll": "selectAll"}
 
@@ -124,6 +124,10 @@ class PageTools(QObject):
             self.insertPdf(-1)
         elif command == "pageLabels":
             self.ask("labels", self.pages(), label=self.b.pageLabel(self.pages()[0]))
+        elif command == "stampPages":
+            pages = self.pages()
+            width, height = self.b.view.pages[pages[0]][2:] if pages else (1, 1)
+            self.ask("stamp", pages, wide=width, high=height)
         elif command in ("flatten", "grayscale", "print"):
             self.ask(command, self.pages())
 
@@ -368,6 +372,18 @@ class PageTools(QObject):
         return ""
 
     # --- what is on the pages ---
+    @Slot(bool, str, int, int)
+    def stamp(self, everything, key, column, row):
+        """Put the stamp `key` on the pages, in one of nine places (column and row, 0 to 2)."""
+        pages = self._answer("stamp")
+        if not pages:
+            return
+        count = self.b.edit_pages(lambda document: page_ops.stamp_pages(
+            document, range(document.page_count) if everything else pages, key, column, row))
+        if count:
+            self.b.message.emit(f"Stamped {_pages(count)}.")
+        self.b._drain()
+
     @Slot(bool)
     def flatten(self, everything):
         pages = self._answer("flatten")

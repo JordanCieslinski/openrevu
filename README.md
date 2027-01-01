@@ -75,7 +75,7 @@ What the assistant adds appears on the drawing as ordinary markups, signed with 
 ## What it does
 
 - **Measure:** length, perimeter, area and count, in feet and inches or metric. Set the scale for a page, for all pages or for one detail, from a list or from a known dimension. Points snap to the lines of the drawing.
-- **Mark up:** pen, highlighter, shapes, clouds, arrows, text boxes, callouts, notes and stamps. Stamps can fill in today's date, and you can use your own folder of stamps.
+- **Mark up:** pen, highlighter, shapes, clouds, arrows, text boxes, callouts, notes and stamps. Stamps can fill in today's date, and you can use your own folder of stamps. To stamp many pages at once, select them on the left, right-click and choose **Apply stamp to these pages**.
 - **Work with many markups:** drag with the right mouse button to select several. Copy and paste between pages and files. The list on the right shows every markup with totals.
 - **Fill in forms:** click a field and type, and Tab goes to the next one. Add text fields, check boxes and drop-down lists to any PDF. **Flatten** makes markups and forms permanent.
 - **Arrange pages:** cut, copy, paste, delete, rotate and label pages, and insert them from another PDF or a picture.

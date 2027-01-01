@@ -9,18 +9,19 @@ import os
 
 import pymupdf as fitz
 
-from openrevu import flattening, page_clip
+from openrevu import flattening, page_clip, stamp_library
 from openrevu._util import undo_step
 from openrevu.core import Document
 from openrevu.sheets import read_record, write_record
 
-from . import images
+from . import images, stamp_art
 
 KEEP_ONE = "A PDF must keep at least one page."
 PAGE_SIZES = (("Letter  8.5 × 11 in", 612, 792), ("Tabloid  11 × 17 in", 792, 1224),   # portrait, in points
               ("Arch C  18 × 24 in", 1296, 1728), ("Arch D  24 × 36 in", 1728, 2592),
               ("Arch E1  30 × 42 in", 2160, 3024), ("A4  210 × 297 mm", 595, 842),
               ("A3  297 × 420 mm", 842, 1191), ("A1  594 × 841 mm", 1684, 2384))
+STAMP_MARGIN = 36.0                    # from the edge of the paper to a stamp put on many pages, in points
 SMALLEST, LARGEST = 3.0, 14400.0       # the sides a PDF page can have, in points
 
 
@@ -177,6 +178,31 @@ def clear_labels(doc, pnos) -> int:
 def flatten(doc, pnos=None) -> dict:
     """Make the markups and form fields of the pages (all if None) part of the page. See flattening.flatten for what it returns."""
     return flattening.flatten(doc, pnos, widgets=True)
+
+
+def stamp_place(bounds, width, height, column, row) -> fitz.Rect:
+    """Where a stamp of this natural size goes on a page of `bounds`: column 0 to 2 from the left, row 0 to 2 from
+    the top."""
+    if column not in (0, 1, 2) or row not in (0, 1, 2):
+        raise ValueError("Choose one of the nine places.")
+    size = stamp_library.fit_stamp(bounds, width, height, (0, 0))       # as large as from a click
+    across, down = (min(STAMP_MARGIN, side / 8) for side in (bounds.width, bounds.height))
+    wide, high = bounds.width - 2 * across, bounds.height - 2 * down
+    scale = min(1.0, wide / size.width, high / size.height)
+    w, h = size.width * scale, size.height * scale
+    x, y = across + (wide - w) * column / 2, down + (high - h) * row / 2
+    return fitz.Rect(x, y, x + w, y + h)
+
+
+def stamp_pages(doc, pnos, key, column, row) -> int:
+    """Put the stamp `key` (see stamp_art.art) in the same place on every one of these pages. Returns how many."""
+    pnos = sorted(set(pnos))
+    made, text = stamp_art.art(key, doc, pnos[0])
+    with made:
+        size = made[0].rect.width, made[0].rect.height
+        stamp_library.place_on_pages(doc, made, {p: stamp_place(doc._page(p).rect, *size, column, row) for p in pnos},
+                                     content=text)
+    return len(pnos)
 
 
 def grayscale(doc, pnos=None, include_markups: bool = True) -> int:

@@ -45,6 +45,7 @@ Popup {
         Line_ { text: "Rotate all pages left"; onClicked: menu.turnAll(-90) }
         Line_ { text: "Rotate all pages right"; onClicked: menu.turnAll(90) }
         Rule { }
+        Line_ { text: "Apply stamp to " + menu.these + "…"; onClicked: menu.run("stampPages") }
         Line_ { text: "Flatten…"; onClicked: menu.run("flatten") }
         Line_ { text: "Grayscale…"; onClicked: menu.run("grayscale") }
         Line_ { text: "Page Labels…"; onClicked: menu.run("pageLabels") }

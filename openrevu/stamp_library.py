@@ -266,19 +266,20 @@ def _text_art(s: Stamp, doc, pno):
     return art, "\n".join(lines)
 
 
-def _add_annot(pdf: fitz.Document, page: fitz.Page, rect, art: fitz.Document, opacity: float):
+def _add_annot(pdf: fitz.Document, page: fitz.Page, rect, art: fitz.Document, opacity: float,
+               inner: int | None = None):
     """A /Stamp annotation at `rect` (annotation space) drawing `art`, upright whatever the page rotation."""
     annot = page.add_stamp_annot(rect, stamp=fitz.Pixmap(fitz.csRGB, (0, 0, 1, 1), True))
-    _set_art(pdf, page, annot, rect, art)
+    _set_art(pdf, page, annot, rect, art, inner)
     if opacity < 1:
         annot.set_opacity(opacity)  # the annotation's own opacity, so it stays editable
     return annot
 
 
-def _set_art(pdf: fitz.Document, page: fitz.Page, annot, rect, art: fitz.Document):
+def _set_art(pdf: fitz.Document, page: fitz.Page, annot, rect, art: fitz.Document, inner: int | None = None):
     """Put the artwork (page 1 of `art`) into an image stamp and move it to `rect`."""
     annot.set_rect(rect)
-    outer = _wrapper(pdf, page, art)
+    outer = _wrapper(pdf, page, art, inner)
     # Take the image slot of MuPDF's image stamp. MuPDF rebuilds that appearance around
     # whatever is in the slot on update (it needs the Width/Height of an image to do so),
     # so changing and clearing opacity keeps working like on any other markup.
@@ -286,14 +287,20 @@ def _set_art(pdf: fitz.Document, page: fitz.Page, annot, rect, art: fitz.Documen
     pdf.xref_set_key(ap, "Resources/XObject/I", f"{outer} 0 R")
 
 
+def _embed(pdf: fitz.Document, art: fitz.Document) -> int:
+    """Copy the artwork into the file as a form, which any number of stamps can draw."""
+    target = fitz._as_pdf_document(pdf)
+    # Private PyMuPDF helper (pinned 1.26.5): copies a page of another PDF into a form XObject.
+    inner = mupdf.pdf_to_num(fitz.JM_xobject_from_page(target, art[0], 0, mupdf.pdf_new_graft_map(target)))
+    pdf.xref_set_key(inner, "Group", "<</S/Transparency/I true>>")
+    return inner
+
+
 def _wrapper(pdf: fitz.Document, page: fitz.Page, art: fitz.Document, inner: int | None = None) -> int:
     """A form that draws the artwork upright on `page` from an image stamp's slot. `inner`: the artwork is already
     in the file as this form (count marks share it)."""
     if inner is None:
-        target = fitz._as_pdf_document(pdf)
-        # Private PyMuPDF helper (pinned 1.26.5): copies a page of another PDF into a form XObject.
-        inner = mupdf.pdf_to_num(fitz.JM_xobject_from_page(target, art[0], 0, mupdf.pdf_new_graft_map(target)))
-        pdf.xref_set_key(inner, "Group", "<</S/Transparency/I true>>")
+        inner = _embed(pdf, art)
     w, h = art[0].rect.width, art[0].rect.height
     # Maps the artwork onto the unit square, turned against the page rotation.
     x, y = 1 / w, 1 / h
@@ -342,6 +349,19 @@ def place_art(doc, art: fitz.Document, pno: int, rect_or_point, *, opacity: floa
         annot.set_info(title=doc.author, subject="Stamp", content=content)
         annot.update()
     return annot
+
+
+def place_on_pages(doc, art: fitz.Document, places: dict, *, content: str = "Stamp") -> None:
+    """Put page 1 of `art` on several pages, {page: visual rectangle}, as one undo step. The file holds the artwork
+    once, however many pages there are."""
+    doc._check(places)
+    with undo_step(doc):
+        inner = _embed(doc.doc, art)
+        for pno, where in places.items():
+            page = doc._page(pno)
+            annot = _add_annot(doc.doc, page, doc._ru(pno, where), art, 1.0, inner)
+            annot.set_info(title=doc.author, subject="Stamp", content=content)
+            annot.update()
 
 
 class StampLibrary:

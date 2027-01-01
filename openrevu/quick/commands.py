@@ -48,6 +48,7 @@ COMMANDS = [
     ("pastePages", "Paste Pages", "", "Page"),
     ("deletePages", "Delete Pages…", "", "Page"),
     ("pageLabels", "Page Labels…", "", "Page"),
+    ("stampPages", "Apply Stamp to Pages…", "", "Page"),
     ("flatten", "Flatten Markups and Forms…", "Ctrl+Shift+M", "Page"),
     ("grayscale", "Convert to Grayscale…", "", "Page"),
     ("rotateLeft", "Rotate Page Left", "Ctrl+L", "Page"),

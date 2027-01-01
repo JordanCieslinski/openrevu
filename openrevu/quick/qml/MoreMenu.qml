@@ -12,7 +12,7 @@ Popup {
     readonly property var sections: [
         ["File", ["new", "open", "save", "saveAs", "print", "closeTab", "claude", "settings"]],
         ["Page", ["insertBlank", "insertPdf", "cutPages", "copyPages", "pastePages", "deletePages", "pageLabels",
-                  "flatten", "grayscale", "rotateLeft", "rotateRight", "rotateHalf", "rotateAllLeft",
+                  "stampPages", "flatten", "grayscale", "rotateLeft", "rotateRight", "rotateHalf", "rotateAllLeft",
                   "rotateAllRight", "scale"]],
         ["View", ["fitWidth", "fitPage", "actualSize", "zoomIn", "zoomOut"]],
         ["Appearance", ["appearanceSystem", "appearanceLight", "appearanceDark"]],
