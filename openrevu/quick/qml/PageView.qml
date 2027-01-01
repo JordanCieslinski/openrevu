@@ -320,13 +320,13 @@ Item {
             width: 24
             height: 24
             radius: 12
-            color: parent.drop.color
+            color: backend.dropper.color
             border.color: Theme.soft
         }
         Text {
             x: 40
             anchors.verticalCenter: parent.verticalCenter
-            text: parent.drop.color
+            text: backend.dropper.color
             color: Theme.ink
             font.pixelSize: Theme.bodyText
         }

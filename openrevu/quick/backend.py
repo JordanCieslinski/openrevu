@@ -1074,6 +1074,8 @@ class Backend(QObject):
         if self._dropper.active:
             self._dropper.press(x, y)
             return
+        if self._dropper.again(x, y):
+            return
         self.page_tools.clear()                     # back on the drawing
         if self._text.get("active") or self._zoom_box:         # this click only finishes that
             self.commitText(self._text.get("text", ""))
@@ -1697,7 +1699,7 @@ class Backend(QObject):
     @Slot(float, float)
     @Slot(float, float, int)
     def doubleClick(self, x, y, modifiers=0):
-        if not self.document or self._dropper.active or self._dropper.just_picked:
+        if not self.document or self._dropper.active or self._dropper.again(x, y):
             return
         if self._tool in ("pan", "select") and self.form_fields.over(x, y):
             return                                          # two clicks on a tick box: letting go is the second

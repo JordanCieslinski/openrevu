@@ -742,8 +742,9 @@ class PageView(QObject):
         return QImage(rgb, width, height, width * 3, QImage.Format_RGB888).convertToFormat(QImage.Format_RGB32)
 
     def pixels(self, px, py, reach):
-        """(the colors around a point of the screen, the color at it), each (red, green, blue), from the sharpest
-        picture shown there. None beside the pages, or where nothing has been drawn yet."""
+        """The colors around a point of the screen, as rows of (red, green, blue) with the point in the middle, from
+        the sharpest picture shown there; None for those past its edge. None beside the pages, or where nothing has
+        been drawn yet."""
         if not self.pages:
             return None
         wx, wy = self.to_world(px, py)
@@ -757,17 +758,22 @@ class PageView(QObject):
                 continue
             rank = key[0] == "t", key[2] == self._level
             if best is None or rank > best[0]:
-                best = rank, image, ix, iy
+                best = rank, key, ix, iy
         if best is None:
             return None
-        _, image, ix, iy = best
+        _, key, ix, iy = best
 
         def at(i, j):
+            there = key
+            if key[0] == "t":                               # the next tile, past the edge of this one
+                there = *key[:3], key[3] + i // TILE, key[4] + j // TILE
+                i, j = i % TILE, j % TILE
+            image = self.images[self._shown[there]] if there in self._shown else None
+            if image is None or not (0 <= i < image.width() and 0 <= j < image.height()):
+                return None
             value = image.pixel(i, j)
             return value >> 16 & 255, value >> 8 & 255, value & 255
-        around = [at(i, j) for j in range(max(0, iy - reach), min(image.height(), iy + reach + 1))
-                  for i in range(max(0, ix - reach), min(image.width(), ix + reach + 1))]
-        return around, at(ix, iy)
+        return [[at(i, j) for i in range(ix - reach, ix + reach + 1)] for j in range(iy - reach, iy + reach + 1)]
 
     def _new_image(self, image):
         self._next_id += 1

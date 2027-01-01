@@ -124,7 +124,8 @@ Panel {
                 }
             Grid {
                 columns: 4
-                spacing: Theme.gap
+                rowSpacing: Theme.gap
+                columnSpacing: (156 - 4 * 22) / 3          // as wide as the row below
                 Repeater {
                     model: Theme.swatches
                     delegate: AbstractButton {
@@ -210,12 +211,19 @@ Panel {
     }
 
     Flickable {
+        id: scroller
         anchors.fill: parent
         anchors.margins: 18
         contentHeight: column.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { }
+        // In the margin: over the rows it took the clicks meant for the right half of the color buttons.
+        ScrollBar.vertical: ScrollBar {
+            parent: scroller.parent
+            anchors.left: scroller.right
+            anchors.top: scroller.top
+            anchors.bottom: scroller.bottom
+        }
 
         Column {
             id: column

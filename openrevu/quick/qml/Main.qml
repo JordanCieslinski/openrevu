@@ -453,7 +453,8 @@ ApplicationWindow {
         height: toastText.height + 20
         x: Math.round((window.width - width) / 2)
         y: window.height - height - window.barSpace - 24
-        visible: toastTimer.running
+        // out of the way of the color beside the pointer
+        visible: toastTimer.running && !(backend.dropper.shown && backend.dropper.y + 64 > y)
         fill: Theme.panelSolid
         Text {
             id: toast
@@ -471,6 +472,13 @@ ApplicationWindow {
             Accessible.name: text
         }
         Timer { id: toastTimer; interval: Theme.toastTime }
+        Connections {
+            target: backend.dropper
+            function onChanged() {
+                if (!backend.dropper.active && toast.text === backend.dropper.hint)
+                    toastTimer.stop()
+            }
+        }
     }
 
     Dialogs { id: dialogs }
