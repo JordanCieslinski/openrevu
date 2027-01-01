@@ -19,6 +19,7 @@ from openrevu.scale_setup import PRESETS
 from . import clip, editor, grab, images, snapping, textbox
 from .claude import Claude
 from .commands import COMMANDS, NEEDS_DOCUMENT
+from .dropper import Dropper
 from .edgeslide import EdgeSlide
 from .fillin import Forms
 from .models import Rows
@@ -175,6 +176,7 @@ class Backend(QObject):
         self.scales = ScaleFlow(self)
         self.page_tools = PageTools(self)
         self.form_fields = Forms(self)
+        self._dropper = Dropper(self)
         self._updates = Updates(self)
         self.reopen: list = []          # files that the next version opens again after an update
         self._build_overlay()
@@ -182,6 +184,7 @@ class Backend(QObject):
     # --- properties ---
     pageView = Property(QObject, lambda self: self.view, constant=True)
     claude = Property(QObject, lambda self: self._claude, constant=True)
+    dropper = Property(QObject, lambda self: self._dropper, constant=True)
     stamps = Property(QObject, lambda self: self._stamps, constant=True)
     updates = Property(QObject, lambda self: self._updates, constant=True)
     tabRows = Property(QObject, lambda self: self.tabs, constant=True)
@@ -392,6 +395,7 @@ class Backend(QObject):
         self.commitText(self._text.get("text", ""))
         self._cancel_drag()
         self.closeZoomBox()
+        self._dropper.stop()
         self._show_cue(None)
         self._stamps.hide_ghost()
         self.scales.leave()
@@ -819,6 +823,7 @@ class Backend(QObject):
             return
         if tool == "stamp" and not self._stamps.chosen:
             return
+        self._dropper.stop()
         self._stamps.hide_ghost()
         self.commitText(self._text.get("text", ""))
         self._cancel_drag()
@@ -849,7 +854,9 @@ class Backend(QObject):
 
     @Slot()
     def escape(self):
-        if self._text.get("active"):
+        if self._dropper.active:
+            self._dropper.stop()
+        elif self._text.get("active"):
             self.cancelText()
         elif self.form_fields.typing:
             self.form_fields.cancel()
@@ -1042,6 +1049,7 @@ class Backend(QObject):
 
     @Slot()
     def pointerLeft(self):
+        self._dropper.left()
         self.slide.stop()
         self._hover = None
         self._stamps.hide_ghost()
@@ -1062,6 +1070,9 @@ class Backend(QObject):
     @Slot(float, float, int)
     def press(self, x, y, modifiers=0):
         if not self.document:
+            return
+        if self._dropper.active:
+            self._dropper.press(x, y)
             return
         self.page_tools.clear()                     # back on the drawing
         if self._text.get("active") or self._zoom_box:         # this click only finishes that
@@ -1096,6 +1107,9 @@ class Backend(QObject):
     @Slot(float, float, int, result=bool)
     def pressRight(self, x, y, modifiers=0):
         """The right button with Pan or Select: dragging it draws a box that picks the markups it touches."""
+        if self._dropper.active:
+            self._dropper.stop()
+            return False
         if not self.document or self._tool not in ("pan", "select") or self._drag:
             return False
         self.page_tools.clear()
@@ -1486,6 +1500,9 @@ class Backend(QObject):
     def pointerMoved(self, x, y, modifiers=0):
         if not self.document:
             return
+        if self._dropper.active:
+            self._dropper.moved(x, y)
+            return
         self._hover = (x, y, modifiers)
         if self._tool == "stamp":
             self._move_ghost(x, y)
@@ -1680,7 +1697,7 @@ class Backend(QObject):
     @Slot(float, float)
     @Slot(float, float, int)
     def doubleClick(self, x, y, modifiers=0):
-        if not self.document:
+        if not self.document or self._dropper.active or self._dropper.just_picked:
             return
         if self._tool in ("pan", "select") and self.form_fields.over(x, y):
             return                                          # two clicks on a tick box: letting go is the second
@@ -2077,6 +2094,7 @@ class Backend(QObject):
 
     # --- what is drawn over the pages ---
     def _update_selection(self):
+        self._dropper.follow(self._selection)
         if self._selection != self._placed:
             self._placed = []
         self._info = editor.info(self.document, self._selection) if self.document and self._selection else {}

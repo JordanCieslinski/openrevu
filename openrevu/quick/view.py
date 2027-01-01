@@ -741,6 +741,34 @@ class PageView(QObject):
         rgb = self.layer.compose(pno, data, width, height, x, y, scale)
         return QImage(rgb, width, height, width * 3, QImage.Format_RGB888).convertToFormat(QImage.Format_RGB32)
 
+    def pixels(self, px, py, reach):
+        """(the colors around a point of the screen, the color at it), each (red, green, blue), from the sharpest
+        picture shown there. None beside the pages, or where nothing has been drawn yet."""
+        if not self.pages:
+            return None
+        wx, wy = self.to_world(px, py)
+        best = None
+        for key, ident in self._shown.items():
+            x, y, width, height = self._geometry(key)
+            image = self.images[ident]
+            scale = image.width() / width if key[0] == "c" else key[2]
+            ix, iy = int((wx - x) * scale), int((wy - y) * scale)
+            if wx < x or wy < y or ix >= image.width() or iy >= image.height():
+                continue
+            rank = key[0] == "t", key[2] == self._level
+            if best is None or rank > best[0]:
+                best = rank, image, ix, iy
+        if best is None:
+            return None
+        _, image, ix, iy = best
+
+        def at(i, j):
+            value = image.pixel(i, j)
+            return value >> 16 & 255, value >> 8 & 255, value & 255
+        around = [at(i, j) for j in range(max(0, iy - reach), min(image.height(), iy + reach + 1))
+                  for i in range(max(0, ix - reach), min(image.width(), ix + reach + 1))]
+        return around, at(ix, iy)
+
     def _new_image(self, image):
         self._next_id += 1
         ident = str(self._next_id)

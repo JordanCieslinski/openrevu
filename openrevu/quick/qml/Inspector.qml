@@ -152,6 +152,13 @@ Panel {
                     }
                 }
             }
+                MenuRow {
+                    objectName: "dropper"
+                    width: 156
+                    iconName: "dropper"
+                    text: "Pick from drawing"
+                    onClicked: { colors.close(); backend.dropper.start(swatch.property_) }
+                }
             }
         }
     }

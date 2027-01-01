@@ -227,7 +227,7 @@ Item {
         property bool zooming: false      // the second click of a double-click is held
         property real lastX: 0
         property real lastY: 0
-        cursorShape: boxing ? Qt.CrossCursor : zooming ? Qt.SizeVerCursor : panning || (backend.tool === "pan" && pressed) ? Qt.ClosedHandCursor
+        cursorShape: backend.dropper.active && !panning && !root.spaceHeld ? Qt.CrossCursor : boxing ? Qt.CrossCursor : zooming ? Qt.SizeVerCursor : panning || (backend.tool === "pan" && pressed) ? Qt.ClosedHandCursor
                      : backend.movable && !root.spaceHeld ? Qt.SizeAllCursor
                      : !root.spaceHeld && backend.forms.hover === "text" ? Qt.IBeamCursor
                      : !root.spaceHeld && backend.forms.hover === "press" ? Qt.PointingHandCursor
@@ -302,6 +302,35 @@ Item {
     }
 
     ScaleWindows { view: root.view }
+
+    // The color under the pointer while one is being picked.
+    Panel {
+        objectName: "dropperColor"
+        readonly property var drop: backend.dropper
+        visible: drop.shown
+        fill: Theme.panelSolid
+        width: 112
+        height: 40
+        // beside the pointer, on the side where there is room
+        x: drop.x + 20 + width > root.width - root.rightSpace ? drop.x - 20 - width : drop.x + 20
+        y: drop.y + 20 + height > root.height ? drop.y - 20 - height : drop.y + 20
+        Rectangle {
+            x: Theme.gap
+            anchors.verticalCenter: parent.verticalCenter
+            width: 24
+            height: 24
+            radius: 12
+            color: parent.drop.color
+            border.color: Theme.soft
+        }
+        Text {
+            x: 40
+            anchors.verticalCenter: parent.verticalCenter
+            text: parent.drop.color
+            color: Theme.ink
+            font.pixelSize: Theme.bodyText
+        }
+    }
 
     // Opened by a double-click with Pan: drag in it, or click + and -, to zoom about its point.
     Item {

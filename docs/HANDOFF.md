@@ -1,6 +1,6 @@
 # OpenRevu handoff (31 December 2026)
 
-Read this first when picking the project up in a new chat. Dates and numbers were true when written; check the code before relying on them.
+Read [NEXT.md](NEXT.md) first: what is being worked on now. Then this. Dates and numbers were true when written; check the code before relying on them.
 
 ## Goal, in the owner's words
 An open-source Bluebeam Revu alternative that is **fast, efficient and native on Mac and Windows**: a general PDF viewer with Revu-like markup, flatten, grayscale, custom stamps, fillable forms, split view, page delete/extract/cut, printing, and an MCP connector so Claude can do takeoffs inside the app. "All the features that Bluebeam Revu has."
@@ -39,6 +39,7 @@ Open/save/save as, several documents in tabs, pictures opened as PDFs (saving ne
 - Claude and ChatGPT connection (File > Allow AI to Connect; ChatGPT not yet tried with its own app): `mcp_tools.Tools` serves both apps through a host (`ClassicHost`, `quick/claude.py` QuickHost). 35 tools, listed in `docs/mcp.md`. Print only opens the sheet; nothing is saved until the owner saves. Shared Qt code imports from `openrevu/_qt.py`.
 - Select (V). Select Text (Shift+T): words and lines like an editor, copy, highlight, underline, strikeout; the page's characters come from the helper process.
 - Text boxes and callouts: text typed into a dragged area grows to fill it (`textbox.filling`), a click gives 12 pt; a corner handle scales box and text together, a side rewraps; the box fits its text as it is typed (`textbox.hug`) until it is made larger by hand; font size in the inspector; Set as Default per markup type, kept in QSettings under `quick/` (memory only with `OPENREVU_NO_SETTINGS`).
+- Color dropper (`quick/dropper.py`): Pick from drawing in every color menu of the inspector, then a click on the page. It reads the pictures on screen, markups included; on a thin line or a letter it takes the unmixed color beside the pointer.
 - Cut, copy and paste of markups between pages and open files (`quick/clip.py`), under the pointer or with Ctrl/Cmd+Shift+V in the same place; Duplicate goes the same way, so stamps can be duplicated.
 - Forms (`quick/fillin.py`, `qml/FormLayer.qml`, on top of `forms.py`): with Pan or Select a click fills in a field, Tab goes to the next; the form button places text fields, check boxes and drop-down lists, which can be moved, resized, renamed and deleted. Flatten and Save a Flattened Copy take the fields too. Fields with one name are filled in together.
 Pages are drawn without markups in a helper process (`worker.py`, `render.py`); markups are drawn over them from the live document (`compose.py`). The interface thread never waits for a page.
