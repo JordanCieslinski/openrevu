@@ -488,10 +488,10 @@ def test_what_only_the_quick_app_does(win, bridge, tmp_path):
     path = tmp_path / "plan.pdf"
     path.write_bytes(PLAN.read_bytes())
     call("open_document", path=str(path))
-    refused("edit_pages", "OpenRevu Quick only", action="delete", pages=[1])
-    refused("print_document", "needs OpenRevu Quick")
-    refused("list_stamps", "OpenRevu Quick only")
-    refused("place_stamp", "OpenRevu Quick only", page=1, stamp="builtin:Void", point=[100, 100])
+    refused("edit_pages", "the new OpenRevu only", action="delete", pages=[1])
+    refused("print_document", "needs the new OpenRevu")
+    refused("list_stamps", "the new OpenRevu only")
+    refused("place_stamp", "the new OpenRevu only", page=1, stamp="builtin:Void", point=[100, 100])
     assert not [m for m in sys.modules if m.startswith(("openrevu.quick", "PySide6"))]
     assert win.doc.page_count == 3 and not win.doc.modified
 

@@ -1,4 +1,6 @@
-# OpenRevu user guide
+# OpenRevu user guide: the classic app
+
+> This guide is for the original OpenRevu by Vineet Padia. The app in the [README](../README.md) has a different interface.
 
 [Overview and downloads](../README.md) · [Drawing shortcuts](#drawing-and-takeoff-shortcuts) · [Peer review](#peer-review-beta) · [Batch commands](#batch-commands) · [Known limits](#known-limits)
 

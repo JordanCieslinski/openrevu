@@ -14,6 +14,7 @@ COMMANDS = [
     ("flattenCopy", "Save a Flattened Copy…", "", "File"),
     ("print", "Print…", "Ctrl+P", "File"),
     ("claude", "Allow AI to Connect", "", "File"),
+    ("settings", "Settings…", "Ctrl+,", "File"),
     ("closeTab", "Close Tab", "Ctrl+W", "File"),
     ("nextTab", "Show Next Tab", CONTROL + "+Tab", "View"),
     ("previousTab", "Show Previous Tab", CONTROL + "+Shift+Tab", "View"),
@@ -80,5 +81,5 @@ COMMANDS = [
     ("scale", "Set Scale…", "", "Tools"),
     ("tour", "Take the Tour", "", "Help"),
 ]
-NEEDS_DOCUMENT = {c[0] for c in COMMANDS} - {"new", "open", "claude", "search", "sidebar", "snap", "tour", "appearanceSystem",
+NEEDS_DOCUMENT = {c[0] for c in COMMANDS} - {"new", "open", "claude", "settings", "search", "sidebar", "snap", "tour", "appearanceSystem",
                                              "appearanceLight", "appearanceDark"}

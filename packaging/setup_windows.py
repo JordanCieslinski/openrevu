@@ -1,7 +1,7 @@
-"""Builds OpenRevu Quick on this Windows computer, checks it, installs it for this user and connects an AI assistant.
+"""Builds OpenRevu on this Windows computer, checks it, installs it for this user and connects an AI assistant.
 
 Started by setup-windows.cmd, with Python's standard library only. Downloads and the build stay in
-%LOCALAPPDATA%\\OpenRevuSetup: a short path outside OneDrive. The app goes to %LOCALAPPDATA%\\Programs\\OpenRevu Quick."""
+%LOCALAPPDATA%\\OpenRevuSetup: a short path outside OneDrive. The app goes to %LOCALAPPDATA%\\Programs\\OpenRevu App."""
 import os
 import shutil
 import subprocess
@@ -15,7 +15,7 @@ PACKAGES = ["pymupdf==1.26.5", "PySide6-Essentials==6.12.1", "numpy", "scipy", "
             "pyinstaller"]
 NEWEST = "2026-12-31"           # the versions this was tested with, not later ones
 SHORTCUT = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path "
-            "([Environment]::GetFolderPath('Programs')) 'OpenRevu Quick.lnk')); $s.TargetPath = $env:OPENREVU_EXE; "
+            "([Environment]::GetFolderPath('Programs')) 'OpenRevu.lnk')); $s.TargetPath = $env:OPENREVU_EXE; "
             "$s.WorkingDirectory = [Environment]::GetFolderPath('MyDocuments'); $s.Save()")
 
 
@@ -75,11 +75,11 @@ def main(argv) -> int:
     print("3/5  Building the app", flush=True)
     run(python, "-m", "PyInstaller", "--noconfirm", "--log-level", "WARN", "--distpath", dist,
         "--workpath", work / "build", ROOT / "packaging" / "openrevu-quick.spec")
-    built = dist / "OpenRevu Quick"
+    built = dist / "OpenRevu"
 
     print("4/5  Testing it (a window opens and closes by itself)", flush=True)
     try:
-        run(built / "OpenRevu Quick.exe", "--selftest")
+        run(built / "OpenRevu.exe", "--selftest")
     except Stop as e:
         # a windowed program prints nothing on Windows: the same test from source says what is wrong
         env = dict(os.environ, PYTHONPATH=str(ROOT))
@@ -91,12 +91,23 @@ def main(argv) -> int:
     print("5/5  Installing it", flush=True)
     program = connect_ai.default_program()
     replace(built, program.parent)
-    app = program.with_name("OpenRevu Quick.exe")
+    app = program.with_name("OpenRevu.exe")
     shell = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     try:
         run(shell, "-NoProfile", "-NonInteractive", "-Command", SHORTCUT, env=dict(os.environ, OPENREVU_EXE=str(app)))
     except (Stop, OSError):
         print(f"No Start menu shortcut could be made. Start the app from {app}")
+    earlier = connect_ai.earlier_program().parent
+    if earlier.exists():
+        connect_ai.follow_rename(program)
+        aside = earlier.with_name("OpenRevu Quick.old")
+        try:
+            earlier.rename(aside)                          # refused while a program in it runs: then it stays for now
+            shutil.rmtree(aside, ignore_errors=True)
+        except OSError:
+            print("The earlier OpenRevu Quick is still open. It can be deleted later.")
+        menu = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        (menu / "OpenRevu Quick.lnk").unlink(missing_ok=True)
     if argv:
         connect_ai.connect(argv[0], program)
     subprocess.Popen([str(app)], cwd=str(Path.home()), close_fds=True, stdin=subprocess.DEVNULL,

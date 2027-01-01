@@ -1,6 +1,6 @@
 # PyInstaller spec for the Qt Quick interface (PySide6), one folder. Build with:  pyinstaller packaging/openrevu-quick.spec
 # The folder also holds OpenRevuMCP, the server Claude starts.
-# It installs beside the classic application (openrevu.spec): other names, another bundle identifier.
+# The classic application (openrevu.spec) has the same name but another bundle identifier.
 import os
 import re
 import sys
@@ -27,7 +27,7 @@ a = Analysis(
     excludes=["PyQt5", "tkinter", "matplotlib", "IPython", "pytest", "mcp", "mcp_types"],   # SDK: OpenRevuMCP only
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="OpenRevu Quick", console=False,
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="OpenRevu", console=False,
           icon=os.path.join(SPECPATH, "icon", "openrevu.icns" if sys.platform == "darwin" else "openrevu.ico"))
 
 # The stdio server needs a console program: with console=False, Windows gives it no stdin or stdout.
@@ -45,10 +45,10 @@ mcp_exe = EXE(PYZ(mcp.pure), mcp.scripts, [], exclude_binaries=True, name="OpenR
 
 # The window program comes last: COLLECT takes its console setting from the last EXE. Both land in Contents/MacOS
 # of the app, and PyInstaller's ad-hoc signature covers them.
-coll = COLLECT(mcp_exe, exe, a.binaries, a.datas, mcp.binaries, mcp.datas, name="OpenRevu Quick")
-app = BUNDLE(coll, name="OpenRevu Quick.app", icon=os.path.join(SPECPATH, "icon", "openrevu.icns"),
+coll = COLLECT(mcp_exe, exe, a.binaries, a.datas, mcp.binaries, mcp.datas, name="OpenRevu")
+app = BUNDLE(coll, name="OpenRevu.app", icon=os.path.join(SPECPATH, "icon", "openrevu.icns"),
              bundle_identifier="org.openrevu.OpenRevu.quick", version=version,
-             info_plist={"CFBundleExecutable": "OpenRevu Quick", "NSHighResolutionCapable": True,
+             info_plist={"CFBundleExecutable": "OpenRevu", "NSHighResolutionCapable": True,
                          "CFBundleShortVersionString": version, "CFBundleVersion": version,
                          "NSRequiresAquaSystemAppearance": False,        # allow the dark appearance
                          "CFBundleDocumentTypes": [{"CFBundleTypeName": "PDF document", "CFBundleTypeRole": "Editor",

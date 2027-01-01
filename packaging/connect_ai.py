@@ -2,6 +2,7 @@
 
 Usage:  python connect_ai.py claude|chatgpt|both     (the setup scripts do this)
         python connect_ai.py check                   what is connected; changes nothing
+        python connect_ai.py renamed                 whatever was connected to "OpenRevu Quick", its earlier name, follows
 Standard library only, Python 3.11 or later. A settings file is copied to <name>.openrevu-backup before it is changed;
 everything else in it stays as it is."""
 import json
@@ -25,8 +26,16 @@ class Problem(Exception):
 
 def default_program() -> Path:
     if sys.platform == "win32":
-        return Path(os.environ["LOCALAPPDATA"]) / "Programs" / "OpenRevu Quick" / "OpenRevuMCP.exe"
-    return Path.home() / "Applications" / "OpenRevu Quick.app" / "Contents" / "MacOS" / "OpenRevuMCP"
+        return Path(os.environ["LOCALAPPDATA"]) / "Programs" / "OpenRevu App" / "OpenRevuMCP.exe"
+    return Path.home() / "Applications" / "OpenRevu.app" / "Contents" / "MacOS" / "OpenRevuMCP"
+
+
+def earlier_program() -> Path:
+    """Where the server was while the app was called OpenRevu Quick."""
+    now = default_program()
+    if sys.platform == "win32":
+        return now.parent.with_name("OpenRevu Quick") / now.name
+    return Path.home() / "Applications" / "OpenRevu Quick.app" / "Contents" / "MacOS" / now.name
 
 
 # ---------- settings files ----------
@@ -141,6 +150,31 @@ def connect(which: str, program: Path):
     print("Quit the assistant completely and open it again: it reads this only when it starts.")
 
 
+def follow_rename(program: Path):
+    """Move only the connections that led to the app under its earlier name."""
+    before = str(earlier_program())
+    for path in claude_desktop_files():
+        try:
+            entry = (json.loads(read(path) or "{}").get("mcpServers") or {}).get(NAME) or {}
+        except (ValueError, AttributeError):
+            continue
+        if entry.get("command") == before:
+            update(path, with_desktop_entry, program)
+    try:
+        entry = tomllib.loads(read(codex_file())).get("mcp_servers", {}).get(NAME, {})
+    except (tomllib.TOMLDecodeError, AttributeError):
+        entry = {}
+    if entry.get("command") == before:
+        update(codex_file(), with_codex_entry, program)
+    command = shutil.which("claude")
+    if command:
+        found = subprocess.run([command, "mcp", "get", NAME], capture_output=True, text=True, errors="replace")
+        if before in found.stdout:
+            subprocess.run([command, "mcp", "remove", "--scope", "user", NAME], capture_output=True)
+            subprocess.run([command, "mcp", "add", "--scope", "user", NAME, "--", str(program)], capture_output=True)
+            print("Connected in Claude Code")
+
+
 # ---------- checking ----------
 def ask(program: Path):
     """(names of the tools, the running app's answer or the reason there is none) from the server program."""
@@ -197,11 +231,14 @@ def check(program: Path) -> int:
 
 
 def main(argv) -> int:
-    if len(argv) != 1 or argv[0] not in (*CHOICES, "check"):
+    if len(argv) != 1 or argv[0] not in (*CHOICES, "check", "renamed"):
         print(__doc__)
         return 2
     if argv[0] == "check":
         return check(default_program())
+    if argv[0] == "renamed":
+        follow_rename(default_program())
+        return 0
     connect(argv[0], default_program())
     return 0
 

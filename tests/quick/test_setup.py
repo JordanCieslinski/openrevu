@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "packaging"))
 import connect_ai  # noqa: E402
 import setup_windows  # noqa: E402
 
-WINDOWS = pathlib.PureWindowsPath(r"C:\Users\Ann O'Hara\AppData\Local\Programs\OpenRevu Quick\OpenRevuMCP.exe")
+WINDOWS = pathlib.PureWindowsPath(r"C:\Users\Ann O'Hara\AppData\Local\Programs\OpenRevu App\OpenRevuMCP.exe")
 
 
 @pytest.fixture
@@ -131,9 +131,9 @@ def test_the_whole_windows_setup_in_order(home, monkeypatch):
     def fake(command, **options):
         ran.append(command)
         if "PyInstaller" in command:
-            built = pathlib.Path(command[command.index("--distpath") + 1]) / "OpenRevu Quick"
+            built = pathlib.Path(command[command.index("--distpath") + 1]) / "OpenRevu"
             built.mkdir(parents=True)
-            for name in ("OpenRevu Quick.exe", "OpenRevuMCP.exe"):
+            for name in ("OpenRevu.exe", "OpenRevuMCP.exe"):
                 (built / name).write_text("")
         return subprocess.CompletedProcess(command, 0, "", "")
 
@@ -145,8 +145,8 @@ def test_the_whole_windows_setup_in_order(home, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", lambda command, **o: ran.append(command))
     monkeypatch.setattr(connect_ai, "ask", lambda program: (["t"] * 35, ""))
     assert setup_windows.main(["chatgpt"]) == 0
-    app = home / "Local/Programs/OpenRevu Quick"
-    assert (app / "OpenRevuMCP.exe").exists() and ran[-1] == [str(app / "OpenRevu Quick.exe")]
+    app = home / "Local/Programs/OpenRevu App"
+    assert (app / "OpenRevuMCP.exe").exists() and ran[-1] == [str(app / "OpenRevu.exe")]
     assert tomllib.loads((home / ".codex/config.toml").read_text())["mcp_servers"]["openrevu"]["command"] == str(
         app / "OpenRevuMCP.exe")
     assert setup_windows.main(["wrong"]) == 2
@@ -172,4 +172,20 @@ def test_the_zip(tmp_path):
     assert {"AI_README.md", "CLAUDE.md", "AGENTS.md", "START HERE.txt", "packaging/setup-windows.cmd",
             "packaging/setup-mac.sh", "packaging/connect_ai.py", "openrevu/quick/qml/Main.qml"} <= names
     assert not any("HANDOFF" in n or n.startswith("tests/") for n in names)
+    text = text.replace(b"jordancieslinski/openrevu", b"")             # where the releases are
     assert b"cieslinski" not in text and b"jordan" not in text
+
+
+def test_connections_follow_the_new_name(home, monkeypatch):
+    """Only what led to the app under its earlier name changes."""
+    monkeypatch.setattr(connect_ai.shutil, "which", lambda name: None)
+    now, before = connect_ai.default_program(), connect_ai.earlier_program()
+    assert "OpenRevu Quick" in str(before) and "Quick" not in str(now)
+    codex = home / ".codex/config.toml"
+    codex.parent.mkdir(exist_ok=True)
+    codex.write_text(connect_ai.with_codex_entry("", before), encoding="utf-8")
+    connect_ai.follow_rename(now)
+    assert tomllib.loads(codex.read_text())["mcp_servers"]["openrevu"]["command"] == str(now)
+    codex.write_text(connect_ai.with_codex_entry("", pathlib.Path("/elsewhere/OpenRevuMCP")), encoding="utf-8")
+    connect_ai.follow_rename(now)
+    assert "/elsewhere" in codex.read_text()

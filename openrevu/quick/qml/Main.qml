@@ -36,7 +36,8 @@ ApplicationWindow {
     // Everything else starts below the strip that holds the tabs and the system's window buttons.
     readonly property real stripHeight: macLayout && safeTop > 0 ? safeTop + Theme.half
                                         : Math.max(Theme.stripHeight, safeTop)
-    readonly property real barTop: stripHeight + Theme.gap
+    readonly property real contentTop: stripHeight + banner.height         // below the update banner, if it is there
+    readonly property real barTop: contentTop + Theme.gap
     readonly property bool typing: activeFocusItem !== null && (activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit)
 
     Binding { target: Theme; property: "mode"; value: backend.appearance }
@@ -136,6 +137,7 @@ ApplicationWindow {
             else if (name === "markups") window.listShown = !window.listShown
             else if (name === "search") window.openSearch()
             else if (name === "claudeOn") dialogs.claudeConnection()
+            else if (name === "settings") dialogs.showSettings()
             else if (name === "tour") window.tourWanted = true
             else if (name === "stamps") toolbar.openStamps()
             else if (name === "close") { window.closing = true; Qt.callLater(window.close) }
@@ -192,6 +194,12 @@ ApplicationWindow {
         onOpenRequested: dialogs.open()
         onNewRequested: backend.run("new")
     }
+    UpdateBanner {
+        id: banner
+        z: 2
+        y: window.stripHeight
+        width: parent.width
+    }
     // Traffic lights drawn for looking at the macOS layout on another system.
     Row {
         objectName: "fakeLights"
@@ -239,7 +247,7 @@ ApplicationWindow {
         id: sidebar
         visible: x > -width
         x: window.sidebarVisible ? Theme.sidebarEdge : -width - Theme.shadowBlur
-        y: window.stripHeight + Theme.sidebarEdge
+        y: window.contentTop + Theme.sidebarEdge
         width: Theme.sidebarWidth
         height: window.height - y - Theme.sidebarEdge
         headerHeight: 36
@@ -500,7 +508,7 @@ ApplicationWindow {
     }
 
     // --- the page slides when the pointer rests near its edge; not under anything that floats over it ---
-    readonly property var floating: [strip, sidebar, toolbar, rightGroup, history, bottomBar, claudeBadge, marks, inspector, search]
+    readonly property var floating: [strip, banner, sidebar, toolbar, rightGroup, history, bottomBar, claudeBadge, marks, inspector, search]
         .filter(i => i.visible).map(i => [i.x, i.y, i.width, i.height])
     Binding { target: backend.edgeSlide; property: "panels"; value: window.floating }
     Binding { target: backend.edgeSlide; property: "covered"; value: [pages.leftSpace, pages.topSpace, pages.rightSpace] }

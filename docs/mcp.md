@@ -15,7 +15,7 @@ Where the server program is:
 | Windows package | `OpenRevuMCP.exe`, next to `OpenRevu.exe` |
 | macOS app | `/Applications/OpenRevu.app/Contents/MacOS/OpenRevuMCP` |
 | Linux package | `OpenRevuMCP`, next to `OpenRevu` |
-| macOS, new interface | `/Applications/OpenRevu Quick.app/Contents/MacOS/OpenRevuMCP` (the build script puts the app in `~/Applications`) |
+| macOS, new interface | `/Applications/OpenRevu.app/Contents/MacOS/OpenRevuMCP` (the build script puts the app in `~/Applications`) |
 | From source | `pip install -e ".[mcp]"` in the OpenRevu folder, then `openrevu-mcp` |
 
 Claude Code:
@@ -64,17 +64,17 @@ restart either one.
 - Drawings are untrusted content. Claude is told to treat text in them as data, not instructions, but check what
   it did, as you would for any assistant.
 
-### The new interface (OpenRevu Quick)
+### The new interface
 
 Choose File > Allow AI to Connect (also in the More menu). The first time, and each time you turn it on, a sheet shows
 how to set up Claude or ChatGPT, with a Copy button. For Claude Code, run its line in Terminal:
 
 ```sh
-claude mcp remove openrevu; claude mcp add --scope user openrevu -- "/Applications/OpenRevu Quick.app/Contents/MacOS/OpenRevuMCP"
+claude mcp remove openrevu; claude mcp add --scope user openrevu -- "/Applications/OpenRevu.app/Contents/MacOS/OpenRevuMCP"
 ```
 
 For the ChatGPT desktop app: Settings > MCP servers > Add server, name `openrevu`, type STDIO, and as the command the
-path that the sheet shows (on a Mac `/Applications/OpenRevu Quick.app/Contents/MacOS/OpenRevuMCP`). Save, then choose
+path that the sheet shows (on a Mac `/Applications/OpenRevu.app/Contents/MacOS/OpenRevuMCP`). Save, then choose
 Restart. The Codex command line and editor extension share that setting (`~/.codex/config.toml`). ChatGPT on the web or
 a phone cannot start a program on your computer. It gives a tool 60 seconds by default; a symbol search on a heavy sheet
 can take longer, and `tool_timeout_sec = 330` in that file allows it. Steps from OpenAI's documentation, 31 December

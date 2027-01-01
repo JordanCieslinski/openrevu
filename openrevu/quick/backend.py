@@ -29,6 +29,7 @@ from .scaleflow import ScaleFlow
 from .settings import Settings
 from .stamps import Stamps
 from .textselect import PageText
+from .updates import Updates
 from .view import PageView
 
 SLOP = 4          # screen pixels before a press becomes a drag
@@ -174,12 +175,15 @@ class Backend(QObject):
         self.scales = ScaleFlow(self)
         self.page_tools = PageTools(self)
         self.form_fields = Forms(self)
+        self._updates = Updates(self)
+        self.reopen: list = []          # files that the next version opens again after an update
         self._build_overlay()
 
     # --- properties ---
     pageView = Property(QObject, lambda self: self.view, constant=True)
     claude = Property(QObject, lambda self: self._claude, constant=True)
     stamps = Property(QObject, lambda self: self._stamps, constant=True)
+    updates = Property(QObject, lambda self: self._updates, constant=True)
     tabRows = Property(QObject, lambda self: self.tabs, constant=True)
     tabIndex = Property(int, lambda self: self._tabs.index(self._current) if self._current else -1,
                         notify=stateChanged)
@@ -463,12 +467,20 @@ class Backend(QObject):
     @Slot(result=bool)
     def requestClose(self):
         """True if the window may close now."""
+        return self._request_close(update=False)
+
+    def closeForUpdate(self):
+        """The same questions; once the window has closed, the new version takes over."""
+        return self._request_close(update=True)
+
+    def _request_close(self, update):
         if self._pending or self._replace:
             return False
         if self.page_tools.printing:
             self.message.emit("Printing is still going. Wait for it, or cancel it, before closing.")
             return False
         self._finish_typing()
+        self._closing_for_update = update            # a Cancel needs nothing: the next request says it anew
         return self._close_all(set())
 
     def _close_all(self, discarded):
@@ -480,6 +492,9 @@ class Backend(QObject):
                     self._close_all(discarded)
                 return self._guard(tab, lambda: self._close_all(discarded), drop)
         self._queue.clear()
+        if self._closing_for_update:
+            self.reopen = [tab.document.path for tab in self._tabs if tab.document.path]
+            self._updates._say("swap")
         self.uiRequest.emit("close")
         return True
 

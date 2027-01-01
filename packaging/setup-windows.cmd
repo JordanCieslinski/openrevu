@@ -1,5 +1,5 @@
 @echo off
-rem Sets up OpenRevu Quick on Windows. Usage:  packaging\setup-windows.cmd claude^|chatgpt^|both
+rem Sets up OpenRevu on Windows. Usage:  packaging\setup-windows.cmd claude^|chatgpt^|both
 rem Without a word (a double-click) it installs or updates the app and leaves the assistants alone.
 rem This part only fetches uv, which fetches Python. setup_windows.py does the rest. No administrator rights are needed.
 setlocal DisableDelayedExpansion

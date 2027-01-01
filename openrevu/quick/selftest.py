@@ -1,9 +1,11 @@
 """Check a build: open a file, wait for the render process, draw, save and reopen, in the real window.
 
 Run by the packaged program as `--selftest [picture.png]`. QT_QPA_PLATFORM decides where the window appears.
+A windowed program on Windows has no console, so what is printed also goes to the file that OPENREVU_SELFTEST_REPORT names.
 """
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import subprocess
@@ -16,6 +18,16 @@ import traceback
 TIMEOUT = 120                      # seconds for the whole test, even if the event loop is stuck
 WAIT = 45                          # seconds for one thing to happen
 FILL = (40, 160, 100)              # colour of the test page, looked for in the picture of the window
+
+
+def print(*words, flush=True):                                              # noqa: A001 - every message of this module
+    text = " ".join(map(str, words))
+    if sys.stdout:
+        builtins.print(text, flush=flush)
+    report = os.environ.get("OPENREVU_SELFTEST_REPORT")
+    if report:
+        with open(report, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
 
 
 def selftest(picture=None) -> int:
@@ -111,7 +123,7 @@ def _server_program(command, pump):
 
 def _run(tmp, picture, steps, held):
     import pymupdf as fitz
-    from PySide6.QtCore import QCoreApplication, qInstallMessageHandler
+    from PySide6.QtCore import QCoreApplication, QObject, qInstallMessageHandler
     from PySide6.QtGui import QColor, QGuiApplication, QImage
     from PySide6.QtWidgets import QApplication
 
@@ -164,6 +176,15 @@ def _run(tmp, picture, steps, held):
             if QGuiApplication.platformName() == "cocoa":
                 assert mactitle.hidden(root), "the title is drawn over the tabs"
         steps.append("window")
+
+        from PySide6.QtNetwork import QSslSocket
+        assert QSslSocket.supportsSsl(), "secure connections did not load: updates could not be found"
+        backend.run("settings")
+        sheet = root.findChild(QObject, "settingsSheet")
+        pump(lambda: sheet.property("opened"), what="the settings")
+        sheet.setProperty("visible", False)
+        pump(lambda: not sheet.property("opened"), what="the settings to close")
+        steps.append(f"version {backend.updates.version}")
 
         backend.openSample()
         assert backend.hasDocument, "the sample plan did not open: " + "; ".join(held["said"])

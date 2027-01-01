@@ -10,7 +10,7 @@ Popup {
     width: 260
     // What is not already on screen. The search field lists every command.
     readonly property var sections: [
-        ["File", ["new", "open", "save", "saveAs", "print", "closeTab", "claude"]],
+        ["File", ["new", "open", "save", "saveAs", "print", "closeTab", "claude", "settings"]],
         ["Page", ["insertBlank", "insertPdf", "cutPages", "copyPages", "pastePages", "deletePages", "pageLabels",
                   "flatten", "grayscale", "rotateLeft", "rotateRight", "rotateHalf", "rotateAllLeft",
                   "rotateAllRight", "scale"]],

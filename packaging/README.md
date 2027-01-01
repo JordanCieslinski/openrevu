@@ -56,21 +56,32 @@ their own computer, and the assistant follows `docs/AI_README.md`: `setup-mac.sh
 and installs the new interface, and `connect_ai.py` adds the MCP server to Claude, ChatGPT or both. Make the ZIP again
 after each change. The Windows script has not been run on Windows yet (31 December 2026).
 
-## Qt Quick interface (macOS)
+## The new OpenRevu (Mac and Windows)
 
-The new interface is built separately, beside the classic app: **OpenRevu Quick.app**
-(`org.openrevu.OpenRevu.quick`). In a Python 3.12 environment without PyQt5:
+This app is built separately from the classic one: **OpenRevu.app** (`org.openrevu.OpenRevu.quick`) on a Mac, a folder
+with `OpenRevu.exe` on Windows. Its name, file names, release tags (`openrevu-app-vX.Y.N`) and app ID are in
+`openrevu/quick/product.py`.
+
+**On GitHub:** `.github/workflows/app.yml` runs on every push to `main`, and with "Run workflow" in the Actions tab. A Mac
+and a Windows computer each test, build, check and publish their own file, so one can fail without stopping the other.
+Both go into one release. It becomes "latest" when both files are there. Put `[skip ci]` in the title of the last commit
+to push without a build.
+
+**On your own computer:** `bash packaging/build-quick-mac.sh` (macOS 14 or later) downloads Python and the packages into
+`build/mac-tools`, builds and checks the app, puts it in `~/Applications` and opens it. On Windows use
+`packaging\setup-windows.cmd`. By hand, in a Python 3.12 environment without PyQt5:
 
 ```sh
-pip install pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy "cryptography>=42" pyinstaller
+pip install pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy scipy "cryptography>=42" "mcp>=2.4,<3" pyinstaller
 pyinstaller --noconfirm packaging/openrevu-quick.spec
 ```
 
-Do not `pip install` the project there: its base dependencies include PyQt5. `--selftest [picture.png]`
-checks a build, including the render process. The `quick` workflow builds it on macOS when `feature/quick`
-is pushed; its `OpenRevu-Quick-macOS` artifact holds the app ZIP. "Run workflow" in the Actions tab appears
-only once the workflow file is on the default branch. The app is only signed ad hoc, so macOS will probably
-refuse it the first time: allow it in System Settings > Privacy & Security > Open Anyway.
+Do not `pip install` the project there: its base dependencies include PyQt5. `--selftest [picture.png]` checks a build. It
+also writes what it found to the file that `OPENREVU_SELFTEST_REPORT` names.
 
-Without GitHub Actions, on the Mac itself (macOS 14 or later): `bash packaging/build-quick-mac.sh`. It downloads Python and the
-packages into `build/mac-tools`, builds and checks the app, puts it in `~/Applications` and opens it.
+**Updates:** `openrevu/quick/updates.py` finds and downloads them, `openrevu/quick/installer.py` puts them in place. To try a
+whole update on a Mac, without GitHub and without touching the installed app, build two versions with
+`packaging/release.py` and run `python packaging/try_update.py OLD.zip NEW.zip NEWVERSION`.
+
+The app is only signed ad hoc, so macOS refuses a downloaded copy the first time: allow it in System Settings >
+Privacy & Security > Open Anyway.

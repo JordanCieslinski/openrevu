@@ -6,8 +6,9 @@ AbstractButton {
     id: button
     property bool primary: false
     property bool link: false
+    property bool onColor: false        // white, on the blue banner
     property bool flat: false           // no ground until the pointer is on it
-    property color textColor: primary ? Theme.accentInk : link ? Theme.accentText : Theme.ink
+    property color textColor: onColor ? Theme.accentFill : primary ? Theme.accentInk : link ? Theme.accentText : Theme.ink
     property string hint: text
     implicitHeight: Theme.buttonHeight
     implicitWidth: label.implicitWidth + (link ? 0 : 4 * Theme.gap)
@@ -20,10 +21,10 @@ AbstractButton {
     Keys.onEnterPressed: button.clicked()
     background: Rectangle {
         radius: Theme.buttonRadius
-        color: button.primary ? Theme.accentFill : button.link ? "transparent"
+        color: button.onColor ? Theme.accentInk : button.primary ? Theme.accentFill : button.link ? "transparent"
                : button.down ? Theme.press : button.flat ? (button.hovered ? Theme.hover : "transparent")
                : button.hovered ? Theme.press : Theme.hover
-        opacity: button.primary && button.hovered ? 0.9 : 1
+        opacity: (button.primary || button.onColor) && button.hovered ? 0.9 : 1
         FocusRing { control: button }
     }
     contentItem: Text {

@@ -16,15 +16,15 @@ to the assistant's settings. It needs no administrator rights, and no Python, Gi
 | | Mac | Windows |
 | --- | --- | --- |
 | Needs | macOS 14 or later | Windows 10 (1809) or 11, 64-bit |
-| App | `~/Applications/OpenRevu Quick.app` | `%LOCALAPPDATA%\Programs\OpenRevu Quick`, and the Start menu |
+| App | `~/Applications/OpenRevu.app` | `%LOCALAPPDATA%\Programs\OpenRevu App`, and the Start menu |
 | Downloads and build | `~/Library/Caches/OpenRevuSetup` | `%LOCALAPPDATA%\OpenRevuSetup` |
 
 Allow about 4 GB of free space, an internet connection and 5 to 15 minutes.
 
 ## Steps
 
-**1. Unpack.** If you were given a ZIP, extract it into a new folder in the person's home folder, such as
-`OpenRevu-setup`. Work in the folder that holds this file.
+**1. Unpack.** If you were given a ZIP or its web address, extract it into a new folder in the person's home folder, such
+as `OpenRevu-setup`. Work in the folder inside it that holds `packaging` and `openrevu`.
 
 **2. Ask one question.** "Which assistant should work with OpenRevu: Claude, ChatGPT, or both?" Skip it if they already
 said. In the commands below use `claude`, `chatgpt` or `both`. Tell them that setup takes a few minutes, and that a test
@@ -51,8 +51,8 @@ Windows, in Git Bash:
 cmd //c "packaging\\setup-windows.cmd claude"
 ```
 
-It succeeded only if it ends with exit code 0 and the last lines include `Done:`. It can be run again safely; that is
-also how to update from a newer ZIP.
+It succeeded only if it ends with exit code 0 and the last lines include `Done:`. It can be run again safely. OpenRevu
+updates itself later: a blue banner at its top offers each new version.
 
 **4. Check.** This changes nothing. It should say that OpenRevu is installed, that its AI server works, and that the
 chosen assistant is connected. "OpenRevu is not reachable" is normal until step 5.
@@ -82,7 +82,7 @@ from a partial run.
 
 ## If something goes wrong
 
-- **"OpenRevu Quick is open" or "in use"**: ask the person to save their work and quit OpenRevu, then run setup again.
+- **"OpenRevu is open" or "in use"**: ask the person to save their work and quit OpenRevu, then run setup again.
   Never end it for them: unsaved markups would be lost. On Windows, an update may also need the assistant itself to be
   quit: they then double-click `packaging\setup-windows.cmd` in File Explorer. That keeps the existing connection.
 - **A download fails**: check the internet connection and run setup again. On a company network the firewall may block
@@ -95,13 +95,13 @@ from a partial run.
 - **The assistant does not see OpenRevu after a restart**: run the check in step 4. If it says "not connected", run
   `connect_ai.py claude` (or `chatgpt`) in place of `check` and restart the assistant again.
 - **Anything else**: show the person the last lines of the output to send to whoever gave them this ZIP. Do not edit
-  the app's code or install other versions of the packages to get past an error, and do not install the older OpenRevu
-  from the internet: it is a different app.
+  the app's code or install other versions of the packages to get past an error, and do not install OpenRevu from
+  another project: the original one by vineetpadia is a different app.
 
 ## Remove it
 
 Only when the person asks: quit OpenRevu, then delete the app and the downloads folder from the table (and on Windows
-the "OpenRevu Quick" Start menu shortcut). Take the `openrevu` entry out of the assistant's settings. The person's
+the "OpenRevu" Start menu shortcut). Take the `openrevu` entry out of the assistant's settings. The person's
 drawings are not in any of these places; look before you delete.
 
 ## For later

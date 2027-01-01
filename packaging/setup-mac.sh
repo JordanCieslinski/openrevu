@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sets up OpenRevu Quick on this Mac and connects an AI assistant. No administrator rights are needed.
+# Sets up OpenRevu on this Mac and connects an AI assistant. No administrator rights are needed.
 # Usage:  bash packaging/setup-mac.sh claude|chatgpt|both      (without a word: only installs or updates the app)
 set -euo pipefail
 which="${1:-}"

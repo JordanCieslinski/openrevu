@@ -1,4 +1,4 @@
-# OpenRevu handoff (30 December 2026)
+# OpenRevu handoff (31 December 2026)
 
 Read this first when picking the project up in a new chat. Dates and numbers were true when written; check the code before relying on them.
 
@@ -7,9 +7,8 @@ An open-source Bluebeam Revu alternative that is **fast, efficient and native on
 Look: "very clean, minimalist, like Apple's design system". Earlier versions were called "bubbly", then "clunky".
 
 ## How the owner works
-- Not a programmer: plain, short explanations and screenshots. They test on an M3 Pro Mac; this PC (Jordan-Server) is Windows.
-- Asked for Opus as advisor and Sonnet as coder: coding is delegated to the `coder` agent, and the main chat briefs it, reviews and tests its work, then commits.
-- They approved the private GitHub repo as the place for finished, tested batches and for Mac builds.
+- Plain, short explanations and screenshots. They test on an M3 Pro Mac; there is also a Windows PC.
+- Commit and push only when they ask.
 
 ## Two interfaces, one engine
 | | Classic (PyQt5) | New (Qt Quick, PySide6) |
@@ -66,6 +65,11 @@ The first Mac build ran on the owner's M3 Pro, built there with `bash packaging/
 - Two unexplained single stalls (396 ms and about 296 ms) in earlier runs.
 - Memory about 500-530 MB plus 105 MB for the drawing helper (the snapping helper, not measured, comes on top); an empty window about 180 MB.
 
+## Name, releases and updates (31 December)
+- The new app is called just **OpenRevu**. An earlier "OpenRevu Quick" is replaced by the setup scripts, which also move the Claude and ChatGPT entries along. Its app ID stays `org.openrevu.OpenRevu.quick`, so settings are kept.
+- GitHub builds and publishes it (`.github/workflows/app.yml`, `packaging/release.py`); the app updates itself (`quick/updates.py`, `quick/installer.py`). See `packaging/README.md`.
+- A whole update was tried on a copy of the Mac app with a stand-in for GitHub: a damaged download is refused, a good one is installed, the drawing opens again, and an AI connection from before still answers. **Never tried on a real Windows PC.**
+
 ## Next steps
 1. The owner tries the new build on the Mac (quit the old app first; the build script waits for that).
 2. Shorten the drop/undo pause on dense drawings.
@@ -82,7 +86,7 @@ Studio sessions, AutoCAD/Revit/Office plugins, 3D PDF, a PDF printer, SharePoint
 - Notes, highlights, count marks, legends, cutouts and Cloud+ do not turn. Permission limits in a PDF are shown but not enforced while editing.
 - Theme: View > Theme.
 
-## Environment on this PC
+## Environment on the Windows PC
 - Classic: `~/.venvs/openrevu` (Python 3.12, PyQt5 5.15, PyMuPDF 1.26.5). New: `~/.venvs/openrevu-quick` (PySide6-Essentials 6.12.1, no PyQt5).
 - Classic tests: `QT_QPA_PLATFORM=offscreen OPENREVU_NO_SETTINGS=1 python -m pytest tests --ignore=tests/quick`. Split into four parts, two at a time (4-core PC). Last result: Windows 1,781 passed, 25 skipped (30 December); Mac 1,776; Linux 1,786; none failed.
 - New tests: `python -m pytest tests/quick` with the second environment: 599 passed (two processes at a time, 6-8 minutes; three at once ran this PC out of memory). On the Mac (30 December): 599 passed in four parts at once, under 5 minutes.
@@ -96,12 +100,10 @@ The owner plans to continue with Claude Code on the Mac. Work in one place at a 
 - macOS draws the window title over the tabs unless told not to; `quick/mactitle.py` does that, and the self-test checks it.
 
 ## GitHub
-- **The account's GitHub Actions minutes ran out on 29 December. Do not push casually**: every push starts runs. To push a finished batch without starting any, end the title of the last commit with `[skip ci]`.
-- `mine` = https://github.com/JordanCieslinski/openrevu (**private**; confirm that before each push). `origin` = vineetpadia/openrevu, the original project: **never push there**.
-- No pull request unless asked. Do not push `v*` tags: they publish a release.
-- `ci.yml` tests on three systems. Mac build: `gh workflow run release.yml -R JordanCieslinski/openrevu --ref main`. In its `OpenRevu-macOS` artifact use `OpenRevu-1.0.0-macOS-arm64-app.zip`, not the other zip. Mac runners are often unavailable ("not acquired by Runner"): rerun the failed job.
-- Latest classic build: https://github.com/JordanCieslinski/openrevu/actions/runs/52535409257
-- Claude connection on the Mac: the line in the new app's File > Allow AI to Connect sheet. It replaces the classic app's entry, whose server does not offer the new tools.
+- `JordanCieslinski/openrevu` is this project. `vineetpadia/openrevu` is the original: **never push there**.
+- Every push to `main` builds and publishes an update that the installed apps offer to their users. Finish and test first. `[skip ci]` in the last commit's title pushes without a build.
+- No pull request unless asked. Do not push `v*` tags: they start the classic app's release.
+- `ci.yml` tests the classic app on three systems. Mac runners are sometimes unavailable ("not acquired by Runner"): rerun the failed job.
 
 ## License
 AGPL-3.0, required by PyMuPDF and the original project.

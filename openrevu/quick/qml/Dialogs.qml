@@ -5,9 +5,10 @@ import "."
 
 Item {
     id: dialogs
-    readonly property bool busy: unsaved.visible || replace.visible || password.visible || unlock.visible || tour.visible || scale.visible || update.visible || blank.visible || claude.visible || pageSheets.busy
+    readonly property bool busy: unsaved.visible || replace.visible || password.visible || unlock.visible || tour.visible || scale.visible || update.visible || blank.visible || claude.visible || settings.visible || pageSheets.busy
 
     function claudeConnection() { claude.open() }
+    function showSettings() { settings.open() }
     property alias tour: tour
     function open() { openFile.open() }
     function newBlank() { blank.open() }
@@ -172,6 +173,7 @@ Item {
     }
 
     ClaudeSheet { id: claude }
+    SettingsSheet { id: settings }
     Tour { id: tour }
     PageSheets { id: pageSheets }
 

@@ -321,19 +321,19 @@ class ClassicHost:
 
     def stamps(self):
         """(the stamp_art module, the folder of the person's stamps)."""
-        raise Refused("stamps are placed through this connection in OpenRevu Quick only; in this app, ask the user "
+        raise Refused("stamps are placed through this connection in the new OpenRevu only; in this app, ask the user "
                       "to place the stamp")
 
     def page_ops(self):
         """The module that does things to whole pages."""
-        raise Refused("page changes are made through this connection in OpenRevu Quick only; in this app, ask the "
+        raise Refused("page changes are made through this connection in the new OpenRevu only; in this app, ask the "
                       "user to do it")
 
     def pages_moved(self, view):
         """Pages were added, removed, moved or turned: page numbers kept elsewhere are stale."""
 
     def print_sheet(self, view, pages):
-        raise Refused("printing through this connection needs OpenRevu Quick; in this app, ask the user to press "
+        raise Refused("printing through this connection needs the new OpenRevu; in this app, ask the user to press "
                       "Ctrl+P (Cmd+P on a Mac)")
 
     def active(self):

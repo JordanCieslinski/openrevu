@@ -1,0 +1,39 @@
+name: app
+
+# Every push to main builds, tests and releases the app on GitHub's computers. That is free while the repository is public.
+# If it is ever made private, take out "push": each run would then use paid minutes.
+# Mac and Windows publish separately, so one failing does not hold up the other.
+on:
+  push:
+    branches: [main]
+    paths: ["openrevu/**", "packaging/**", "tests/quick/**", ".github/workflows/app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write                           # to publish the release
+
+jobs:
+  app:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.system }}
+    concurrency:                            # a newer push replaces a build that has not finished
+      group: app-${{ matrix.system }}
+      cancel-in-progress: true
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      # The project itself is not installed: that would bring in PyQt5, which the classic app uses.
+      - run: >-
+          pip install --only-binary :all: pymupdf==1.26.5 PySide6-Essentials==6.12.1 numpy scipy "cryptography>=42" "mcp>=2.4,<3" pyinstaller pytest
+      - run: python packaging/release.py ${{ github.run_number }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

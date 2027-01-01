@@ -59,6 +59,7 @@ QtObject {
     readonly property int barHeight: 42
     readonly property int rowHeight: 36
     readonly property int stripHeight: 38
+    readonly property int bannerHeight: 40
     readonly property int tabHeight: 24
     readonly property int tabMinWidth: 118
     readonly property int tabMaxWidth: 200

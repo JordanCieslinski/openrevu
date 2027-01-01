@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
+from openrevu import __version__
+
 from . import mactitle
 from .backend import Backend
 from .view import Pictures
@@ -91,7 +93,7 @@ def create(backend=None):
 def main(argv=None):
     argv = list(sys.argv if argv is None else argv)
     app = QApplication.instance() or QApplication(argv)       # with widgets, for the print dialog
-    app.setApplicationName("OpenRevu")
+    app.setApplicationName("OpenRevu")               # as the classic app: the settings are kept under it
     app.setOrganizationName("OpenRevu")
     icon = QML.parent / "icon.png"
     if icon.exists() and sys.platform != "darwin":        # there the app itself carries it
@@ -105,8 +107,14 @@ def main(argv=None):
     files = [a for a in app.arguments()[1:] if not a.startswith("-") and os.path.isfile(a)]
     backend.openFiles([os.path.abspath(f) for f in files])
     QTimer.singleShot(600, backend.offerTour)            # after the files that Finder hands over
+    backend.updates.start()
+    if "--updated" in argv:
+        backend.message.emit(f"Updated to version {__version__}")
+    elif "--update-failed" in argv:
+        backend.message.emit("The update could not be installed. This is still version " + __version__)
     try:
         return app.exec()
     finally:
         del engine
         backend.shutdown()
+        backend.updates.finish()                         # last: the new version may be put in place now
